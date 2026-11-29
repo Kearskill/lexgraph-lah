@@ -104,6 +104,15 @@ class Settings(BaseSettings):
     counter_redline_default_author: str = "LexGraph Counsel"
     counter_redline_default_initials: str = "LGC"
 
+    # Production hardening, deterministic Ed25519 seed, Word Add-in & DB bootstrap
+    lexgraph_api_keys: str = ""
+    lexgraph_attestation_seed: str = ""
+    lexgraph_public_base_url: str = "https://localhost:8000"
+    neo4j_auth: str = ""
+    auto_bootstrap_db: bool = True
+    finops_postgres_dsn: str = ""
+    hitl_postgres_dsn: str = ""
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
@@ -112,6 +121,21 @@ class Settings(BaseSettings):
             self.env.strip().lower() == "production"
             or self.app_env.strip().lower() == "production"
         )
+
+    def resolved_neo4j_credentials(self) -> tuple[str, str]:
+        """Resolves `(user, password)` honoring `NEO4J_AUTH` (`user/password`) when configured."""
+        raw_auth = (self.neo4j_auth or "").strip()
+        if "/" in raw_auth and self.neo4j_password == "lexgraph-dev-password":
+            user_part, pass_part = raw_auth.split("/", 1)
+            if user_part.strip() and pass_part:
+                return user_part.strip(), pass_part
+        return self.neo4j_user, self.neo4j_password
+
+    def resolved_api_keys_raw(self) -> str:
+        """Returns configured API keys JSON or compact `LEXGRAPH_API_KEYS` string."""
+        return (self.auth_api_keys_json or "").strip() or (
+            self.lexgraph_api_keys or ""
+        ).strip()
 
 
 settings = Settings()

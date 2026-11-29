@@ -1,6 +1,6 @@
 # Architecture Decision Records (`lexgraph-lah`)
 
-This document captures the six core engineering architecture decisions governing `lexgraph-lah`.
+This document captures the core engineering architecture decisions governing `lexgraph-lah`.
 
 ---
 
@@ -80,3 +80,16 @@ This document captures the six core engineering architecture decisions governing
   2. **3-Tier Tenant Playbook & Statutory Floor Guardrail (`PrecedentPlaybookStore`):** Store per-tenant Clause-AST fingerprinted `TIER_1_PREFERRED`, `TIER_2_FALLBACK`, and immutable `TIER_3_STATUTORY_FLOOR` rules (`memory | sqlite | postgres`). Reject promoting rules that contravene mandatory `IN_FORCE` `DeonticEnvelopeResolver` bounds with HTTP `422 STATUTORY_FLOOR_VIOLATION` unless an `admin` explicitly supplies `statutory_risk_waiver=true` + rationale (recorded as an immutable `STATUTORY_RISK_WAIVER` entry in Ed25519 `AttestationLedger`). Fold the tenant's `playbook_digest` into `ClauseASTCache` keys for strictly tenant-scoped cache invalidation.
   3. **`GAZETTED_PENDING_COMMENCEMENT` Temporal Separation (`PRE_COMMENCEMENT_ADVISORY`):** Keep gazetted-but-uncommenced laws (`Act 882` prior to commencement) out of `active_node_ids` (`0.00%` temporal contamination), surface distinct `PRE_COMMENCEMENT_ADVISORY` bounds inside `CompositeDeonticEnvelope`, and pair **Gig Workers Act 2025 [Act 872]** (`IN_FORCE` 2026) with cross-linked **Act 864 s. 17(1)** public-sector vendor oversight.
 - **Consequences:** Closing the `.docx` negotiation loop requires zero LLM inference tokens, tenant playbook reuse never dilutes non-waivable statutory floors without cryptographic admin accountability, and pre-commencement regulatory visibility coexists cleanly with `0.00%` active-law temporal contamination.
+
+---
+
+## ADR-008: Hardened Internal-Only DB Topology, Zero-Bloat Office.js Word Add-in & Two-Layer CI Visual Gate
+
+- **Status:** Accepted
+- **Modules:** `Dockerfile`, `docker-compose.prod.yml`, `src/lexgraph_lah/db/bootstrap.py`, `src/lexgraph_lah/ui/word_addin/*`, `src/lexgraph_lah/ui/visual_gate.py`, `scripts/verify_prod_config.py`, `scripts/visual_regression.py`
+- **Context:** Production enterprise deployment requires strict network isolation for PostgreSQL 16 and Neo4j 5, least-privilege read-only containers, and live DB CI verification without slowing local development. Simultaneously, corporate legal teams review contracts natively in Microsoft Word and need an install-free `Office.js` companion sharing institutional UI tokens without Webpack/`node_modules` supply-chain bloat or flaky pixel-diff CI gates.
+- **Decision:**
+  1. **Isolated Multi-Stage Production Compose + Static Gate (`scripts/verify_prod_config.py`):** Bind PostgreSQL 16 (`postgres:16-alpine`) and Neo4j 5 (`neo4j:5-community`) exclusively to `db_net` (`internal: true`, zero host `ports:`), run `lexgraph-api` as non-root `UID 10001` with `read_only: true`, `/tmp` tmpfs, `cap_drop: ["ALL"]`, `no-new-privileges:true`, `:?required` fail-fast secrets (`POSTGRES_PASSWORD`, `NEO4J_AUTH`, `LEXGRAPH_API_KEYS`, `JWT_SECRET`, `LEXGRAPH_ATTESTATION_SEED`), idempotent startup bootstrap (`db/bootstrap.py`), and a live GitHub Actions `integration-backends` job testing Postgres & Neo4j parity.
+  2. **Zero-Bloat Word Add-in (`Office.js` + `MockOfficeHost`):** Serve `/word-addin/manifest.xml` (`TaskPaneApp` + `VersionOverridesV1_0`), `/word-addin/taskpane` (`350px`), `/word-addin/simulator`, and `/word-addin/assets/icon-*.png` natively from FastAPI sharing `tokens.css` with Office Web `frame-ancestors` CSP + CORS headers (`WordAddinHeadersMiddleware`). `word_bridge.js` targets `Word.run` (`WordApi 1.4+` `trackAll` + `insertComment`) and auto-binds to `MockOfficeHost` in the browser simulator.
+  3. **Two-Layer CI Visual Regression (`scripts/visual_regression.py`):** Lock animations/timestamps/Cytoscape coordinates under `?visual_test=1`, enforce **Layer A** anti-vibe geometry invariants (zero console/page errors, zero horizontal overflow, zero purple RGB/gradients, `{0, 2, 4, 6}px` radii, zero UI emojis, non-overlapping bounding boxes) across Desktop, Mobile, Task Pane, and Simulator viewports, and verify **Layer B** Retina (`2x`) golden PNGs via subpixel-AA-tolerant Pillow diffs (`<= 0.005` max diff ratio).
+- **Consequences:** Local `uv run pytest -q` stays 100% Docker-free and Playwright-free, while CI continuously verifies live PostgreSQL/Neo4j backend parity, container hardening invariants, Word Add-in workflows, and visual UI geometry.

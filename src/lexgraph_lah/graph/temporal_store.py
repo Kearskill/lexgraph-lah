@@ -69,6 +69,7 @@ def build_upsert_amendment_cypher(
     """
     eff_from_date = new_node.effective_from or new_node.valid_from
     eff_from = eff_from_date.isoformat()
+    valid_to_str = new_node.valid_to.isoformat() if new_node.valid_to else None
     eff_to_val = new_node.effective_to or new_node.valid_to
     eff_to = eff_to_val.isoformat() if eff_to_val else None
     prev_eff_to = (eff_from_date - timedelta(days=1)).isoformat()
@@ -85,8 +86,8 @@ def build_upsert_amendment_cypher(
         "language": new_node.language,
         "version": new_node.version,
         "text": new_node.text,
-        "valid_from": eff_from,
-        "valid_to": eff_to,
+        "valid_from": new_node.valid_from.isoformat(),
+        "valid_to": valid_to_str,
         "effective_from": eff_from,
         "effective_to": eff_to,
         "prev_effective_to": prev_eff_to,
@@ -343,6 +344,19 @@ class InMemoryGraphBackend:
         return None
 
 
+def _normalize_neo4j_value(val: Any) -> Any:
+    """Normalizes Neo4j driver Graph/Time objects into plain JSON-compatible Python types."""
+    if isinstance(val, list):
+        return [_normalize_neo4j_value(v) for v in val]
+    if isinstance(val, dict):
+        return {k: _normalize_neo4j_value(v) for k, v in val.items()}
+    if hasattr(val, "items") and hasattr(val, "element_id"):
+        return {k: _normalize_neo4j_value(v) for k, v in val.items()}
+    if hasattr(val, "iso_format"):
+        return val.iso_format()
+    return val
+
+
 class Neo4jGraphBackend:
     """
     Persistent Neo4j 5 backend (`GRAPH_BACKEND=neo4j`) executing parameterized Cypher
@@ -360,10 +374,11 @@ class Neo4jGraphBackend:
         driver: Any | None = None,
         executor: Any | None = None,
     ) -> None:
+        resolved_user, resolved_password = settings.resolved_neo4j_credentials()
         self.uri = uri or settings.neo4j_uri
         self.http_url = (http_url or settings.neo4j_http_url).rstrip("/")
-        self.user = user or settings.neo4j_user
-        self.password = password or settings.neo4j_password
+        self.user = user or resolved_user
+        self.password = password or resolved_password
         self.database = database or settings.neo4j_database
         self._driver = driver
         self._executor = executor
@@ -429,25 +444,36 @@ class Neo4jGraphBackend:
         if self._driver is not None:
             with self._driver.session(database=self.database) as session:
                 result = session.run(bundle.query, bundle.params)
-                return [dict(rec) for rec in result]
+                return [
+                    {k: _normalize_neo4j_value(v) for k, v in dict(rec).items()}
+                    for rec in result
+                ]
         return self._execute_http_cypher(bundle)
 
     def ensure_constraints(self) -> None:
-        self.execute_cypher(
-            CypherQueryBundle(
-                query=(
-                    "CREATE CONSTRAINT statutory_node_id_unique IF NOT EXISTS "
-                    "FOR (n:StatutoryNode) REQUIRE n.node_id IS UNIQUE"
-                ),
-                params={},
-            )
+        statements = (
+            "CREATE CONSTRAINT statutory_node_id_unique IF NOT EXISTS FOR (n:StatutoryNode) REQUIRE n.node_id IS UNIQUE",
+            "CREATE INDEX statutory_node_temporal_idx IF NOT EXISTS FOR (n:StatutoryNode) ON (n.valid_from, n.valid_to)",
+            "CREATE INDEX statutory_node_act_status_idx IF NOT EXISTS FOR (n:StatutoryNode) ON (n.act_name, n.status)",
+            "CREATE INDEX statutory_node_gazette_idx IF NOT EXISTS FOR (n:StatutoryNode) ON (n.gazette_date)",
         )
+        for stmt in statements:
+            self.execute_cypher(CypherQueryBundle(query=stmt, params={}))
 
     def health_check(self) -> bool:
+        err_types: list[type[BaseException]] = [RuntimeError, OSError, ValueError]
+        try:
+            neo4j_exc = importlib.import_module("neo4j.exceptions")
+            for name in ("Neo4jError", "DriverError"):
+                cls = getattr(neo4j_exc, name, None)
+                if isinstance(cls, type) and issubclass(cls, BaseException):
+                    err_types.append(cls)
+        except ImportError:
+            pass
         try:
             self.execute_cypher(CypherQueryBundle(query="RETURN 1 AS ok", params={}))
             return True
-        except RuntimeError:
+        except tuple(err_types):
             return False
 
     def close(self) -> None:

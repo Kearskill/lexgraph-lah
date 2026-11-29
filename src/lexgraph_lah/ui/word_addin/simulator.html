@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>lexgraph-lah | Microsoft Word Add-in Interactive Simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..600;1,8..60,400&display=swap" rel="stylesheet" />
+  <style>
+{{TOKENS_CSS}}
+{{SIMULATOR_CSS}}
+  </style>
+</head>
+<body data-theme="light">
+  <div class="sim-shell">
+    <header class="sim-topbar" role="banner">
+      <div class="sim-brand">
+        <span class="sim-logo" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" /><path d="M5 7h14" /><path d="M5 7l-2 6h4l-2-6z" /><path d="M19 7l-2 6h4l-2-6z" /><path d="M8 21h8" />
+          </svg>
+        </span>
+        <span class="sim-wordmark">lexgraph-lah</span>
+        <span class="sim-pill mono">Word Add-in Simulator &middot; Office.js</span>
+      </div>
+      <div class="sim-nav-actions">
+        <a href="/" class="sim-btn sim-btn-secondary">Legal Workbench</a>
+        <a href="/word-addin/manifest.xml" target="_blank" rel="noopener noreferrer" class="sim-btn sim-btn-secondary mono">manifest.xml</a>
+        <button id="simResetDocBtn" type="button" class="sim-btn sim-btn-secondary" onclick="simResetDocument()">Reset Document</button>
+      </div>
+    </header>
+
+    <div class="sim-workspace">
+      <section class="sim-word-surface" aria-label="Simulated Microsoft Word Document Surface">
+        <div class="sim-doc-toolbar">
+          <div class="sim-doc-meta">
+            <span class="sim-doc-title">Master_Data_Processing_&_Technology_Services_Agreement_MY_2026.docx</span>
+            <span class="sim-doc-status mono">Track Changes: ON (WordApi 1.4 MockHost)</span>
+          </div>
+          <span class="sim-doc-hint">Click any clause to focus selection in the 350px Word Add-in pane</span>
+        </div>
+
+        <div class="sim-doc-split">
+          <article id="wordDocCanvas" class="word-page" aria-label="Contract Clauses">
+            <div class="word-doc-header">
+              <div class="word-doc-kicker mono">SCHEDULE 2 &mdash; MALAYSIAN STATUTORY COMPLIANCE &amp; SERVICE OBLIGATIONS</div>
+              <h1 class="word-doc-h1">Vendor Data Processing, Cyber Incident &amp; e-Invoicing Schedule</h1>
+            </div>
+            <div id="wordClausesContainer" class="word-clauses"></div>
+          </article>
+
+          <aside class="word-margin-rail" aria-label="Word Margin Comments">
+            <div class="margin-rail-head">
+              <span class="margin-rail-title">Statutory Margin Comments</span>
+              <span id="marginCommentCount" class="sim-pill mono">0</span>
+            </div>
+            <div id="wordMarginRail" class="margin-rail-list">
+              <div class="margin-empty">No statutory review comments inserted yet. Audit a clause and click Insert Margin Comment.</div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <aside class="sim-taskpane-dock" aria-label="Word Add-in Task Pane Container">
+        <iframe
+          id="wordTaskpaneFrame"
+          title="LexGraph Word Add-in Task Pane"
+          src="/word-addin/taskpane?simulator=1{{VISUAL_TEST_QS}}">
+        </iframe>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+{{SIMULATOR_JS}}
+  </script>
+</body>
+</html>

@@ -18,7 +18,7 @@
   uv sync --all-extras --dev --frozen && uv run lexgraph-lah
   # Open http://localhost:8000/demo -> click any 1-click "Load Sample Scenario" preset
   ```
-- **Deep Dives:** [Staff Architecture Decisions (ADR-001..007)](./docs/ARCHITECTURE_DECISIONS.md) &bull; [Evaluation, Calibration (`ECE`/Brier/`Recall@K`) & Limitations](./docs/EVALUATION_AND_LIMITATIONS.md)
+- **Deep Dives:** [Staff Architecture Decisions (ADR-001..008)](./docs/ARCHITECTURE_DECISIONS.md) &bull; [Evaluation, Calibration (`ECE`/Brier/`Recall@K`) & Limitations](./docs/EVALUATION_AND_LIMITATIONS.md) &bull; [Word Add-in Simulator (`http://localhost:8000/word-addin/simulator`)](./docs/ui-preview/06-word-addin-simulator.png)
 
 ---
 
@@ -92,6 +92,30 @@ Enterprise profile (adds **Redis 7** for cross-worker PII vault + **PostgreSQL 1
 docker compose --profile enterprise up --build
 ```
 
+### Option 3: Hardened Production Topology (`docker-compose.prod.yml`)
+
+Zero host-exposed DB ports (`postgres` and `neo4j` strictly isolated on `internal: true` `db_net`), unprivileged non-root runtime (`UID 10001`), read-only root filesystem, `cap_drop: ["ALL"]`, `no-new-privileges`, fail-fast secret checks (`:?required`), idempotent startup DDL/constraint bootstrap, and optional Caddy HTTPS termination (`--profile tls`):
+
+```bash
+cp .env.prod.example .env.prod
+# Populate required secrets in .env.prod (POSTGRES_PASSWORD, NEO4J_AUTH, LEXGRAPH_API_KEYS, JWT_SECRET, LEXGRAPH_ATTESTATION_SEED)
+uv run python scripts/verify_prod_config.py
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+```
+
+### Zero-Bloat Microsoft Word Add-in (`Office.js` + Interactive Simulator)
+
+Serve the Word Task Pane natively from FastAPI sharing `tokens.css` (zero Webpack/React/`node_modules`):
+
+```bash
+# Open interactive split-screen simulator locally:
+#   http://localhost:8000/word-addin/simulator
+# Or generate a sideloadable Office TaskPaneApp manifest.xml bound to your HTTPS host:
+uv run python -m lexgraph_lah.ui.word_addin.manifest_cli \
+  --base-url https://compliance.example.my \
+  --output lexgraph-word-manifest.xml
+```
+
 ### Gazette Ingestion CLI
 
 ```bash
@@ -154,7 +178,24 @@ uv run python -m lexgraph_lah.portfolio.worker --poll-interval 2.0
 | `/api/v1/attestation/verify` | `POST` | Cryptographically verifies digest, `as_of_date`, citations, SHA-256 chain, and Ed25519 signature. |
 | `/api/v1/finops/tenant-usage` | `GET` | Returns tenant-scoped cumulative USD/MYR FinOps telemetry, cache hits, fallback runs, and budget guardrail status. |
 | `/api/v1/security/scan` | `POST` | Zero-token OOXML `.docx` / `.pdf` / raw-text IPI, Unicode bidi/zero-width/homoglyph, `comments.xml`/`footnotes.xml`, and zip-bomb firewall scanner. |
+| `/word-addin/manifest.xml` | `GET` | Dynamically templated Office `TaskPaneApp` (`VersionOverridesV1_0`, `ReadWriteDocument`) sideload manifest. |
+| `/word-addin/taskpane` | `GET` | Compact `350px` Institutional Word Task Pane with 5-node SSE progress, `Act 388 s. 63` crosswalk, tracked redline & margin comment triggers. |
+| `/word-addin/simulator` | `GET` | Split-screen browser Word Simulator (paper contract canvas + margin comments rail + embedded `350px` task pane). |
 | `/mcp` | `POST` | Streamable HTTP JSON-RPC 2.0 MCP server (`15` tools including `compile_counter_redline_docx`; stdio via `python -m lexgraph_lah.mcp.jsonrpc --stdio`). |
+
+---
+
+## Institutional UI Previews & Visual Regression Gate
+
+- **Master 6-View Overview Composite:** [docs/ui-preview/00-full-overview-composite.png](./docs/ui-preview/00-full-overview-composite.png)
+- **Word Add-in Simulator (Tracked Redline + Statutory Margin Comment Proof):** [docs/ui-preview/06-word-addin-simulator.png](./docs/ui-preview/06-word-addin-simulator.png)
+
+```bash
+# Run CI Anti-Vibe Geometry (Layer A) + Retina Golden Diff Gate (Layer B):
+uv run --with playwright --with pillow python scripts/visual_regression.py
+# Regenerate golden baselines cleanly after intentional UI changes:
+uv run --with playwright --with pillow python scripts/visual_regression.py --update-baselines
+```
 
 ---
 

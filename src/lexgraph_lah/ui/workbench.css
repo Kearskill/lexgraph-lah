@@ -27,6 +27,14 @@ body {
   display: none !important;
 }
 
+.visual-test-mode *,
+.visual-test-mode *::before,
+.visual-test-mode *::after {
+  animation: none !important;
+  transition: none !important;
+  caret-color: transparent !important;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

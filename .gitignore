@@ -1,6 +1,8 @@
 ﻿.env
 .env.*
 !.env.example
+!.env.prod.example
+artifacts/
 __pycache__/
 *.py[cod]
 .venv/

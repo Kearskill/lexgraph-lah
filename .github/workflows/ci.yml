@@ -28,13 +28,123 @@ jobs:
         run: uv sync --all-extras --dev --frozen
 
       - name: Run Ruff Linter
-        run: uv run ruff check src/ tests/ evals/
+        run: uv run ruff check src/ tests/ evals/ scripts/
+
+      - name: Validate Hardened Production Docker & Compose Invariants
+        run: uv run python scripts/verify_prod_config.py
 
       - name: Run Mypy Static Type Checker
-        run: uv run mypy src/ evals/ --ignore-missing-imports
+        run: uv run mypy src/ tests/ evals/ --ignore-missing-imports
 
       - name: Run Deterministic Pytest Suite
         run: uv run pytest -v
 
       - name: Run Determinism & FinOps Benchmark (Mock Mode)
         run: uv run python -m evals.run_benchmark --mode mock --trials 2
+
+  integration-backends:
+    name: Live PostgreSQL 16 & Neo4j 5 Parity Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: lexgraph
+          POSTGRES_USER: lexgraph
+          POSTGRES_PASSWORD: ci-postgres-pass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U lexgraph -d lexgraph"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=6
+
+      neo4j:
+        image: neo4j:5-community
+        env:
+          NEO4J_AUTH: neo4j/ci-neo4j-pass
+        ports:
+          - 7474:7474
+          - 7687:7687
+        options: >-
+          --health-cmd="cypher-shell -a bolt://localhost:7687 -u neo4j -p ci-neo4j-pass 'RETURN 1'"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+          --health-start-period=25s
+
+    env:
+      APP_ENV: test
+      GEMINI_API_KEY: mock-ci-key-zero-cost
+      LEXGRAPH_RUN_LIVE_DB_TESTS: "1"
+      TEST_POSTGRES_DSN: postgresql://lexgraph:ci-postgres-pass@127.0.0.1:5432/lexgraph
+      TEST_NEO4J_URI: bolt://127.0.0.1:7687
+      TEST_NEO4J_HTTP_URL: http://127.0.0.1:7474
+      TEST_NEO4J_USER: neo4j
+      TEST_NEO4J_PASSWORD: ci-neo4j-pass
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install uv and set up Python 3.12
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Sync locked dependencies from uv.lock
+        run: uv sync --all-extras --dev --frozen
+
+      - name: Run Live PostgreSQL & Neo4j Integration Parity Suite
+        run: uv run --with "psycopg[binary]" --with neo4j pytest -v -m integration tests/test_live_backends_integration.py
+
+  visual-regression:
+    name: Anti-Vibe Geometry & Visual Regression Gate
+    runs-on: ubuntu-latest
+
+    env:
+      APP_ENV: test
+      AUTH_MODE: disabled
+      GEMINI_API_KEY: mock-ci-key-zero-cost
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install uv and set up Python 3.12
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Sync locked dependencies from uv.lock
+        run: uv sync --all-extras --dev --frozen
+
+      - name: Cache Playwright Chromium browser binaries
+        uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('uv.lock') }}
+
+      - name: Install Playwright Chromium & system dependencies
+        run: |
+          uv run --with playwright playwright install chromium
+          uv run --with playwright playwright install-deps chromium
+
+      - name: Run Layer A Geometry & Layer B Retina Golden PNG Gate
+        run: >
+          uv run --with playwright --with pillow python scripts/visual_regression.py
+          --candidate-dir artifacts/visual-candidates
+          --diff-dir artifacts/visual-diffs
+
+      - name: Upload UI Preview Baselines & Diff Heatmaps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-regression-proofs
+          path: |
+            docs/ui-preview/*.png
+            artifacts/visual-diffs/
+          if-no-files-found: ignore

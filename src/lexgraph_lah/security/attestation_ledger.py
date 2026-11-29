@@ -63,15 +63,20 @@ class AttestationSigner(Protocol):
 
 
 class Ed25519AttestationSigner:
-    """Ed25519 asymmetric signer backed by PEM private key or process-local keypair."""
+    """
+    Ed25519 asymmetric signer backed by PEM private key, deterministic SHA-256 seed
+    (`LEXGRAPH_ATTESTATION_SEED`), or ephemeral process-local keypair.
+    """
 
     def __init__(
         self,
         *,
         private_key_pem: str | None = None,
+        seed: str | None = None,
         key_id: str | None = None,
     ) -> None:
         raw_pem = (private_key_pem or "").strip()
+        raw_seed = (seed or "").strip()
         if raw_pem:
             loaded = serialization.load_pem_private_key(
                 raw_pem.encode("utf-8"), password=None
@@ -81,6 +86,9 @@ class Ed25519AttestationSigner:
                     "ATTESTATION_ED25519_PRIVATE_KEY_PEM must be an Ed25519 key."
                 )
             self._private_key = loaded
+        elif raw_seed:
+            seed_bytes = hashlib.sha256(raw_seed.encode("utf-8")).digest()
+            self._private_key = Ed25519PrivateKey.from_private_bytes(seed_bytes)
         else:
             self._private_key = Ed25519PrivateKey.generate()
         self._public_key: Ed25519PublicKey = self._private_key.public_key()
@@ -541,6 +549,7 @@ class AttestationLedger:
         self._lock = threading.RLock()
         self._signer: AttestationSigner = signer or Ed25519AttestationSigner(
             private_key_pem=settings.attestation_ed25519_private_key_pem or None,
+            seed=settings.lexgraph_attestation_seed or None,
             key_id=settings.attestation_ed25519_key_id,
         )
         if backend is not None:

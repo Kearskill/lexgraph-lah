@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LexGraph-LAH | Word Compliance Task Pane</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..600;1,8..60,400&display=swap" rel="stylesheet" />
+  <style>
+{{TOKENS_CSS}}
+{{TASKPANE_CSS}}
+  </style>
+  {{OFFICE_SCRIPT_TAG}}
+</head>
+<body data-theme="light" data-simulator="{{SIMULATOR_FLAG}}">
+  <div class="tp-shell">
+    <header class="tp-header" role="banner">
+      <div class="tp-brand">
+        <span class="tp-logo" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" /><path d="M5 7h14" /><path d="M5 7l-2 6h4l-2-6z" /><path d="M19 7l-2 6h4l-2-6z" /><path d="M8 21h8" />
+          </svg>
+        </span>
+        <span class="tp-wordmark">LexGraph Audit</span>
+      </div>
+      <div class="tp-host-pills">
+        <span id="tpHostBadge" class="tp-badge tp-badge-neutral mono">HOST</span>
+        <span id="tpClauseBadge" class="tp-badge tp-badge-accent mono">Clause 5.1</span>
+      </div>
+    </header>
+
+    <section class="tp-context-strip" aria-label="Audit Parameters">
+      <div class="tp-field-row">
+        <label class="tp-label" for="tpAsOfDate">as_of_date</label>
+        <input id="tpAsOfDate" type="date" value="2026-03-15" class="tp-input mono" />
+        <label class="tp-label sr-only" for="tpTerritory">Territory</label>
+        <select id="tpTerritory" class="tp-select" aria-label="Malaysian Territory">
+          <option value="All Malaysia">All Malaysia</option>
+          <option value="Peninsular Malaysia">Peninsular</option>
+          <option value="Sabah">Sabah</option>
+          <option value="Sarawak">Sarawak</option>
+          <option value="Labuan">Labuan</option>
+          <option value="Federal Territories">Federal Terr.</option>
+        </select>
+      </div>
+
+      <div class="tp-toggle-row">
+        <div class="tp-seg" role="group" aria-label="Language toggle">
+          <button id="tpLangEnBtn" type="button" class="tp-seg-btn is-active" aria-pressed="true" onclick="tpSetLanguage('en')">EN</button>
+          <button id="tpLangBmBtn" type="button" class="tp-seg-btn" aria-pressed="false" onclick="tpSetLanguage('bm')">BM</button>
+        </div>
+        <div class="tp-seg" role="group" aria-label="Persona toggle">
+          <button id="tpPersonaPractBtn" type="button" class="tp-seg-btn is-active" aria-pressed="true" onclick="tpSetPersona('PRACTITIONER')">Practitioner</button>
+          <button id="tpPersonaRakyatBtn" type="button" class="tp-seg-btn" aria-pressed="false" onclick="tpSetPersona('RAKYAT')">Rakyat</button>
+        </div>
+      </div>
+
+      <div class="tp-selection-box">
+        <div class="tp-selection-head">
+          <span class="tp-caption">Active Word Selection</span>
+          <button id="tpRefreshSelBtn" type="button" class="tp-link-btn" onclick="tpSyncSelection()" title="Sync current Word selection">Sync</button>
+        </div>
+        <div id="tpSelectionPreview" class="tp-selection-preview">Loading active clause from host...</div>
+      </div>
+
+      <div class="tp-actions">
+        <button id="auditSelectedBtn" type="button" class="tp-btn tp-btn-primary" aria-busy="false" onclick="tpRunAudit('selection')">
+          <svg class="tp-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+          <span>Audit Selected Clause</span>
+        </button>
+        <button id="scanFullDocBtn" type="button" class="tp-btn tp-btn-secondary" aria-busy="false" onclick="tpRunAudit('document')">
+          <svg class="tp-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" />
+          </svg>
+          <span>Scan Full Document</span>
+        </button>
+      </div>
+
+      <div id="sseProgressWrap" class="tp-sse-wrap" aria-label="5-node pipeline progress">
+        <div class="tp-sse-meta">
+          <span id="tpSseStatusText" class="tp-caption mono">Pipeline ready (5 nodes)</span>
+          <span id="tpSseStepCount" class="tp-caption mono">0 / 5</span>
+        </div>
+        <div id="sseProgressBar" class="tp-sse-bar" role="progressbar" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0">
+          <span class="tp-sse-seg" data-node="0"></span>
+          <span class="tp-sse-seg" data-node="1"></span>
+          <span class="tp-sse-seg" data-node="2"></span>
+          <span class="tp-sse-seg" data-node="3"></span>
+          <span class="tp-sse-seg" data-node="4"></span>
+        </div>
+      </div>
+
+      <div class="tp-telemetry-strip">
+        <span class="tp-tele-pill mono">PII Vault: <strong id="tpPiiCount">0</strong></span>
+        <span class="tp-tele-pill mono">FinOps: <strong id="tpFinOpsMyr">RM 0.0000</strong></span>
+        <span class="tp-tele-pill mono">Sig: <strong id="tpAttestationHash">PENDING</strong></span>
+      </div>
+    </section>
+
+    <main id="tpFindingsList" class="tp-findings" aria-live="polite">
+      <div class="tp-empty-state">
+        <div class="tp-empty-title">Select a clause and run audit</div>
+        <div class="tp-empty-sub">Audits execute point-in-time Malaysian statutes, Act 388 s. 63 BM/EN crosswalks, and AES-256-GCM PII scrubbing.</div>
+      </div>
+    </main>
+
+    <div id="tpToast" class="tp-toast hidden mono" role="status"></div>
+  </div>
+
+  <script>
+{{WORD_BRIDGE_JS}}
+{{TASKPANE_JS}}
+  </script>
+</body>
+</html>

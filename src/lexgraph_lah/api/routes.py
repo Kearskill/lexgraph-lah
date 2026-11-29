@@ -147,6 +147,12 @@ from lexgraph_lah.telemetry.tracer import (
     telemetry_registry,
 )
 from lexgraph_lah.ui.render import render_workbench_html
+from lexgraph_lah.ui.word_addin import (
+    read_word_addin_asset,
+    render_manifest_xml,
+    render_simulator_html,
+    render_taskpane_html,
+)
 
 router = APIRouter()
 
@@ -2366,6 +2372,51 @@ async def get_fixture(fixture_id: str) -> dict[str, Any]:
         if item.get("fixture_id") == normalized or item.get("filename") == fixture_id:
             return item
     raise HTTPException(status_code=404, detail=f"Fixture '{fixture_id}' not found.")
+
+
+@router.get("/word-addin/manifest.xml")
+async def get_word_addin_manifest(
+    base_url: str | None = Query(
+        default=None,
+        description="Optional override for LEXGRAPH_PUBLIC_BASE_URL in sideload manifest.",
+    ),
+) -> Response:
+    """Serves the dynamically templated Office TaskPaneApp manifest.xml."""
+    xml_body = render_manifest_xml(base_url=base_url)
+    return Response(content=xml_body, media_type="application/xml")
+
+
+@router.get("/word-addin/taskpane", response_class=HTMLResponse)
+async def get_word_addin_taskpane(
+    simulator: int = Query(default=0),
+    visual_test: int = Query(default=0),
+) -> HTMLResponse:
+    """Serves the compact 350px Microsoft Word Add-in Task Pane UI."""
+    html_body = render_taskpane_html(
+        simulator_mode=bool(simulator),
+        visual_test=bool(visual_test),
+    )
+    return HTMLResponse(content=html_body)
+
+
+@router.get("/word-addin/simulator", response_class=HTMLResponse)
+async def get_word_addin_simulator(
+    visual_test: int = Query(default=0),
+) -> HTMLResponse:
+    """Serves the split-screen Word Add-in Browser Simulator harness."""
+    html_body = render_simulator_html(visual_test=bool(visual_test))
+    return HTMLResponse(content=html_body)
+
+
+@router.get("/word-addin/assets/{asset_name}")
+async def get_word_addin_asset(asset_name: str) -> Response:
+    """Serves crisp institutional PNG icon assets referenced in manifest.xml."""
+    asset_bytes = read_word_addin_asset(asset_name)
+    if asset_bytes is None:
+        raise HTTPException(
+            status_code=404, detail=f"Word Add-in asset '{asset_name}' not found."
+        )
+    return Response(content=asset_bytes, media_type="image/png")
 
 
 DEMO_HTML = render_workbench_html("audit")

@@ -48,7 +48,12 @@ PUBLIC_EXEMPT_GET_PATHS: set[str] = {
     "/openapi.json",
     "/redoc",
     "/api/v1/attestation/public-key",
+    "/word-addin/manifest.xml",
+    "/word-addin/taskpane",
+    "/word-addin/simulator",
 }
+
+PUBLIC_EXEMPT_GET_PREFIXES: tuple[str, ...] = ("/word-addin/assets/",)
 
 MCP_VIEWER_METHODS: set[str] = {
     "initialize",
@@ -284,22 +289,53 @@ class APIKeyRegistry:
     def lookup(self, raw_key: str, *, extra_json: str = "") -> dict[str, str] | None:
         presented = hash_api_key(raw_key)
         candidates: dict[str, dict[str, str]] = {}
-        if extra_json and extra_json.strip():
-            try:
-                parsed = json.loads(extra_json)
-                if isinstance(parsed, dict):
-                    for k_hash, entry in parsed.items():
-                        if isinstance(entry, dict) and entry.get("tenant_id"):
-                            role_val = str(entry.get("role") or "auditor").lower()
-                            candidates[str(k_hash).strip().lower()] = {
-                                "tenant_id": str(entry["tenant_id"]),
-                                "role": role_val
-                                if role_val in VALID_AUTH_ROLES
-                                else "auditor",
-                                "subject": str(entry.get("subject") or "api-key-user"),
-                            }
-            except json.JSONDecodeError:
-                pass
+        raw_cfg = (extra_json or "").strip()
+        if raw_cfg:
+            if raw_cfg.startswith("{"):
+                try:
+                    parsed = json.loads(raw_cfg)
+                    if isinstance(parsed, dict):
+                        for k_hash, entry in parsed.items():
+                            if isinstance(entry, dict) and entry.get("tenant_id"):
+                                role_val = str(entry.get("role") or "auditor").lower()
+                                candidates[str(k_hash).strip().lower()] = {
+                                    "tenant_id": str(entry["tenant_id"]),
+                                    "role": role_val
+                                    if role_val in VALID_AUTH_ROLES
+                                    else "auditor",
+                                    "subject": str(
+                                        entry.get("subject") or "api-key-user"
+                                    ),
+                                }
+                except json.JSONDecodeError:
+                    pass
+            else:
+                for token in raw_cfg.split(","):
+                    item = token.strip()
+                    if not item or ":" not in item:
+                        continue
+                    parts = [p.strip() for p in item.split(":")]
+                    key_or_hash = parts[0]
+                    tenant = parts[1] if len(parts) > 1 and parts[1] else ""
+                    if not key_or_hash or not tenant:
+                        continue
+                    role_raw = (
+                        parts[2].lower() if len(parts) > 2 and parts[2] else "auditor"
+                    )
+                    subj = parts[3] if len(parts) > 3 and parts[3] else "api-key-user"
+                    is_hex_digest = len(key_or_hash) == 64 and all(
+                        c in "0123456789abcdefABCDEF" for c in key_or_hash
+                    )
+                    k_hash = (
+                        key_or_hash.lower()
+                        if is_hex_digest
+                        else hash_api_key(key_or_hash)
+                    )
+                    candidates[k_hash] = {
+                        "tenant_id": tenant,
+                        "role": role_raw if role_raw in VALID_AUTH_ROLES else "auditor",
+                        "subject": subj,
+                    }
         with self._lock:
             candidates.update(self._keys)
 
@@ -491,8 +527,9 @@ class EnterpriseSecurityMiddleware:
             await resp(scope, receive, send)
             return
 
-        is_public_exempt = (
-            method in {"GET", "HEAD", "OPTIONS"} and path in PUBLIC_EXEMPT_GET_PATHS
+        is_public_exempt = method in {"GET", "HEAD", "OPTIONS"} and (
+            path in PUBLIC_EXEMPT_GET_PATHS
+            or any(path.startswith(prefix) for prefix in PUBLIC_EXEMPT_GET_PREFIXES)
         )
 
         # Authenticate principal unless endpoint is explicitly public read-only
@@ -519,7 +556,7 @@ class EnterpriseSecurityMiddleware:
                 await resp(scope, receive, send)
                 return
             entry = default_api_key_registry.lookup(
-                raw_key, extra_json=settings.auth_api_keys_json
+                raw_key, extra_json=settings.resolved_api_keys_raw()
             )
             if entry is None:
                 resp = JSONResponse(

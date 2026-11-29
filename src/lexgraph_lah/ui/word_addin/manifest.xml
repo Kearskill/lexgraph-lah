@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<OfficeApp
+  xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+  xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
+  xsi:type="TaskPaneApp">
+  <Id>a74e2b91-5c4d-4e82-9a31-8b2f1c6d0e42</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>LexGraph-LAH</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="LexGraph-LAH Malaysian Legal Compliance"/>
+  <Description DefaultValue="Deterministic Malaysian multi-regime statutory compliance auditor, tracked redliner, and Ed25519 attestation companion for Microsoft Word."/>
+  <IconUrl DefaultValue="{{BASE_URL}}/word-addin/assets/icon-32.png"/>
+  <HighResolutionIconUrl DefaultValue="{{BASE_URL}}/word-addin/assets/icon-64.png"/>
+  <SupportUrl DefaultValue="{{BASE_URL}}/docs"/>
+  <AppDomains>
+    <AppDomain>{{BASE_URL}}</AppDomain>
+  </AppDomains>
+  <Hosts>
+    <Host Name="Document"/>
+  </Hosts>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="{{BASE_URL}}/word-addin/taskpane"/>
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Document">
+        <DesktopFormFactor>
+          <GetStarted>
+            <Title resid="LexGraph.GetStartedTitle"/>
+            <Description resid="LexGraph.GetStartedDescription"/>
+            <LearnMoreUrl resid="LexGraph.SupportUrl"/>
+          </GetStarted>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="LexGraph.Group">
+                <Label resid="LexGraph.GroupLabel"/>
+                <Icon>
+                  <bt:Image size="16" resid="LexGraph.Icon16"/>
+                  <bt:Image size="32" resid="LexGraph.Icon32"/>
+                  <bt:Image size="80" resid="LexGraph.Icon80"/>
+                </Icon>
+                <Control xsi:type="Button" id="LexGraph.OpenTaskpaneButton">
+                  <Label resid="LexGraph.ButtonLabel"/>
+                  <Supertip>
+                    <Title resid="LexGraph.ButtonLabel"/>
+                    <Description resid="LexGraph.ButtonTooltip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="LexGraph.Icon16"/>
+                    <bt:Image size="32" resid="LexGraph.Icon32"/>
+                    <bt:Image size="80" resid="LexGraph.Icon80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>LexGraph.TaskpaneId1</TaskpaneId>
+                    <SourceLocation resid="LexGraph.Taskpane.Url"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="LexGraph.Icon16" DefaultValue="{{BASE_URL}}/word-addin/assets/icon-16.png"/>
+        <bt:Image id="LexGraph.Icon32" DefaultValue="{{BASE_URL}}/word-addin/assets/icon-32.png"/>
+        <bt:Image id="LexGraph.Icon80" DefaultValue="{{BASE_URL}}/word-addin/assets/icon-80.png"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="LexGraph.SupportUrl" DefaultValue="{{BASE_URL}}/docs"/>
+        <bt:Url id="LexGraph.Taskpane.Url" DefaultValue="{{BASE_URL}}/word-addin/taskpane"/>
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="LexGraph.GetStartedTitle" DefaultValue="LexGraph-LAH Legal Audit"/>
+        <bt:String id="LexGraph.GroupLabel" DefaultValue="LexGraph-LAH"/>
+        <bt:String id="LexGraph.ButtonLabel" DefaultValue="Open LexGraph Audit"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="LexGraph.GetStartedDescription" DefaultValue="Launch deterministic Malaysian statutory compliance auditing, Act 388 BM/EN crosswalks, and tracked redlines directly inside Word."/>
+        <bt:String id="LexGraph.ButtonTooltip" DefaultValue="Open the LexGraph-LAH compliance task pane to audit clauses, apply tracked redlines, and insert statutory margin comments."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>

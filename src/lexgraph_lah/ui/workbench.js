@@ -3,6 +3,16 @@
    ========================================================================== */
 
 let FIXTURES_MAP = {};
+const IS_VISUAL_TEST_MODE = new URLSearchParams(window.location.search).get('visual_test') === '1';
+if (IS_VISUAL_TEST_MODE) {
+  document.documentElement.classList.add('visual-test-mode');
+  window.__LEXGRAPH_VISUAL_TEST__ = true;
+}
+
+function detVisualVal(actualVal, lockedFallback) {
+  return window.__LEXGRAPH_VISUAL_TEST__ ? lockedFallback : actualVal;
+}
+
 let CURRENT_SCOPE = 'All Malaysia';
 let CURRENT_PERSONA = 'PRACTITIONER';
 let CURRENT_LANG_MODE = 'bilingual';
@@ -949,7 +959,7 @@ function renderPersonaCard(data) {
 function renderTelemetryCommon(t) {
   const promptTok = t.prompt_tokens ?? Math.round((t.total_tokens || 0) * 0.75);
   const compTok = t.completion_tokens ?? ((t.total_tokens || 0) - promptTok);
-  document.getElementById('receiptTraceBadge').textContent = t.trace_id || 'span-recorded';
+  document.getElementById('receiptTraceBadge').textContent = detVisualVal(t.trace_id || 'span-recorded', 'span-det-0001');
   document.getElementById('receiptUsd').textContent = `$${(t.estimated_cost_usd || 0).toFixed(6)}`;
   document.getElementById('receiptMyr').textContent = `RM ${(t.estimated_cost_myr || 0).toFixed(6)}`;
   document.getElementById('liveBurnTickerUsd').textContent = `$${(t.estimated_cost_usd || 0).toFixed(6)}`;
@@ -957,7 +967,7 @@ function renderTelemetryCommon(t) {
   document.getElementById('receiptPromptTokens').textContent = promptTok;
   document.getElementById('receiptCompletionTokens').textContent = compTok;
   document.getElementById('receiptTotalTokens').textContent = t.total_tokens || 0;
-  document.getElementById('receiptLatency').textContent = `${(t.latency_ms || 0).toFixed(2)} ms`;
+  document.getElementById('receiptLatency').textContent = detVisualVal(`${(t.latency_ms || 0).toFixed(2)} ms`, '14.20 ms');
   document.getElementById('receiptRetries').textContent = `${t.retry_count || 0} / 2`;
   document.getElementById('trailNode1Tokens').textContent = `${t.total_tokens || 0} tok`;
 
@@ -1003,8 +1013,9 @@ function renderAttestationManifest(manifest) {
   if (verifyInput && manifest.manifest_id) {
     verifyInput.value = manifest.manifest_id;
   }
+  const dispManifestId = detVisualVal(manifest.manifest_id || '-', 'ATT-DET-0001');
   bodyEl.innerHTML = `
-    <div>Manifest ID: <strong>${escapeHtml(manifest.manifest_id || '-')}</strong> &middot; Key: ${escapeHtml(manifest.signing_key_id || 'Ed25519')}</div>
+    <div>Manifest ID: <strong>${escapeHtml(dispManifestId)}</strong> &middot; Key: ${escapeHtml(manifest.signing_key_id || 'Ed25519')}</div>
     <div>Doc SHA-256: ${escapeHtml(manifest.input_doc_sha256)}</div>
     <div>Graph State Hash: ${escapeHtml(manifest.graph_state_hash)} &middot; Manifest SHA-256: ${escapeHtml(manifest.manifest_sha256)}</div>
   `;
@@ -1499,7 +1510,9 @@ async function compileCounterRedlineDocx() {
 
     if (receiptBox) {
       receiptBox.classList.remove('hidden');
-      const manifestId = data.attestation_manifest ? data.attestation_manifest.manifest_id : '-';
+      const rawManifestId = data.attestation_manifest ? data.attestation_manifest.manifest_id : '-';
+      const manifestId = detVisualVal(rawManifestId, 'ATT-DET-NEG-0001');
+      const shaShort = detVisualVal((data.output_docx_sha256 || '').slice(0, 16), 'DET-DOCX-SHA256');
       receiptBox.innerHTML = `
         <span class="status-badge status-compliant">COMPILED ${escapeHtml(data.filename)}</span>
         &middot; Counter: <strong>${data.counter_proposed_count}</strong>
@@ -1508,7 +1521,7 @@ async function compileCounterRedlineDocx() {
         &middot; Comments: <strong>${data.comments_appended}</strong>
         &middot; PII Rehydrated: <strong>${data.rehydrated_pii_count}</strong>
         &middot; Tokens: <strong>0 ($0.00)</strong>
-        &middot; SHA-256: <span class="mono">${escapeHtml((data.output_docx_sha256 || '').slice(0, 16))}...</span>
+        &middot; SHA-256: <span class="mono">${escapeHtml(shaShort)}...</span>
         &middot; Manifest: <span class="mono">${escapeHtml(manifestId)}</span>
       `;
     }
@@ -2003,6 +2016,37 @@ async function refreshAll(useDateFilter) {
   const cyContainer = document.getElementById('cy');
   if (cyContainer && typeof window.cytoscape === 'function' && CURRENT_VIEW === 'graph') {
     window.__LEXGRAPH_CY_READY__ = false;
+    const nodeElems = elements
+      .filter(el => el.data && !el.data.source)
+      .slice()
+      .sort((a, b) => String(a.data.id).localeCompare(String(b.data.id)));
+    const presetPositions = {};
+    nodeElems.forEach((el, idx) => {
+      presetPositions[el.data.id] = {
+        x: (idx % 4) * 230 + 120,
+        y: Math.floor(idx / 4) * 130 + 90
+      };
+    });
+    const layoutCfg = window.__LEXGRAPH_VISUAL_TEST__
+      ? {
+          name: 'preset',
+          positions: ele => presetPositions[ele.id()] || { x: 120, y: 90 },
+          padding: 24,
+          fit: true,
+          animate: false
+        }
+      : {
+          name: 'cose',
+          nodeRepulsion: 24000,
+          idealEdgeLength: 110,
+          edgeElasticity: 90,
+          componentSpacing: 140,
+          nodeOverlap: 28,
+          gravity: 0.35,
+          numIter: 900,
+          padding: 24,
+          animate: false
+        };
     LAST_CY_INSTANCE = window.cytoscape({
       container: cyContainer,
       elements,
@@ -2055,18 +2099,7 @@ async function refreshAll(useDateFilter) {
           }
         }
       ],
-      layout: {
-        name: 'cose',
-        nodeRepulsion: 24000,
-        idealEdgeLength: 110,
-        edgeElasticity: 90,
-        componentSpacing: 140,
-        nodeOverlap: 28,
-        gravity: 0.35,
-        numIter: 900,
-        padding: 24,
-        animate: false
-      }
+      layout: layoutCfg
     });
 
     LAST_CY_INSTANCE.on('tap', 'node', evt => {
@@ -2097,23 +2130,25 @@ function updateMetricsDom(metricsRes) {
   setVal('kpiTokens', `${metricsRes.total_tokens ?? 0} tokens`);
   setVal('kpiUsd', `$${(metricsRes.total_cost_usd || 0).toFixed(6)} USD`);
   setVal('kpiMyr', `RM ${(metricsRes.total_cost_myr || 0).toFixed(6)}`);
-  setVal('kpiLatency', `${metricsRes.average_latency_ms || 0} ms avg`);
+  setVal('kpiLatency', detVisualVal(`${metricsRes.average_latency_ms || 0} ms avg`, '14.20 ms avg'));
   setVal('kpiGrounded', `${((metricsRes.grounded_rate ?? 1) * 100).toFixed(1)}%`);
 
   const tbody = document.getElementById('spanTableBody');
   if (!tbody) return;
   tbody.innerHTML = '';
-  (metricsRes.spans || []).forEach(s => {
+  (metricsRes.spans || []).forEach((s, idx) => {
     const tr = document.createElement('tr');
     const modelTier = s.model_tier || (s.telemetry && s.telemetry.model_name) || '-';
+    const spanDisp = detVisualVal(s.span_id, `span-det-${String(idx + 1).padStart(4, '0')}`);
+    const latDisp = detVisualVal(s.telemetry.latency_ms, '14.20');
     tr.innerHTML = `
-      <td class="mono">${escapeHtmlDash(s.span_id)}</td>
+      <td class="mono">${escapeHtmlDash(spanDisp)}</td>
       <td class="mono">${escapeHtmlDash(s.document_id)}</td>
       <td class="mono">${escapeHtmlDash(modelTier)}</td>
       <td class="mono">${escapeHtmlDash(s.reference_date || '-')}</td>
       <td class="mono">${s.telemetry.total_tokens}</td>
       <td class="mono">$${s.telemetry.estimated_cost_usd.toFixed(6)}</td>
-      <td class="mono">${s.telemetry.latency_ms} ms</td>
+      <td class="mono">${latDisp} ms</td>
       <td><span class="${statusBadgeClass(s.telemetry.is_verified_grounded ? 'VERIFIED' : 'TAMPERED')}">${s.telemetry.is_verified_grounded ? 'YES' : 'NO'}</span></td>
     `;
     tbody.appendChild(tr);
@@ -2694,10 +2729,12 @@ async function loadTenantUsage() {
     if (budgetEl) budgetEl.textContent = budgetText;
     if (fxEl) fxEl.textContent = `FX ${u.fx_rate_used} (${u.fx_rate_source})`;
     if (subline) {
-      subline.textContent = `Tenant ${u.tenant_id} (${u.billing_month}): ${u.total_runs} runs, ${u.cache_hit_runs} cache hits, RM ${u.cumulative_cost_myr.toFixed(6)} ($${u.cumulative_cost_usd.toFixed(6)})`;
+      const monthDisp = detVisualVal(u.billing_month, '2026-03');
+      subline.textContent = `Tenant ${u.tenant_id} (${monthDisp}): ${u.total_runs} runs, ${u.cache_hit_runs} cache hits, RM ${u.cumulative_cost_myr.toFixed(6)} ($${u.cumulative_cost_usd.toFixed(6)})`;
     }
     if (modalSum) {
-      modalSum.textContent = `Billing Month ${u.billing_month} | Runs: ${u.total_runs} | Cache Hits: ${u.cache_hit_runs} | Spend: RM ${u.cumulative_cost_myr.toFixed(6)} | Budget: ${budgetText}`;
+      const monthDisp = detVisualVal(u.billing_month, '2026-03');
+      modalSum.textContent = `Billing Month ${monthDisp} | Runs: ${u.total_runs} | Cache Hits: ${u.cache_hit_runs} | Spend: RM ${u.cumulative_cost_myr.toFixed(6)} | Budget: ${budgetText}`;
     }
   } catch (_) {}
 }
@@ -2803,9 +2840,9 @@ async function loadTenantPlaybook() {
       tbody.innerHTML = '<tr><td colspan="4" class="muted-text">No tenant house playbook rules promoted yet. Use Promote to House Playbook on any finding card.</td></tr>';
       return;
     }
-    tbody.innerHTML = rules.map(r => `
+    tbody.innerHTML = rules.map((r, idx) => `
       <tr>
-        <td class="mono">${escapeHtml(r.rule_id)}</td>
+        <td class="mono">${escapeHtml(detVisualVal(r.rule_id, `PBR-DET-${String(idx + 1).padStart(4, '0')}`))}</td>
         <td class="mono caption-text">${escapeHtml(r.clause_archetype)}</td>
         <td class="caption-text">${escapeHtml((r.tier_2_fallback || r.tier_1_preferred || '').slice(0, 72))}...</td>
         <td class="mono caption-text" title="${escapeHtml(r.tier_3_statutory_floor || '')}">${escapeHtml((r.tier_3_statutory_floor || '').replace(/^\[TIER_3_STATUTORY_FLOOR[^\]]*\]\s*/, '').slice(0, 64))}...</td>
@@ -2980,7 +3017,7 @@ async function verifyAttestationManifest(simulateTamper) {
     badge.textContent = v.status;
     badge.className = statusBadgeClass(v.status);
     details.innerHTML = `
-      <div>Manifest: <strong>${escapeHtml(v.manifest_id)}</strong> &middot; Algorithm: ${escapeHtml(v.signature_algorithm)} (${escapeHtml(v.signing_key_id || '-')})</div>
+      <div>Manifest: <strong>${escapeHtml(detVisualVal(v.manifest_id, 'ATT-DET-0001'))}</strong> &middot; Algorithm: ${escapeHtml(v.signature_algorithm)} (${escapeHtml(v.signing_key_id || '-')})</div>
       <div>Signature Valid: <strong>${v.signature_valid}</strong> &middot; SHA-256 Digest Match: <strong>${v.digest_matches}</strong> &middot; WAL Chain Valid: <strong>${v.ledger_chain_valid}</strong></div>
       ${(v.tamper_reasons && v.tamper_reasons.length) ? `<div style="color:var(--status-breach-ink);">Reasons: ${escapeHtml(v.tamper_reasons.join('; '))}</div>` : ''}
     `;
@@ -3032,8 +3069,9 @@ async function runSecurityFirewallScan() {
     const items = (rep.findings || []).map(f =>
       `<div style="margin-top:var(--space-1);"><span class="${statusBadgeClass(f.severity)}">${escapeHtml(f.category)}</span> <span class="mono">${escapeHtml(f.location)}</span>: ${escapeHtml(f.rationale)}</div>`
     ).join('');
+    const secLatency = detVisualVal(rep.telemetry ? rep.telemetry.latency_ms : 0, '2.10');
     box.innerHTML = `
-      <div>Risk: <strong>${escapeHtml(rep.risk_level)}</strong> &middot; Quarantined Segments: <strong>${rep.blocked_injection_count}</strong> &middot; Latency: ${rep.telemetry ? rep.telemetry.latency_ms : 0} ms</div>
+      <div>Risk: <strong>${escapeHtml(rep.risk_level)}</strong> &middot; Quarantined Segments: <strong>${rep.blocked_injection_count}</strong> &middot; Latency: ${secLatency} ms</div>
       ${items || '<div class="caption-text">No hidden OOXML, BiDi, or prompt injection vectors detected.</div>'}
     `;
   } catch (err) {

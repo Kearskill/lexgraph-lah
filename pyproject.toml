@@ -40,4 +40,5 @@ pythonpath = ["."]
 asyncio_default_fixture_loop_scope = "function"
 markers = [
     "live: marks integration tests requiring a live GEMINI_API_KEY or external collector",
+    "integration: marks integration tests requiring live PostgreSQL 16 and Neo4j 5 services",
 ]
