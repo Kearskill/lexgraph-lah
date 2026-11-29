@@ -5,6 +5,7 @@ from datetime import date
 from typing import Any
 
 from lexgraph_lah.agents.graph import build_compliance_graph
+from lexgraph_lah.compliance.deal_room_verifier import verify_deal_room_coherence
 from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
 from lexgraph_lah.compliance.sla_cascade import compile_incident_playbook
 from lexgraph_lah.graph.bilingual_critic import audit_bilingual_divergence
@@ -29,6 +30,7 @@ from lexgraph_lah.schemas.domain import (
     ComplianceAttestationManifest,
     ContractDeltaAuditRequest,
     CounterRedlineCompileRequest,
+    DealRoomVerifyRequest,
     HITLReviewRequest,
     IncidentPlaybookRequest,
     OutputPersona,
@@ -465,6 +467,32 @@ MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": [],
         },
     },
+    {
+        "name": "verify_deal_room_coherence",
+        "description": (
+            "Zero-token Multi-Document Deal-Room Coherence Verifier ($0.00 USD / 0 LLM tokens). "
+            "Analyzes 2..10 linked transaction documents (MSA, DPA, SLA_SCHEDULE, "
+            "SUBPROCESSOR_FLOWDOWN, SOW_PRICING) after firewall scanning and tenant PII vaulting "
+            "to detect PRECEDENCE_INVERSION, CROSS_CONTRACT_FLOWDOWN_GAP, DEFINED_TERM_DRIFT, "
+            "and SPLIT_CONSIDERATION_FISCAL_TRAP with Ed25519 attestation."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "packet_id": {"type": "string"},
+                "documents": {"type": "array", "items": {"type": "object"}},
+                "as_of_date": {"type": "string", "format": "date"},
+                "regimes": {"type": "array", "items": {"type": "string"}},
+                "territorial_scope": {
+                    "type": "string",
+                    "enum": [s.value for s in TerritorialScope],
+                },
+                "audit_session_id": {"type": "string"},
+                "tenant_id": {"type": "string"},
+            },
+            "required": ["documents"],
+        },
+    },
 ]
 
 _SEVERITY_RANK: dict[RiskSeverity, int] = {
@@ -778,6 +806,16 @@ def _dispatch_sync_only(
             preferred_playbook_tier=req_model.preferred_playbook_tier,
         )
         return compile_res.model_dump(mode="json")
+
+    if tool_name == "verify_deal_room_coherence":
+        req_dict = {
+            k: v for k, v in arguments.items() if k != "tenant_id" and v is not None
+        }
+        deal_req = DealRoomVerifyRequest.model_validate(req_dict)
+        tenant = str(arguments.get("tenant_id") or "default-tenant")
+        return verify_deal_room_coherence(deal_req, tenant_id=tenant).model_dump(
+            mode="json"
+        )
 
     return None
 

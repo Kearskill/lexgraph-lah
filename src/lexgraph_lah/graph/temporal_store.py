@@ -6374,4 +6374,406 @@ def _seed_default_corpus(store: TemporalGraphStore) -> TemporalGraphStore:
         gazette_ref="Act 882",
     )
 
+    # 7. Cross-Border Insolvency Act 2026 [Act 877]
+    #    Gazetted 2026-01-30; commenced 2026-08-28 via P.U. (B) 311/2026 + P.U. (A) 299/2026
+    act877_act = StatutoryNode(
+        node_id="ACT-877-ACT",
+        act_name="Cross-Border Insolvency Act 2026",
+        act_number="Act 877",
+        section_code="ACT-877",
+        hierarchy_level=HierarchyLevel.ACT,
+        text=(
+            "Cross-Border Insolvency Act 2026 [Act 877] (Gazetted 2026-01-30; commenced 2026-08-28 "
+            "via P.U. (B) 311/2026): Adopts UNCITRAL Model Law recognition of foreign main COMI "
+            "proceedings subject to Section 3 statutory exclusions (BNM financial institutions and "
+            "individuals) and Section 21 / P.U. (A) 299/2026 RM200,000 local creditor safeguards."
+        ),
+        valid_from=date(2026, 8, 28),
+        gazette_date=date(2026, 1, 30),
+        status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+        authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+        territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+        gazette_ref="Act 877 / P.U. (B) 311/2026",
+        regime_code="ACT_877",
+        carve_out_metadata={
+            "gazetted_date": "2026-01-30",
+            "commencement_date": "2026-08-28",
+            "commencement_gazette": "P.U. (B) 311/2026",
+        },
+    )
+    store.upsert_node(act877_act)
+
+    pub311_node = StatutoryNode(
+        node_id="PUB-311-2026-COMMENCEMENT",
+        act_name="P.U. (B) 311/2026 Notification of Commencement (Act 877)",
+        act_number="P.U. (B) 311/2026",
+        section_code="COMMENCEMENT",
+        hierarchy_level=HierarchyLevel.SUBSECTION,
+        parent_node_id="ACT-877-ACT",
+        language="en",
+        text=(
+            "P.U. (B) 311/2026: Appoints 28 August 2026 as the date on which the Cross-Border "
+            "Insolvency Act 2026 [Act 877] (gazetted 2026-01-30) comes into operation."
+        ),
+        valid_from=date(2026, 8, 28),
+        gazette_date=date(2026, 1, 30),
+        status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+        authority_tier=AuthorityTier.TIER_3_SUBSIDIARY_LEGISLATION,
+        territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+        gazette_ref="P.U. (B) 311/2026",
+        regime_code="ACT_877",
+        source_spans=[
+            SourceSpan(
+                span_id="SPAN-PUB-311-2026",
+                act_number="P.U. (B) 311/2026",
+                section_id="COMMENCEMENT",
+                canonical_citation="P.U. (B) 311/2026 (Act 877 Commencement 2026-08-28)",
+                language="en",
+                start_char=0,
+                end_char=160,
+                text="P.U. (B) 311/2026: Appoints 28 August 2026 as commencement date of Act 877.",
+            )
+        ],
+    )
+    store.upsert_node(pub311_node)
+
+    act877_s3_en = StatutoryNode(
+        node_id="ACT-877-SEC-3-V1",
+        act_name="Cross-Border Insolvency Act 2026",
+        act_number="Act 877",
+        section_code="SEC-3",
+        parent_node_id="ACT-877-ACT",
+        version=1,
+        language="en",
+        text=(
+            "Section 3 (Statutory Carve-Out for BNM-Regulated Financial Institutions & Individuals - Act 877): "
+            "This Act does not apply to licensed banks, insurers, takaful operators, payment systems or "
+            "institutions regulated by Bank Negara Malaysia (BNM), nor to natural-person individuals."
+        ),
+        valid_from=date(2026, 8, 28),
+        gazette_date=date(2026, 1, 30),
+        status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+        authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+        territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+        gazette_ref="Act 877 s. 3 (P.U. (B) 311/2026)",
+        regime_code="ACT_877",
+        carve_out_metadata={
+            "excluded_entities": ["BNM_FINANCIAL_INSTITUTION", "NATURAL_PERSON"],
+            "commencement_date": "2026-08-28",
+        },
+        source_spans=[
+            SourceSpan(
+                span_id="SPAN-ACT877-SEC-3-EN",
+                act_number="Act 877",
+                section_id="SEC-3",
+                canonical_citation="Cross-Border Insolvency Act 2026 [Act 877] s. 3",
+                language="en",
+                start_char=0,
+                end_char=272,
+                text=(
+                    "Section 3: Act 877 excludes licensed financial institutions regulated by BNM "
+                    "and natural-person individuals from cross-border foreign insolvency stays."
+                ),
+            )
+        ],
+        deontic_constraints=[
+            DeonticConstraint(
+                constraint_id="DC-ACT877-S3-BNM-CARVEOUT",
+                regime_id="ACT_877",
+                modality="PROHIBITION",
+                metric_key="insolvency_bnm_fi_carveout_preserved",
+                operator="==",
+                threshold_value=True,
+                description="Prohibits subjecting BNM-licensed financial institutions to Act 877 foreign insolvency stays (s. 3 carve-out).",
+            )
+        ],
+    )
+    act877_s3_bm = StatutoryNode(
+        node_id="ACT-877-SEC-3-V1-BM",
+        act_name="Akta Insolvensi Rentas Sempadan 2026",
+        act_number="Act 877",
+        section_code="SEC-3",
+        parent_node_id="ACT-877-ACT",
+        version=1,
+        language="bm",
+        text=(
+            "Seksyen 3 (Pengecualian Statutori Institusi Kewangan BNM & Individu - Akta 877): "
+            "Akta ini tidak terpakai kepada institusi kewangan berlesen yang dikawal selia oleh Bank Negara Malaysia (BNM) "
+            "atau kepada individu."
+        ),
+        valid_from=date(2026, 8, 28),
+        gazette_date=date(2026, 1, 30),
+        status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+        authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+        territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+        gazette_ref="Akta 877 s. 3 (P.U. (B) 311/2026)",
+        regime_code="ACT_877",
+        carve_out_metadata=act877_s3_en.carve_out_metadata,
+        source_spans=[
+            SourceSpan(
+                span_id="SPAN-ACT877-SEC-3-BM",
+                act_number="Act 877",
+                section_id="SEC-3",
+                canonical_citation="Akta Insolvensi Rentas Sempadan 2026 [Akta 877] s. 3",
+                language="ms",
+                start_char=0,
+                end_char=210,
+                text="Seksyen 3 Akta 877 mengecualikan institusi kewangan BNM dan individu.",
+            )
+        ],
+        deontic_constraints=act877_s3_en.deontic_constraints,
+    )
+    _add_bilingual_pair(store, act877_s3_en, act877_s3_bm, authoritative="bm")
+
+    act877_s17_en = StatutoryNode(
+        node_id="ACT-877-SEC-17-V1",
+        act_name="Cross-Border Insolvency Act 2026",
+        act_number="Act 877",
+        section_code="SEC-17",
+        parent_node_id="ACT-877-ACT",
+        version=1,
+        language="en",
+        text=(
+            "Section 17 (Recognition of Foreign Proceeding & COMI Presumption - Act 877): "
+            "A foreign proceeding shall be recognized as a foreign main proceeding if it is taking place "
+            "in the State where the debtor has the Centre of its Main Interests (COMI), presumed in the "
+            "absence of proof to the contrary to be the debtor's registered office."
+        ),
+        valid_from=date(2026, 8, 28),
+        gazette_date=date(2026, 1, 30),
+        status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+        authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+        territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+        gazette_ref="Act 877 s. 17 (P.U. (B) 311/2026)",
+        regime_code="ACT_877",
+        source_spans=[
+            SourceSpan(
+                span_id="SPAN-ACT877-SEC-17-EN",
+                act_number="Act 877",
+                section_id="SEC-17",
+                canonical_citation="Cross-Border Insolvency Act 2026 [Act 877] s. 17",
+                language="en",
+                start_char=0,
+                end_char=300,
+                text="Section 17 governs recognition of foreign main proceedings based on debtor COMI.",
+            )
+        ],
+        deontic_constraints=[
+            DeonticConstraint(
+                constraint_id="DC-ACT877-S17-COMI",
+                regime_id="ACT_877",
+                modality="OBLIGATION",
+                metric_key="insolvency_comi_recognition_verified",
+                operator="==",
+                threshold_value=True,
+                description="COMI foreign main proceeding recognition requires verifiable Centre of Main Interests criteria (Act 877 s. 17).",
+            )
+        ],
+    )
+    act877_s17_bm = StatutoryNode(
+        node_id="ACT-877-SEC-17-V1-BM",
+        act_name="Akta Insolvensi Rentas Sempadan 2026",
+        act_number="Act 877",
+        section_code="SEC-17",
+        parent_node_id="ACT-877-ACT",
+        version=1,
+        language="bm",
+        text=(
+            "Seksyen 17 (Pengiktirafan Prosiding Asing & Anggapan COMI - Akta 877): "
+            "Prosiding asing diiktiraf sebagai prosiding utama asing apabila dijalankan di Negara di mana "
+            "penghutang mempunyai Pusat Kepentingan Utama (COMI)."
+        ),
+        valid_from=date(2026, 8, 28),
+        gazette_date=date(2026, 1, 30),
+        status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+        authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+        territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+        gazette_ref="Akta 877 s. 17",
+        regime_code="ACT_877",
+        source_spans=[
+            SourceSpan(
+                span_id="SPAN-ACT877-SEC-17-BM",
+                act_number="Act 877",
+                section_id="SEC-17",
+                canonical_citation="Akta 877 s. 17 (BM)",
+                language="ms",
+                start_char=0,
+                end_char=210,
+                text="Seksyen 17 Akta 877 mengawal pengiktirafan prosiding asing berasaskan COMI.",
+            )
+        ],
+        deontic_constraints=act877_s17_en.deontic_constraints,
+    )
+    _add_bilingual_pair(store, act877_s17_en, act877_s17_bm, authoritative="bm")
+
+    act877_s21_en = StatutoryNode(
+        node_id="ACT-877-SEC-21-V1",
+        act_name="Cross-Border Insolvency Act 2026",
+        act_number="Act 877",
+        section_code="SEC-21",
+        parent_node_id="ACT-877-ACT",
+        version=1,
+        language="en",
+        text=(
+            "Section 21(3) (Local Malaysian Creditor Protection Floor - Act 877): "
+            "The Court shall not entrust Malaysian assets for foreign distribution without ensuring "
+            "adequate protection of the interests of local creditors in Malaysia not less than the "
+            "RM200,000 prescribed threshold under P.U. (A) 299/2026."
+        ),
+        valid_from=date(2026, 8, 28),
+        gazette_date=date(2026, 1, 30),
+        status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+        authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+        territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+        gazette_ref="Act 877 s. 21(3) & P.U. (A) 299/2026",
+        regime_code="ACT_877",
+        source_spans=[
+            SourceSpan(
+                span_id="SPAN-ACT877-SEC-21-EN",
+                act_number="Act 877",
+                section_id="SEC-21(3)",
+                canonical_citation="Cross-Border Insolvency Act 2026 [Act 877] s. 21(3)",
+                language="en",
+                start_char=0,
+                end_char=280,
+                text="Section 21(3) mandates protection of Malaysian local creditor interests (>= RM200,000 threshold under P.U. (A) 299/2026).",
+            )
+        ],
+        deontic_constraints=[
+            DeonticConstraint(
+                constraint_id="DC-ACT877-S21-LOCAL-CREDITOR",
+                regime_id="ACT_877",
+                modality="OBLIGATION",
+                metric_key="insolvency_local_creditor_protection_min_myr",
+                operator=">=",
+                threshold_value=200000.0,
+                unit="MYR",
+                description="Minimum RM200,000 Malaysian local creditor asset distribution protection threshold under Act 877 s. 21(3) & P.U. (A) 299/2026.",
+            )
+        ],
+    )
+    act877_s21_bm = StatutoryNode(
+        node_id="ACT-877-SEC-21-V1-BM",
+        act_name="Akta Insolvensi Rentas Sempadan 2026",
+        act_number="Act 877",
+        section_code="SEC-21",
+        parent_node_id="ACT-877-ACT",
+        version=1,
+        language="bm",
+        text=(
+            "Seksyen 21(3) (Perlindungan Pemiutang Tempatan Malaysia - Akta 877): "
+            "Penyerahan aset Malaysia untuk pembahagian asing hendaklah memastikan perlindungan "
+            "kepentingan pemiutang tempatan Malaysia sekurang-kurangnya RM200,000 di bawah P.U. (A) 299/2026."
+        ),
+        valid_from=date(2026, 8, 28),
+        gazette_date=date(2026, 1, 30),
+        status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+        authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+        territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+        gazette_ref="Akta 877 s. 21(3) & P.U. (A) 299/2026",
+        regime_code="ACT_877",
+        source_spans=[
+            SourceSpan(
+                span_id="SPAN-ACT877-SEC-21-BM",
+                act_number="Act 877",
+                section_id="SEC-21(3)",
+                canonical_citation="Akta 877 s. 21(3) (BM)",
+                language="ms",
+                start_char=0,
+                end_char=240,
+                text="Seksyen 21(3) Akta 877 menetapkan lantai perlindungan pemiutang tempatan RM200,000.",
+            )
+        ],
+        deontic_constraints=act877_s21_en.deontic_constraints,
+    )
+    _add_bilingual_pair(store, act877_s21_en, act877_s21_bm, authoritative="bm")
+
+    pua299_en = StatutoryNode(
+        node_id="PUA-299-2026-REG-2",
+        act_name="Cross-Border Insolvency (Prescribed Threshold) Order 2026",
+        act_number="P.U. (A) 299/2026",
+        section_code="REG-2",
+        parent_node_id="ACT-877-ACT",
+        version=1,
+        language="en",
+        text=(
+            "P.U. (A) 299/2026 Regulation 2 (RM200,000 Local Creditor Protection Floor): "
+            "Prescribes RM200,000 as the minimum statutory threshold safeguarding local Malaysian "
+            "creditors in cross-border insolvency asset administration under Act 877 s. 21(3)."
+        ),
+        valid_from=date(2026, 8, 28),
+        gazette_date=date(2026, 1, 30),
+        status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+        authority_tier=AuthorityTier.TIER_3_SUBSIDIARY_LEGISLATION,
+        territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+        gazette_ref="P.U. (A) 299/2026",
+        regime_code="ACT_877",
+        source_spans=[
+            SourceSpan(
+                span_id="SPAN-PUA-299-2026-EN",
+                act_number="P.U. (A) 299/2026",
+                section_id="REG-2",
+                canonical_citation="P.U. (A) 299/2026 Reg. 2 (RM200,000 Threshold)",
+                language="en",
+                start_char=0,
+                end_char=260,
+                text="P.U. (A) 299/2026 prescribes the RM200,000 local Malaysian creditor protection floor.",
+            )
+        ],
+        deontic_constraints=act877_s21_en.deontic_constraints,
+    )
+    pua299_bm = StatutoryNode(
+        node_id="PUA-299-2026-REG-2-BM",
+        act_name="Perintah Insolvensi Rentas Sempadan (Nilai Ambang Ditetapkan) 2026",
+        act_number="P.U. (A) 299/2026",
+        section_code="REG-2",
+        parent_node_id="ACT-877-ACT",
+        version=1,
+        language="bm",
+        text=(
+            "P.U. (A) 299/2026 Peraturan 2: Menetapkan nilai ambang RM200,000 bagi perlindungan "
+            "pemiutang tempatan Malaysia di bawah Seksyen 21(3) Akta 877."
+        ),
+        valid_from=date(2026, 8, 28),
+        gazette_date=date(2026, 1, 30),
+        status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+        authority_tier=AuthorityTier.TIER_3_SUBSIDIARY_LEGISLATION,
+        territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+        gazette_ref="P.U. (A) 299/2026",
+        regime_code="ACT_877",
+        source_spans=[
+            SourceSpan(
+                span_id="SPAN-PUA-299-2026-BM",
+                act_number="P.U. (A) 299/2026",
+                section_id="REG-2",
+                canonical_citation="P.U. (A) 299/2026 Reg. 2 (BM)",
+                language="ms",
+                start_char=0,
+                end_char=160,
+                text="P.U. (A) 299/2026 menetapkan lantai perlindungan RM200,000 bagi pemiutang tempatan.",
+            )
+        ],
+        deontic_constraints=act877_s21_en.deontic_constraints,
+    )
+    _add_bilingual_pair(store, pua299_en, pua299_bm, authoritative="bm")
+
+    store.add_citation(
+        "ACT-877-SEC-21-V1",
+        "PUA-299-2026-REG-2",
+        effective_date=date(2026, 8, 28),
+        gazette_ref="P.U. (A) 299/2026",
+    )
+    store.add_citation(
+        "ACT-877-SEC-3-V1",
+        "BNM-RMIT-SEC-10-32-V1",
+        effective_date=date(2026, 8, 28),
+        gazette_ref="Act 877 s. 3 <-> BNM FI Carve-Out",
+    )
+    store.add_citation(
+        "PUB-311-2026-COMMENCEMENT",
+        "ACT-877-ACT",
+        effective_date=date(2026, 8, 28),
+        gazette_ref="P.U. (B) 311/2026",
+    )
+
     return store

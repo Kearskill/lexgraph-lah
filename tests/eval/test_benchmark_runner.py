@@ -11,17 +11,17 @@ from lexgraph_lah.telemetry.cost_tracker import compute_telemetry_summary
 @pytest.mark.asyncio
 async def test_benchmark_runner_mock_mode_and_markdown_table():
     """
-    Verifies the 36-case golden benchmark suite (v5) in mock mode produces 100% determinism
+    Verifies the 42-case golden benchmark suite in mock mode produces 100% determinism
     consistency, 100% verdict accuracy, 100% verbatim grounding, and renders a Markdown
     report with p50/p95 latency and USD/MYR cost metrics.
     """
     dataset = get_benchmark_dataset()
-    assert len(dataset) == 39
+    assert len(dataset) == 42
 
     summary = await run_benchmark_async(mode="mock", trials=2)
     assert summary.total_cases == len(dataset)
     assert summary.trials_per_case == 2
-    assert summary.total_runs == 78
+    assert summary.total_runs == 84
     assert summary.determinism_consistency_pct == 100.0
     assert summary.verdict_accuracy_pct == 100.0
     assert summary.verbatim_grounding_pct == 100.0
@@ -60,6 +60,9 @@ async def test_benchmark_runner_mock_mode_and_markdown_table():
     assert "BENCH-34-COUNTERPARTY-DOCX-TRACK-CHANGES" in report
     assert "BENCH-35-SLA-CASCADE-AND-INCIDENT-PLAYBOOK" in report
     assert "BENCH-36-LEXPACK-CACHE-AND-FINOPS-GUARDRAIL" in report
+    assert "BENCH-40-DEAL-ROOM-COHERENCE" in report
+    assert "BENCH-41-ACT877-INSOLVENCY-TEMPORAL-CARVEOUT" in report
+    assert "BENCH-42-REGULATORY-FILING-PACK" in report
 
 
 def test_finops_myr_usd_deterministic_rounding():

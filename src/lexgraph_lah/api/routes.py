@@ -31,7 +31,12 @@ from lexgraph_lah.compliance.clause_cache import (
     default_clause_cache,
     record_cache_otel_event,
 )
+from lexgraph_lah.compliance.deal_room_verifier import (
+    get_sample_deal_room_packet,
+    verify_deal_room_coherence,
+)
 from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
+from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.compliance.sla_cascade import compile_incident_playbook
 from lexgraph_lah.config import settings
 from lexgraph_lah.graph.bilingual_critic import (
@@ -94,6 +99,9 @@ from lexgraph_lah.schemas.domain import (
     CounterpartyRedlineJsonRequest,
     CounterRedlineCompileRequest,
     CounterRedlineCompileResult,
+    DealRoomCoherenceReport,
+    DealRoomDocumentInput,
+    DealRoomVerifyRequest,
     DocumentSecurityFinding,
     DocumentSecurityReport,
     GraphTopologyResponse,
@@ -118,6 +126,8 @@ from lexgraph_lah.schemas.domain import (
     PrecedentPlaybookRule,
     ProvisionLineageResponse,
     RakyatGuidance,
+    RegulatoryPackRequest,
+    RegulatoryPackResponse,
     RetrievalExplainRequest,
     RetrievalExplainResponse,
     RetrievalSearchResponse,
@@ -1960,6 +1970,187 @@ async def api_v1_incident_playbook(
             tenant_id=tenant_id,
         )
     except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/api/v1/deontic/regulatory-pack", response_model=None)
+async def api_v1_deontic_regulatory_pack(
+    payload: RegulatoryPackRequest, request: Request
+) -> RegulatoryPackResponse | Response:
+    """
+    Zero-token Malaysian Regulator Notification & Closing Readiness Pack Compiler
+    across PDPD Guideline No. 02/2025, NACSA P.U. (A) 220/2024, BNM RMiT, Act 378 SDSAS,
+    and Act 53 MyInvois (`format=json|docx|lexpack`), signed in Ed25519 AttestationLedger.
+    """
+    tenant_id = get_request_tenant_id(request)
+    try:
+        pack_resp, artifact_bytes = compile_regulatory_pack(
+            payload,
+            tenant_id=tenant_id,
+            store=_DEFAULT_TEMPORAL_STORE,
+            ledger=default_attestation_ledger,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if payload.format == "json" or artifact_bytes is None:
+        return pack_resp
+
+    is_zip = payload.format == "lexpack"
+    ext = "lexpack.zip" if is_zip else "docx"
+    media = (
+        "application/zip"
+        if is_zip
+        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    return Response(
+        content=artifact_bytes,
+        media_type=media,
+        headers={
+            "Content-Disposition": f'attachment; filename="{pack_resp.pack_id}.{ext}"',
+            "X-LexGraph-Manifest-ID": pack_resp.attestation_manifest.manifest_id,
+            "X-LexGraph-Ed25519-Key-ID": pack_resp.attestation_manifest.signing_key_id,
+            "X-LexGraph-Output-SHA256": pack_resp.output_sha256,
+        },
+    )
+
+
+async def _parse_deal_room_multipart(
+    request: Request,
+) -> tuple[dict[str, str], list[DealRoomDocumentInput]]:
+    content_type = request.headers.get("content-type", "")
+    body = await request.body()
+    msg = BytesParser(policy=policy.default).parsebytes(
+        b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n" + body
+    )
+    fields: dict[str, str] = {}
+    docs: list[DealRoomDocumentInput] = []
+    if msg.is_multipart():
+        for part in msg.iter_parts():
+            raw_name = part.get_param("name", header="content-disposition")
+            name = raw_name if isinstance(raw_name, str) else ""
+            fname = part.get_filename()
+            raw_part = part.get_payload(decode=True)
+            if not isinstance(raw_part, bytes):
+                continue
+            if fname is not None or name in {"files", "file"}:
+                resolved_name = fname or f"deal-doc-{len(docs) + 1}.txt"
+                low_name = resolved_name.lower()
+                if low_name.endswith(".docx") or raw_part[:2] == b"PK":
+                    docs.append(
+                        DealRoomDocumentInput(
+                            doc_id=f"DOC-{len(docs) + 1}-{resolved_name}",
+                            title=resolved_name,
+                            filename=resolved_name,
+                            docx_base64=base64.b64encode(raw_part).decode("ascii"),
+                        )
+                    )
+                elif low_name.endswith(".pdf") or raw_part.startswith(b"%PDF"):
+                    docs.append(
+                        DealRoomDocumentInput(
+                            doc_id=f"DOC-{len(docs) + 1}-{resolved_name}",
+                            title=resolved_name,
+                            filename=resolved_name,
+                            pdf_base64=base64.b64encode(raw_part).decode("ascii"),
+                        )
+                    )
+                else:
+                    docs.append(
+                        DealRoomDocumentInput(
+                            doc_id=f"DOC-{len(docs) + 1}-{resolved_name}",
+                            title=resolved_name,
+                            filename=resolved_name,
+                            raw_text=raw_part.decode("utf-8", errors="replace"),
+                        )
+                    )
+            elif name:
+                fields[name] = raw_part.decode("utf-8", errors="replace")
+    return fields, docs
+
+
+@router.get("/api/v1/deal-room/sample-packet", response_model=DealRoomVerifyRequest)
+async def api_v1_deal_room_sample_packet() -> DealRoomVerifyRequest:
+    """Returns the canonical 4-document Malaysian Cloud Deal Packet for interactive UI demos."""
+    return get_sample_deal_room_packet()
+
+
+@router.post("/api/v1/deal-room/verify", response_model=DealRoomCoherenceReport)
+async def api_v1_deal_room_verify(request: Request) -> DealRoomCoherenceReport:
+    """
+    Zero-token Multi-Document Deal-Room Coherence Verifier ($0.00 USD / 0 LLM tokens)
+    accepting JSON or multipart `.docx`/`.pdf`/`.txt` uploads (`2..10` documents).
+    """
+    tenant_id = get_request_tenant_id(request)
+    content_type = request.headers.get("content-type", "").lower()
+
+    if "multipart/form-data" in content_type:
+        fields, uploaded_docs = await _parse_deal_room_multipart(request)
+        if fields.get("documents_json"):
+            try:
+                parsed_list = json.loads(fields["documents_json"])
+                for item in parsed_list:
+                    uploaded_docs.append(DealRoomDocumentInput.model_validate(item))
+            except (json.JSONDecodeError, ValidationError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if fields.get("roles_json"):
+            try:
+                roles_map = json.loads(fields["roles_json"])
+                if isinstance(roles_map, dict):
+                    for d in uploaded_docs:
+                        role_str = roles_map.get(d.doc_id) or roles_map.get(d.filename)
+                        if role_str in {
+                            "MSA",
+                            "DPA",
+                            "SLA_SCHEDULE",
+                            "SUBPROCESSOR_FLOWDOWN",
+                            "SOW_PRICING",
+                            "UNKNOWN",
+                        }:
+                            d.doc_role = role_str  # type: ignore[assignment]
+            except json.JSONDecodeError:
+                pass
+        if len(uploaded_docs) < 2 or len(uploaded_docs) > 10:
+            raise HTTPException(
+                status_code=422,
+                detail="Deal-room coherence verification requires between 2 and 10 documents.",
+            )
+        try:
+            req_model = DealRoomVerifyRequest(
+                packet_id=fields.get("packet_id") or "DEAL-ROOM-MULTIPART",
+                documents=uploaded_docs,
+                as_of_date=(
+                    date.fromisoformat(fields["as_of_date"])
+                    if fields.get("as_of_date")
+                    else None
+                ),
+                regimes=(
+                    _parse_regimes_field(fields.get("regimes"))
+                    if fields.get("regimes")
+                    else None
+                ),
+                territorial_scope=TerritorialScope(
+                    fields.get("territorial_scope")
+                    or TerritorialScope.ALL_MALAYSIA.value
+                ),
+                audit_session_id=fields.get("audit_session_id"),
+            )
+        except (ValidationError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        raw_body = await request.body()
+        try:
+            req_model = DealRoomVerifyRequest.model_validate_json(raw_body)
+        except (ValidationError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    try:
+        return verify_deal_room_coherence(
+            req_model,
+            tenant_id=tenant_id,
+            store=_DEFAULT_TEMPORAL_STORE,
+            ledger=default_attestation_ledger,
+        )
+    except (ZipBombError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 

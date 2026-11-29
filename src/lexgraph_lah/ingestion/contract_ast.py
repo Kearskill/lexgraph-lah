@@ -1198,6 +1198,100 @@ def _extract_clause_metrics(
     ):
         metrics["gov_procurement_tribunal_ouster"] = True
 
+    # Act 877 (Cross-Border Insolvency Act 2026, P.U. (B) 311/2026 & P.U. (A) 299/2026) metrics
+    if any(
+        kw in low
+        for kw in (
+            "insolvency",
+            "insolvensi",
+            "act 877",
+            "akta 877",
+            "comi",
+            "foreign representative",
+            "wakil asing",
+            "creditor protection",
+            "p.u. (a) 299/2026",
+            "p.u. (b) 311/2026",
+            "pemiutang tempatan",
+        )
+    ):
+        metrics["insolvency_context_present"] = True
+        if all_rm_amounts:
+            metrics["insolvency_local_creditor_threshold_myr"] = min(all_rm_amounts)
+
+    if any(
+        kw in low
+        for kw in (
+            "bnm-regulated bank subject to foreign insolvency stay",
+            "licensed bank subject to automatic foreign stay",
+            "licensed financial institution subject to foreign stay",
+            "overrides act 877 s. 3",
+            "subjects bnm financial institution to foreign stay",
+            "waives act 877 section 3 carve-out",
+            "excludes act 877 s. 3",
+            "institusi kewangan berlesen tertakluk kepada penggantungan insolvensi asing",
+            "mengetepikan pengecualian seksyen 3 akta 877",
+        )
+    ) or (
+        metrics.get("insolvency_context_present")
+        and any(
+            kw in low
+            for kw in (
+                "bnm",
+                "licensed financial institution",
+                "licensed bank",
+                "insurer",
+                "takaful",
+            )
+        )
+        and re.search(
+            r"\b(?:automatic(?:ally)?\s+(?:imposes?\s+(?:an?\s+)?)?stay|foreign\s+(?:comi\s+|insolvency\s+)?stay|"
+            r"stay\s+(?:over|applies\s+to|binds?)\s+(?:bnm|licensed)|"
+            r"foreign\s+insolvency\s+moratorium|foreign\s+representative\s+control|"
+            r"penggantungan\s+automatik)\b",
+            low,
+        )
+        and not re.search(
+            r"\b(?:nothing\s+in\b|shall\s+not\s+impose|not\s+subject\s+to|"
+            r"excluded\s+under|carved\s+out|tiada\s+apa-apa)\b",
+            low,
+        )
+    ):
+        metrics["insolvency_bnm_fi_stay_violation"] = True
+
+    if (
+        any(
+            kw in low
+            for kw in (
+                "waives local creditor protection",
+                "waive local creditor protection",
+                "excludes act 877 s. 21",
+                "waives malaysian creditor asset protection",
+                "waives p.u. (a) 299/2026",
+                "mengetepikan perlindungan pemiutang tempatan",
+            )
+        )
+        or re.search(
+            r"\b(?:waiv(?:e|es|ed|ing)|exclud(?:e|es|ing)|disappl(?:y|ies))\b[^.]{0,60}"
+            r"\b(?:local\s+(?:malaysian\s+)?creditor|local\s+asset\s+protection|"
+            r"creditor\s+protection|protection\s+floor|p\.u\.\s*\(a\)\s*299/2026|s(?:ection)?\.?\s*21)\b",
+            low,
+        )
+        or re.search(
+            r"\b(?:local\s+(?:malaysian\s+)?creditors?\s+(?:hereby\s+)?waive|"
+            r"mengetepikan\s+[^.]{0,30}pemiutang\s+tempatan)\b",
+            low,
+        )
+        or (
+            metrics.get("insolvency_context_present")
+            and isinstance(
+                metrics.get("insolvency_local_creditor_threshold_myr"), float
+            )
+            and float(metrics["insolvency_local_creditor_threshold_myr"]) < 200_000.0
+        )
+    ):
+        metrics["insolvency_local_creditor_waiver"] = True
+
     return metrics
 
 

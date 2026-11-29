@@ -349,20 +349,31 @@ function switchView(viewName) {
 function switchAuditSubTab(subTab) {
   const auditPanel = document.getElementById('auditSubPanel');
   const negPanel = document.getElementById('negotiationSubPanel');
+  const drPanel = document.getElementById('dealRoomSubPanel');
   const btnAudit = document.getElementById('subTabAuditBtn');
   const btnNeg = document.getElementById('subTabNegotiationBtn');
+  const btnDr = document.getElementById('subTabDealRoomBtn');
   if (!auditPanel || !negPanel) return;
 
-  const isAudit = subTab !== 'negotiation';
-  auditPanel.classList.toggle('hidden', !isAudit);
-  negPanel.classList.toggle('hidden', isAudit);
-  negPanel.style.display = isAudit ? 'none' : 'flex';
-  if (btnAudit && btnNeg) {
-    btnAudit.classList.toggle('is-active', isAudit);
-    btnAudit.setAttribute('aria-selected', isAudit ? 'true' : 'false');
-    btnNeg.classList.toggle('is-active', !isAudit);
-    btnNeg.setAttribute('aria-selected', !isAudit ? 'true' : 'false');
+  const activeTab = subTab === 'negotiation' || subTab === 'dealroom' ? subTab : 'audit';
+  auditPanel.classList.toggle('hidden', activeTab !== 'audit');
+  negPanel.classList.toggle('hidden', activeTab !== 'negotiation');
+  negPanel.style.display = activeTab === 'negotiation' ? 'flex' : 'none';
+  if (drPanel) {
+    drPanel.classList.toggle('hidden', activeTab !== 'dealroom');
+    drPanel.style.display = activeTab === 'dealroom' ? 'flex' : 'none';
   }
+  const map = [
+    [btnAudit, activeTab === 'audit'],
+    [btnNeg, activeTab === 'negotiation'],
+    [btnDr, activeTab === 'dealroom']
+  ];
+  map.forEach(([btn, isOn]) => {
+    if (btn) {
+      btn.classList.toggle('is-active', isOn);
+      btn.setAttribute('aria-selected', isOn ? 'true' : 'false');
+    }
+  });
 }
 
 function toggleTheme() {
@@ -1571,6 +1582,171 @@ function inspectNegDelta(idx, statuteId) {
     manifest: null
   };
   openBilingualDrawer(statuteId || 'PDPA-2010-SEC-9-V2');
+}
+
+/* ==========================================================================
+   Multi-Document Deal-Room Precedence & Flow-Down Coherence Verifier
+   ========================================================================== */
+
+async function loadSampleDealRoomPacket() {
+  const box = document.getElementById('dealRoomJsonInput');
+  try {
+    const res = await apiFetch('/api/v1/deal-room/sample-packet');
+    const data = await res.json();
+    if (box) {
+      box.value = JSON.stringify(data, null, 2);
+    }
+    await runDealRoomVerification();
+  } catch (err) {
+    showWorkbenchToast('Deal-Room Load Error', String(err), 'breach');
+  }
+}
+
+async function runDealRoomVerification() {
+  const btn = document.getElementById('runDealRoomVerifyBtn');
+  const box = document.getElementById('dealRoomJsonInput');
+  const matrixBody = document.getElementById('dealRoomMatrixBody');
+  const conflictsEl = document.getElementById('dealRoomConflictsContainer');
+  const receiptBox = document.getElementById('dealRoomReceiptBox');
+  setButtonLoading(btn, true, 'Verifying Packet...');
+  try {
+    let reqObj;
+    if (box && box.value.trim()) {
+      reqObj = JSON.parse(box.value);
+    } else {
+      const sampleRes = await apiFetch('/api/v1/deal-room/sample-packet');
+      reqObj = await sampleRes.json();
+      if (box) box.value = JSON.stringify(reqObj, null, 2);
+    }
+    const res = await apiFetch('/api/v1/deal-room/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(reqObj)
+    });
+    const rep = await res.json();
+    if (!res.ok) {
+      if (conflictsEl) conflictsEl.innerHTML = `<div class="trap-alert">${escapeHtml(String(rep.detail || res.status))}</div>`;
+      return;
+    }
+
+    document.getElementById('drDocCount').textContent = String((rep.documents || []).length);
+    document.getElementById('drEdgeCount').textContent = String((rep.precedence_edges || []).length);
+    document.getElementById('drConflictCount').textContent = String((rep.conflicts || []).length);
+    document.getElementById('drOverallRisk').textContent = rep.overall_risk || 'LOW';
+    const cBadge = document.getElementById('drCoherentBadge');
+    if (cBadge) {
+      cBadge.textContent = rep.is_coherent ? 'COHERENT' : `${(rep.conflicts || []).length} CONFLICT(S)`;
+      cBadge.className = statusBadgeClass(rep.is_coherent ? 'COMPLIANT' : rep.overall_risk);
+    }
+
+    if (receiptBox) {
+      receiptBox.classList.remove('hidden');
+      const manId = detVisualVal(rep.attestation_manifest ? rep.attestation_manifest.manifest_id : '-', 'ATT-DET-DEAL-0001');
+      const piiCount = rep.pii_scrub_summary ? rep.pii_scrub_summary.redaction_count : 0;
+      receiptBox.innerHTML = `Packet: <strong>${escapeHtml(rep.packet_id)}</strong> &middot; PII Scrubbed: <strong>${piiCount}</strong> &middot; Cost: <strong>$0.000000 (0 tokens)</strong> &middot; Manifest: <strong>${escapeHtml(manId)}</strong>`;
+    }
+
+    if (matrixBody) {
+      matrixBody.innerHTML = (rep.precedence_edges || []).map(e => `
+        <tr>
+          <td class="mono"><strong>${escapeHtml(e.source_doc_id)}</strong> <div class="caption-text">${escapeHtml(e.source_role)}</div></td>
+          <td class="mono caption-text">${escapeHtml(e.relation)}</td>
+          <td class="mono"><strong>${escapeHtml(e.target_doc_id)}</strong> <div class="caption-text">${escapeHtml(e.target_role)}</div></td>
+          <td><span class="${statusBadgeClass(e.is_conflict ? 'CRITICAL' : 'COMPLIANT')}">${e.is_conflict ? 'CONFLICT' : 'ALIGNED'}</span></td>
+          <td class="caption-text">${escapeHtml(e.summary)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="5" class="muted-text">No precedence edges detected.</td></tr>';
+    }
+
+    if (conflictsEl) {
+      conflictsEl.innerHTML = (rep.conflicts || []).map(c => `
+        <div class="finding-card">
+          <div class="finding-head">
+            <div style="display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;">
+              <span class="mono" style="font-size:var(--text-sm);font-weight:var(--weight-semibold);">${escapeHtml(c.conflict_id)}</span>
+              <span class="status-badge status-neutral">${escapeHtml(c.conflict_type)}</span>
+            </div>
+            <div class="btn-toolbar">
+              ${(c.statutory_node_ids || []).slice(0, 2).map(sid => `<button type="button" class="btn btn-secondary btn-sm mono" onclick="openBilingualDrawer('${escapeHtml(sid)}')">${escapeHtml(sid)}</button>`).join('')}
+              <span class="${statusBadgeClass(c.severity)}">${escapeHtml(c.severity)}</span>
+            </div>
+          </div>
+          <div class="muted-text">${escapeHtml(c.description)}</div>
+          <div class="remediation-box">
+            <div class="redline-prose"><strong>EN:</strong> ${escapeHtml(c.remediation_en)}</div>
+            <div class="redline-prose" style="margin-top:var(--space-1);"><strong>BM:</strong> ${escapeHtml(c.remediation_bm)}</div>
+          </div>
+        </div>
+      `).join('') || '<div class="muted-text">Zero cross-document coherence conflicts detected.</div>';
+    }
+  } catch (err) {
+    if (conflictsEl) conflictsEl.innerHTML = `<div class="trap-alert">${escapeHtml(String(err))}</div>`;
+  } finally {
+    setButtonLoading(btn, false);
+  }
+}
+
+async function exportRegulatoryPack() {
+  const btn = document.getElementById('exportRegPackBtn');
+  const fmtEl = document.getElementById('regPackFormatSelect');
+  const receiptBox = document.getElementById('regPackReceiptBox');
+  const fmt = fmtEl ? fmtEl.value : 'json';
+  const discovery = document.getElementById('pbDiscoveryInput').value.trim() || '2026-03-15T09:00:00+08:00';
+  const role = document.getElementById('pbRoleSelect').value;
+  const docId = document.getElementById('pbDocIdInput').value.trim() || 'INCIDENT-MY-2026-01';
+  const contractText = document.getElementById('pbContractTextInput').value.trim();
+
+  setButtonLoading(btn, true, 'Compiling Pack...');
+  try {
+    const payload = {
+      document_id: docId,
+      discovery_timestamp: discovery,
+      party_role: role,
+      triggered_regimes: CURRENT_REGIMES.length ? CURRENT_REGIMES : ['ACT_709', 'ACT_854', 'BNM_RMIT', 'ACT_378', 'ACT_53'],
+      territorial_scope: CURRENT_SCOPE,
+      as_of_date: document.getElementById('refDateInput').value || '2026-03-15',
+      contract_text: contractText,
+      format: fmt
+    };
+    const res = await apiFetch('/api/v1/deontic/regulatory-pack', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const errData = await res.json();
+      showWorkbenchToast('Regulator Pack Error', String(errData.detail || res.status), 'breach');
+      return;
+    }
+    if (fmt === 'json') {
+      const data = await res.json();
+      if (receiptBox) {
+        receiptBox.classList.remove('hidden');
+        const manId = detVisualVal(data.attestation_manifest ? data.attestation_manifest.manifest_id : '-', 'ATT-DET-REG-0001');
+        receiptBox.innerHTML = `<span class="status-badge status-compliant">REGULATOR PACK READY</span> &middot; PDPD 02/2025: <strong>${(data.pdpd_pack || []).length}</strong> &middot; NACSA/BNM: <strong>${(data.nacsa_bnm_pack || []).length}</strong> &middot; Stamp/MyInvois: <strong>${(data.closing_tax_stamp_sheet || []).length}</strong> &middot; Cost: <strong>$0.00 (0 tok)</strong> &middot; Manifest: <strong>${escapeHtml(manId)}</strong>`;
+      }
+      showWorkbenchToast('Compiled Regulator Filing Pack', `${data.pack_id} (PDPD + NACSA + BNM + SDSAS/MyInvois, 0 tokens).`, 'compliant');
+    } else {
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${docId}.${fmt === 'lexpack' ? 'lexpack.zip' : 'docx'}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      if (receiptBox) {
+        receiptBox.classList.remove('hidden');
+        receiptBox.textContent = `Downloaded signed Regulator Filing Pack (${a.download}) at $0.00 USD / 0 LLM tokens.`;
+      }
+      showWorkbenchToast('Downloaded Regulator Pack', a.download, 'compliant');
+    }
+  } catch (err) {
+    showWorkbenchToast('Regulator Pack Error', String(err), 'breach');
+  } finally {
+    setButtonLoading(btn, false);
+  }
 }
 
 /* ==========================================================================

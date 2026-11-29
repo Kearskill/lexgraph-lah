@@ -81,6 +81,8 @@ _LEGAL_DOMAIN_ANCHOR_RE = re.compile(
     r"gig\s+worker|pekerja\s+gig|perkeso|platform\s+provider|algorithmic\s+deactivation|"
     r"government\s+procurement|perolehan\s+kerajaan|procurement\s+appeal\s+tribunal|"
     r"rent-seeking|act\s*872|act\s*882|akta\s*872|akta\s*882|"
+    r"cross-border\s+insolvency|insolvensi\s+rentas\s+sempadan|comi|local\s+creditor|"
+    r"p\.u\.\s*\(a\)\s*299/2026|p\.u\.\s*\(b\)\s*311/2026|act\s*877|akta\s*877|"
     r"service\s+agreement|employment\s+contract|commercial\s+contract|"
     r"jadual\s+pembayaran|billing\s+schedule|payment\s+schedule|monthly\s+salary)\b",
     re.IGNORECASE,

@@ -195,6 +195,13 @@
               </span>
               <span class="status-badge status-advisory">PRE</span>
             </button>
+            <button type="button" data-regime="ACT_877" onclick="toggleRegime('ACT_877')" class="regime-chip">
+              <span class="regime-chip-left">
+                <span class="regime-check-box" aria-hidden="true"></span>
+                <span>Insolv. Act 877</span>
+              </span>
+              <span class="mono caption-text">RM200k</span>
+            </button>
             <button type="button" data-regime="MOSTI_AIGE" onclick="toggleRegime('MOSTI_AIGE')" class="regime-chip">
               <span class="regime-chip-left">
                 <span class="regime-check-box" aria-hidden="true"></span>
@@ -246,6 +253,7 @@
             <div class="segmented-control" role="tablist" aria-label="Contract Audit Submode">
               <button id="subTabAuditBtn" type="button" class="seg-btn is-active" role="tab" aria-selected="true" onclick="switchAuditSubTab('audit')">Compliance Audit</button>
               <button id="subTabNegotiationBtn" type="button" class="seg-btn" role="tab" aria-selected="false" onclick="switchAuditSubTab('negotiation')">Counterparty .docx Critic</button>
+              <button id="subTabDealRoomBtn" type="button" class="seg-btn" role="tab" aria-selected="false" onclick="switchAuditSubTab('dealroom')">Deal-Room Packet Verifier</button>
             </div>
           </div>
 
@@ -601,6 +609,68 @@
               </div>
             </div>
           </div>
+
+          <!-- Sub-panel C: Multi-Document Deal-Room Coherence Engine -->
+          <div id="dealRoomSubPanel" class="hidden" style="flex-direction:column;gap:var(--space-4);">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Multi-Document Deal-Room Precedence &amp; Flow-Down Coherence</h2>
+                  <p class="panel-sub">Zero-token cross-document verification across MSA, DPA, SLA Schedule, Sub-Processor Flow-Down &amp; SOW Pricing ($0.00 USD / 0 tokens).</p>
+                </div>
+                <div class="btn-toolbar">
+                  <button id="loadSampleDealRoomBtn" type="button" class="btn btn-secondary btn-sm" onclick="loadSampleDealRoomPacket()">Load Sample 4-Doc Malaysian Cloud Deal Packet</button>
+                  <button id="runDealRoomVerifyBtn" type="button" class="btn btn-primary btn-sm" onclick="runDealRoomVerification()">Verify Deal-Room Coherence</button>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="dealRoomJsonInput" class="field-label">Deal-Room Packet Documents (JSON Array or Sample 4-Doc Packet)</label>
+                <textarea id="dealRoomJsonInput" rows="5" class="textarea mono" style="font-size:var(--text-xs);"></textarea>
+              </div>
+              <div id="dealRoomReceiptBox" class="subpanel hidden mono caption-text"></div>
+            </div>
+
+            <div class="grid-4" id="dealRoomKpis">
+              <div class="kpi-card"><div class="kpi-label">Documents Verified</div><div id="drDocCount" class="kpi-value">0</div></div>
+              <div class="kpi-card"><div class="kpi-label">Precedence / Flow-Down</div><div id="drEdgeCount" class="kpi-value">0</div></div>
+              <div class="kpi-card"><div class="kpi-label">Cross-Doc Conflicts</div><div id="drConflictCount" class="kpi-value">0</div></div>
+              <div class="kpi-card"><div class="kpi-label">Packet Overall Risk</div><div id="drOverallRisk" class="kpi-value">READY</div></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">Cross-Document Precedence &amp; Flow-Down DAG Matrix</h2>
+                <span id="drCoherentBadge" class="status-badge status-neutral">READY</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Source Instrument</th>
+                      <th>Relation</th>
+                      <th>Target Instrument</th>
+                      <th>Status</th>
+                      <th>Summary</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dealRoomMatrixBody">
+                    <tr><td colspan="5" class="muted-text">Load the 4-document Malaysian Cloud Deal Packet or paste packet JSON and click Verify Deal-Room Coherence.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">Detected Deal-Room Coherence Conflicts &amp; Bilingual Remediations</h2>
+                <span class="caption-text">PRECEDENCE_INVERSION &middot; CROSS_CONTRACT_FLOWDOWN_GAP &middot; DEFINED_TERM_DRIFT &middot; SPLIT_CONSIDERATION_FISCAL_TRAP</span>
+              </div>
+              <div id="dealRoomConflictsContainer" style="display:flex;flex-direction:column;gap:var(--space-3);">
+                <div class="muted-text">No conflicts evaluated yet.</div>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- ================================================================
@@ -837,8 +907,17 @@
                 <h2 class="panel-title">Chronological Incident Playbook &amp; SLA Cascade Verifier</h2>
                 <p class="panel-sub">Computes statutory deadlines in Asia/Kuala_Lumpur and UTC with Act 388 s. 54 computation-of-time rules.</p>
               </div>
-              <button id="runIncidentPlaybookBtn" type="button" class="btn btn-primary" onclick="runIncidentPlaybook()">Compile Incident Playbook</button>
+              <div class="btn-toolbar">
+                <select id="regPackFormatSelect" class="ctrl-select" aria-label="Regulator Filing Pack Format">
+                  <option value="json">JSON Summary</option>
+                  <option value="docx">Word Filing Pack (.docx)</option>
+                  <option value="lexpack">Signed Bundle (.lexpack.zip)</option>
+                </select>
+                <button id="exportRegPackBtn" type="button" class="btn btn-secondary" onclick="exportRegulatoryPack()">Export Regulator Filing Pack</button>
+                <button id="runIncidentPlaybookBtn" type="button" class="btn btn-primary" onclick="runIncidentPlaybook()">Compile Incident Playbook</button>
+              </div>
             </div>
+            <div id="regPackReceiptBox" class="subpanel hidden mono caption-text"></div>
 
             <div class="grid-3">
               <div class="field">

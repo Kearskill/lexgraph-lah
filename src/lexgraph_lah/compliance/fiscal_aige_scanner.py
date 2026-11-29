@@ -778,4 +778,113 @@ def evaluate_fiscal_aige_clauses(
                 )
                 fired_rules.add("ACT882-S45-TRIBUNAL")
 
+    # ── Act 877: Cross-Border Insolvency Act 2026 (Gazetted 2026-01-30; Commenced 2026-08-28) ──
+    if "ACT_877" in regimes and as_of_date >= date(2026, 1, 30):
+        is_pending_877 = as_of_date < date(2026, 8, 28)
+        pending_877_ids = (
+            set(envelope.pending_commencement_node_ids)
+            if envelope and envelope.pending_commencement_node_ids
+            else {"ACT-877-SEC-3-V1", "ACT-877-SEC-21-V1", "PUA-299-2026-REG-2"}
+        )
+
+        def _act877_ids(candidates: list[str]) -> list[str]:
+            if is_pending_877:
+                matched = [
+                    cid
+                    for cid in candidates
+                    if cid in pending_877_ids or cid in active_ids
+                ]
+                return matched or candidates
+            return _active_filter(active_ids, candidates)
+
+        for cnode in ordered_clauses:
+            m = cnode.extracted_metrics
+            if (
+                m.get("insolvency_bnm_fi_stay_violation")
+                and "ACT877-S3-BNM-CARVEOUT" not in fired_rules
+            ):
+                v_ids = _act877_ids(["ACT-877-SEC-3-V1", "BNM-RMIT-SEC-10-32-V1"])
+                findings.append(
+                    ClauseAudit(
+                        clause_id=cnode.clause_id,
+                        category="Cross-Border Insolvency Act 2026 BNM Financial Institution Carve-Out Violation",
+                        exact_quote=cnode.text,
+                        severity=(
+                            RiskSeverity.MEDIUM
+                            if is_pending_877
+                            else RiskSeverity.CRITICAL
+                        ),
+                        rationale=(
+                            (
+                                "[PRE-COMMENCEMENT ADVISORY — Gazetted 2026-01-30, commences 2026-08-28 via P.U. (B) 311/2026]: "
+                                if is_pending_877
+                                else ""
+                            )
+                            + "Section 3 of Cross-Border Insolvency Act 2026 [Act 877] explicitly excludes "
+                            "BNM-regulated financial institutions (licensed banks, insurers, takaful, payment "
+                            "operators) and natural persons from foreign insolvency stays and moratoria."
+                        ),
+                        recommended_redline=(
+                            "Nothing in any foreign cross-border insolvency proceeding shall impose an automatic "
+                            "stay, moratorium, or foreign representative control over a Bank Negara Malaysia-regulated "
+                            "financial institution excluded under Cross-Border Insolvency Act 2026 [Act 877] s. 3. | "
+                            "BM: Tiada apa-apa dalam prosiding insolvensi asing boleh mengenakan penggantungan automatik "
+                            "terhadap institusi kewangan berlesen yang dikawal selia BNM yang dikecualikan di bawah "
+                            "Seksyen 3 Akta Insolvensi Rentas Sempadan 2026 [Akta 877]."
+                        ),
+                        violated_statute_ids=v_ids,
+                        source_span_ids=_span_ids(store, v_ids),
+                        deontic_modality=(
+                            "PRE_COMMENCEMENT_ADVISORY"
+                            if is_pending_877
+                            else "PROHIBITION"
+                        ),
+                        is_pre_commencement_advisory=is_pending_877,
+                    )
+                )
+                fired_rules.add("ACT877-S3-BNM-CARVEOUT")
+
+            if (
+                m.get("insolvency_local_creditor_waiver")
+                and "ACT877-S21-CREDITOR-FLOOR" not in fired_rules
+            ):
+                v_ids = _act877_ids(["ACT-877-SEC-21-V1", "PUA-299-2026-REG-2"])
+                findings.append(
+                    ClauseAudit(
+                        clause_id=cnode.clause_id,
+                        category="Cross-Border Insolvency Act 2026 RM200,000 Local Creditor Protection Floor",
+                        exact_quote=cnode.text,
+                        severity=(
+                            RiskSeverity.MEDIUM if is_pending_877 else RiskSeverity.HIGH
+                        ),
+                        rationale=(
+                            (
+                                "[PRE-COMMENCEMENT ADVISORY — Gazetted 2026-01-30, commences 2026-08-28 via P.U. (B) 311/2026]: "
+                                if is_pending_877
+                                else ""
+                            )
+                            + "Malaysian local creditor asset distribution protection under Act 877 s. 21(3) and "
+                            "P.U. (A) 299/2026 cannot be waived or reduced below the prescribed RM200,000 threshold "
+                            "when entrusting Malaysian assets in COMI foreign proceedings."
+                        ),
+                        recommended_redline=(
+                            "Any entrustment or turnover of Malaysian assets to a foreign representative under Act 877 "
+                            "is expressly subject to local Malaysian creditor safeguards satisfying the RM200,000 minimum "
+                            "prescribed threshold under Section 21(3) and P.U. (A) 299/2026. | "
+                            "BM: Sebarang penyerahan aset di Malaysia kepada wakil asing hendaklah tertakluk kepada "
+                            "perlindungan pemiutang tempatan Malaysia sekurang-kurangnya RM200,000 menurut Seksyen 21(3) "
+                            "Akta 877 dan P.U. (A) 299/2026."
+                        ),
+                        violated_statute_ids=v_ids,
+                        source_span_ids=_span_ids(store, v_ids),
+                        deontic_modality=(
+                            "PRE_COMMENCEMENT_ADVISORY"
+                            if is_pending_877
+                            else "OBLIGATION"
+                        ),
+                        is_pre_commencement_advisory=is_pending_877,
+                    )
+                )
+                fired_rules.add("ACT877-S21-CREDITOR-FLOOR")
+
     return findings

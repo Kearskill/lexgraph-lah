@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
@@ -140,7 +141,13 @@ def create_app() -> FastAPI:
 app = create_app()
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    cli_args = list(sys.argv[1:] if argv is None else argv)
+    if cli_args and cli_args[0] == "audit":
+        from lexgraph_lah.cli.audit_cli import main as audit_cli_main
+
+        raise SystemExit(audit_cli_main(cli_args[1:]))
+
     telemetry_registry.init_otel(endpoint=settings.phoenix_collector_endpoint)
     uvicorn.run(
         "lexgraph_lah.main:app",

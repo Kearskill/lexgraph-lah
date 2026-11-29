@@ -29,7 +29,12 @@ from lexgraph_lah.compliance.clause_cache import (
     compute_regime_set_hash,
     compute_statutory_graph_digest,
 )
+from lexgraph_lah.compliance.deal_room_verifier import (
+    get_sample_deal_room_packet,
+    verify_deal_room_coherence,
+)
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
+from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.compliance.sla_cascade import (
     compile_incident_playbook,
     verify_sla_cascade,
@@ -81,6 +86,7 @@ from lexgraph_lah.schemas.domain import (
     PlaybookPromoteRequest,
     PortfolioBlastRadiusRequest,
     PortfolioContractInput,
+    RegulatoryPackRequest,
     RiskSeverity,
     SourceSpan,
     StatutoryNode,
@@ -163,6 +169,9 @@ class BenchmarkCase(BaseModel):
         "counter_docx_roundtrip",
         "playbook_floor_guardrail",
         "act872_act882_statutes",
+        "deal_room_coherence",
+        "act877_insolvency",
+        "regulatory_filing_pack",
         "hitl_golden",
     ] = "langgraph"
     contract_text: str
@@ -226,7 +235,7 @@ class BenchmarkSummary(BaseModel):
 
 def get_benchmark_dataset() -> list[BenchmarkCase]:
     """
-    Returns 30 structured Malaysian regulatory compliance benchmark scenarios (v4) covering
+    Returns 42 structured Malaysian regulatory compliance benchmark scenarios (v8) covering
     pre-amendment (2024) and post-amendment (2025/2026) PDPA 3-phase commencement, Act 854
     full subsidiary suite (P.U. (A) 219-222/2024 & P.U. (A) 47/2025), BNM RMiT, Data Sharing
     Act 2025 [Act 864], Online Safety Act 2025 [Act 866], Consumer Credit Act 2025 [Act 873],
@@ -1400,6 +1409,70 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             expected_clause_ids={"ACT872-ACT882-PACK"},
             mock_attempts=[],
         ),
+        BenchmarkCase(
+            case_id="BENCH-40-DEAL-ROOM-COHERENCE",
+            title="Zero-Token Multi-Document Deal-Room Precedence, SLA Flow-Down, Definition Drift & Split Consideration",
+            reference_date=date(2026, 3, 15),
+            act_filter=None,
+            regimes=["ACT_709", "ACT_854", "BNM_RMIT", "ACT_864", "ACT_378", "ACT_53"],
+            check_kind="deal_room_coherence",
+            contract_text=(
+                "4-Document Deal Room Packet: MSA Order of Precedence inversion + foreign law, "
+                "DPA 24h vs Sub-processor 48h/missing CBPDT/BYOK/Act 864 flow-down, "
+                "biometric/territorial drift, and SOW split <RM10k consolidated MyInvois + missing SDSAS."
+            ),
+            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_active_statute_ids={
+                "PDPA-2010-SEC-9-V2",
+                "PDPA-2010-SEC-12B-V1",
+                "ACT-53-MYINVOIS-10K-V1",
+            },
+            forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
+            expected_clause_ids={"DEAL-ROOM-COHERENCE"},
+            mock_attempts=[],
+        ),
+        BenchmarkCase(
+            case_id="BENCH-41-ACT877-INSOLVENCY-TEMPORAL-CARVEOUT",
+            title="Cross-Border Insolvency Act 2026 [Act 877] Pre-Commencement Exclusion, BNM Carve-Out & RM200k Floor",
+            reference_date=date(2026, 6, 15),
+            act_filter=None,
+            regimes=["ACT_877", "BNM_RMIT"],
+            check_kind="act877_insolvency",
+            contract_text=(
+                "Cross-Border Insolvency Clause: Upon recognition of foreign COMI insolvency proceedings, "
+                "an automatic foreign stay binds BNM-regulated licensed bank assets and local Malaysian "
+                "creditors waive the RM200,000 protection floor under Act 877."
+            ),
+            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_active_statute_ids={"BNM-RMIT-SEC-10-32-V1"},
+            forbidden_statute_ids={
+                "ACT-877-SEC-3-V1",
+                "ACT-877-SEC-21-V1",
+                "PUA-299-2026-REG-2",
+            },
+            expected_clause_ids={"ACT877-INSOLVENCY-PACK"},
+            mock_attempts=[],
+        ),
+        BenchmarkCase(
+            case_id="BENCH-42-REGULATORY-FILING-PACK",
+            title="Zero-Token Regulator Notification & Closing Readiness Pack (PDPD 02/2025, NACSA 6h/14d, BNM 1h, Act 378/53, LexPack)",
+            reference_date=date(2026, 3, 15),
+            act_filter=None,
+            regimes=["ACT_709", "ACT_854", "BNM_RMIT", "ACT_378", "ACT_53"],
+            check_kind="regulatory_filing_pack",
+            contract_text=(
+                "Confirmed banking security/personal data incident affecting MyKad 900101-14-5678 and "
+                "LHDN MyInvois >RM10,000 transaction closing readiness."
+            ),
+            expected_overall_risk=RiskSeverity.LOW,
+            expected_active_statute_ids={
+                "PDPA-2010-SEC-12B-V1",
+                "BNM-RMIT-SEC-10-32-V1",
+            },
+            forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
+            expected_clause_ids={"REGULATORY-FILING-PACK"},
+            mock_attempts=[],
+        ),
     ]
 
 
@@ -1872,7 +1945,7 @@ async def _run_single_trial(
             == "lexgraph-lah"
             and isinstance(ping_res, dict)
             and ping_res.get("result") == {}
-            and len(tools_payload) == 15
+            and len(tools_payload) == 16
             and rpc_sec.get("passed") is False
             and sec_rep.telemetry.total_tokens == 0
         )
@@ -3080,6 +3153,224 @@ async def _run_single_trial(
             signature=f"ACT872_ACT882|{len(gig_findings)}|{len(pending_adv)}|{len(commenced_act882)}|{ok}",
         )
 
+    if case.check_kind == "deal_room_coherence":
+        store = get_default_temporal_store()
+        dr_ledger = AttestationLedger(":memory:")
+        with measure_latency_ms() as elapsed_holder:
+            packet = get_sample_deal_room_packet()
+            dr_report = verify_deal_room_coherence(
+                packet,
+                tenant_id="bench-deal-room",
+                store=store,
+                ledger=dr_ledger,
+                record_telemetry=False,
+            )
+        conflict_types = {c.conflict_type for c in dr_report.conflicts}
+        expected_types = {
+            "PRECEDENCE_INVERSION",
+            "CROSS_CONTRACT_FLOWDOWN_GAP",
+            "DEFINED_TERM_DRIFT",
+            "SPLIT_CONSIDERATION_FISCAL_TRAP",
+        }
+        ok = (
+            conflict_types == expected_types
+            and not dr_report.is_coherent
+            and dr_report.overall_risk == case.expected_overall_risk
+            and dr_report.telemetry.total_tokens == 0
+            and dr_report.telemetry.estimated_cost_usd == 0.0
+            and bool(dr_report.attestation_record.signature_b64)
+            and "900101-14-5678" not in dr_report.model_dump_json()
+            and "dpo@cloud-my.example" not in dr_report.model_dump_json()
+        )
+        active_nodes = store.query_point_in_time(as_of_date=case.reference_date)
+        ctx_recall, ctx_contamination = evaluate_temporal_context(
+            retrieved_statutes=active_nodes,
+            expected_ids=case.expected_active_statute_ids,
+            forbidden_ids=case.forbidden_statute_ids,
+        )
+        telemetry = compute_telemetry_summary(
+            prompt_tokens=0,
+            completion_tokens=0,
+            latency_ms=elapsed_holder[0],
+            retry_count=0,
+            is_verified_grounded=ok,
+        )
+        assert_within_budget(telemetry)
+        return CaseTrialResult(
+            case_id=case.case_id,
+            trial_index=trial_index,
+            overall_risk=dr_report.overall_risk,
+            verdict_correct=ok,
+            is_grounded=ok,
+            retry_count=0,
+            temporal_recall=ctx_recall,
+            temporal_contamination=ctx_contamination,
+            clause_recall=1.0,
+            grounding_precision=1.0 if ok else 0.0,
+            total_tokens=0,
+            cost_usd=0.0,
+            cost_myr=0.0,
+            latency_ms=telemetry.latency_ms,
+            signature=f"DEAL_ROOM|{len(dr_report.conflicts)}|{sorted(conflict_types)}|{ok}",
+        )
+
+    if case.check_kind == "act877_insolvency":
+        store = get_default_temporal_store()
+        resolver = DeonticEnvelopeResolver(store)
+        with measure_latency_ms() as elapsed_holder:
+            env_pending = resolver.resolve(
+                regimes=["ACT_877", "BNM_RMIT"],
+                as_of_date=case.reference_date,
+                territorial_scope=TerritorialScope.ALL_MALAYSIA,
+            )
+            ast_graph, _ = build_contract_ast(
+                document_id=case.case_id,
+                raw_text=case.contract_text,
+                token_style="vault",
+            )
+            findings_pending = evaluate_fiscal_aige_clauses(
+                ast_graph=ast_graph,
+                envelope=env_pending,
+                as_of_date=case.reference_date,
+                store=store,
+            )
+            env_commenced = resolver.resolve(
+                regimes=["ACT_877", "BNM_RMIT"],
+                as_of_date=date(2026, 9, 15),
+                territorial_scope=TerritorialScope.ALL_MALAYSIA,
+            )
+            findings_commenced = evaluate_fiscal_aige_clauses(
+                ast_graph=ast_graph,
+                envelope=env_commenced,
+                as_of_date=date(2026, 9, 15),
+                store=store,
+            )
+        pending_adv = [
+            f
+            for f in findings_pending
+            if f.is_pre_commencement_advisory and "Insolvency" in f.category
+        ]
+        commenced_act877 = [
+            f
+            for f in findings_commenced
+            if not f.is_pre_commencement_advisory and "Insolvency" in f.category
+        ]
+        target_ids = ("ACT-877-SEC-3-V1", "ACT-877-SEC-21-V1", "PUA-299-2026-REG-2")
+        ok = (
+            all(tid not in env_pending.active_node_ids for tid in target_ids)
+            and all(
+                tid in env_pending.pending_commencement_node_ids for tid in target_ids
+            )
+            and len(pending_adv) == 2
+            and all(
+                env_pending_f.deontic_modality == "PRE_COMMENCEMENT_ADVISORY"
+                for env_pending_f in pending_adv
+            )
+            and all(tid in env_commenced.active_node_ids for tid in target_ids)
+            and len(commenced_act877) == 2
+            and any(f.severity == RiskSeverity.CRITICAL for f in commenced_act877)
+        )
+        active_nodes = store.query_point_in_time(as_of_date=case.reference_date)
+        ctx_recall, ctx_contamination = evaluate_temporal_context(
+            retrieved_statutes=active_nodes,
+            expected_ids=case.expected_active_statute_ids,
+            forbidden_ids=case.forbidden_statute_ids,
+        )
+        telemetry = compute_telemetry_summary(
+            prompt_tokens=0,
+            completion_tokens=0,
+            latency_ms=elapsed_holder[0],
+            retry_count=0,
+            is_verified_grounded=ok,
+        )
+        assert_within_budget(telemetry)
+        return CaseTrialResult(
+            case_id=case.case_id,
+            trial_index=trial_index,
+            overall_risk=case.expected_overall_risk,
+            verdict_correct=ok,
+            is_grounded=ok,
+            retry_count=0,
+            temporal_recall=ctx_recall,
+            temporal_contamination=ctx_contamination,
+            clause_recall=1.0,
+            grounding_precision=1.0 if ok else 0.0,
+            total_tokens=0,
+            cost_usd=0.0,
+            cost_myr=0.0,
+            latency_ms=telemetry.latency_ms,
+            signature=f"ACT877|{len(pending_adv)}|{len(commenced_act877)}|{ok}",
+        )
+
+    if case.check_kind == "regulatory_filing_pack":
+        store = get_default_temporal_store()
+        reg_ledger = AttestationLedger(":memory:")
+        with measure_latency_ms() as elapsed_holder:
+            pack_resp, reg_bundle_bytes = compile_regulatory_pack(
+                RegulatoryPackRequest(
+                    document_id=case.case_id,
+                    discovery_timestamp="2026-03-15T10:00:00+08:00",
+                    execution_date=case.reference_date,
+                    party_role="BNM_FINANCIAL_INSTITUTION",
+                    triggered_regimes=case.regimes
+                    or ["ACT_709", "ACT_854", "BNM_RMIT", "ACT_378", "ACT_53"],
+                    territorial_scope=TerritorialScope.ALL_MALAYSIA,
+                    as_of_date=case.reference_date,
+                    incident_summary=case.contract_text,
+                    transaction_value_myr=25000.0,
+                    format="lexpack",
+                ),
+                tenant_id="bench-regpack",
+                store=store,
+                ledger=reg_ledger,
+            )
+            pub_pem = reg_ledger.get_public_key_info().public_key_pem
+            verified = (
+                verify_lexpack_bundle(reg_bundle_bytes, pubkey_pem=pub_pem)
+                if reg_bundle_bytes is not None
+                else {"verified": False}
+            )
+        ok = (
+            reg_bundle_bytes is not None
+            and bool(verified.get("verified"))
+            and len(pack_resp.pdpd_pack) == 3
+            and len(pack_resp.nacsa_bnm_pack) == 3
+            and len(pack_resp.closing_tax_stamp_sheet) == 2
+            and pack_resp.telemetry.total_tokens == 0
+            and pack_resp.telemetry.estimated_cost_usd == 0.0
+        )
+        active_nodes = store.query_point_in_time(as_of_date=case.reference_date)
+        ctx_recall, ctx_contamination = evaluate_temporal_context(
+            retrieved_statutes=active_nodes,
+            expected_ids=case.expected_active_statute_ids,
+            forbidden_ids=case.forbidden_statute_ids,
+        )
+        telemetry = compute_telemetry_summary(
+            prompt_tokens=0,
+            completion_tokens=0,
+            latency_ms=elapsed_holder[0],
+            retry_count=0,
+            is_verified_grounded=ok,
+        )
+        assert_within_budget(telemetry)
+        return CaseTrialResult(
+            case_id=case.case_id,
+            trial_index=trial_index,
+            overall_risk=case.expected_overall_risk,
+            verdict_correct=ok,
+            is_grounded=ok,
+            retry_count=0,
+            temporal_recall=ctx_recall,
+            temporal_contamination=ctx_contamination,
+            clause_recall=1.0,
+            grounding_precision=1.0 if ok else 0.0,
+            total_tokens=0,
+            cost_usd=0.0,
+            cost_myr=0.0,
+            latency_ms=telemetry.latency_ms,
+            signature=f"REGPACK|{len(pack_resp.pdpd_pack)}|{len(pack_resp.nacsa_bnm_pack)}|{bool(verified.get('verified'))}|{ok}",
+        )
+
     if case.check_kind == "hitl_golden":
         store = get_default_temporal_store()
         hitl_graph = build_compliance_graph()
@@ -3602,7 +3893,7 @@ def main() -> None:
         "--suite",
         choices=["canonical", "oblique_stress", "all"],
         default="canonical",
-        help="Evaluation suite to execute: 'canonical' (36-case state machine), 'oblique_stress' (18 adversarial/OCR cases), or 'all'.",
+        help="Evaluation suite to execute: 'canonical' (42-case state machine), 'oblique_stress' (18 adversarial/OCR cases), or 'all'.",
     )
     parser.add_argument(
         "--calibration-report",

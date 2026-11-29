@@ -2044,3 +2044,165 @@ class PlaybookListResponse(BaseModel):
     playbook_digest: str
     total: int = 0
     rules: list[PrecedentPlaybookRule] = Field(default_factory=list)
+
+
+# ==============================================================================
+# Phase 8: Multi-Document Deal-Room Coherence & Zero-Token Regulator Filing Pack
+# ==============================================================================
+
+DealRoomDocRole = Literal[
+    "MSA",
+    "DPA",
+    "SLA_SCHEDULE",
+    "SUBPROCESSOR_FLOWDOWN",
+    "SOW_PRICING",
+    "UNKNOWN",
+]
+
+DealRoomConflictType = Literal[
+    "PRECEDENCE_INVERSION",
+    "CROSS_CONTRACT_FLOWDOWN_GAP",
+    "DEFINED_TERM_DRIFT",
+    "SPLIT_CONSIDERATION_FISCAL_TRAP",
+]
+
+
+class DealRoomDocumentInput(BaseModel):
+    doc_id: str = Field(..., min_length=1)
+    title: str = ""
+    doc_role: DealRoomDocRole | None = None
+    raw_text: str | None = None
+    docx_base64: str | None = None
+    pdf_base64: str | None = None
+    filename: str | None = None
+    table_rows: list[list[str]] = Field(default_factory=list)
+
+
+class DealRoomDocumentSummary(BaseModel):
+    doc_id: str
+    title: str
+    detected_role: DealRoomDocRole
+    clause_count: int = 0
+    extracted_notice_hours: float | None = None
+    territorial_hints: list[str] = Field(default_factory=list)
+    liability_cap_myr: float | None = None
+    table_amounts_myr: list[float] = Field(default_factory=list)
+    pii_redactions: int = 0
+    security_findings_count: int = 0
+
+
+class DealRoomPrecedenceEdge(BaseModel):
+    source_doc_id: str
+    source_role: DealRoomDocRole
+    target_doc_id: str
+    target_role: DealRoomDocRole
+    relation: Literal[
+        "TAKES_PRECEDENCE_OVER",
+        "FLOWS_DOWN_TO",
+        "SCHEDULES_CONSIDERATION_FOR",
+        "SHARES_DEFINITION_WITH",
+    ]
+    is_conflict: bool = False
+    summary: str
+
+
+class DealRoomConflict(BaseModel):
+    conflict_id: str
+    conflict_type: DealRoomConflictType
+    severity: RiskSeverity
+    source_doc_id: str
+    target_doc_id: str
+    source_clause_ref: str = ""
+    target_clause_ref: str = ""
+    statutory_node_ids: list[str] = Field(default_factory=list)
+    source_span_ids: list[str] = Field(default_factory=list)
+    description: str
+    remediation_en: str
+    remediation_bm: str
+
+
+class DealRoomVerifyRequest(BaseModel):
+    packet_id: str = Field(default="DEAL-ROOM-001", min_length=1)
+    documents: list[DealRoomDocumentInput] = Field(..., min_length=2, max_length=10)
+    as_of_date: date | None = None
+    regimes: list[str] | None = None
+    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
+    audit_session_id: str | None = None
+
+
+class DealRoomCoherenceReport(BaseModel):
+    packet_id: str
+    as_of_date: date
+    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
+    regimes_evaluated: list[str] = Field(default_factory=list)
+    overall_risk: RiskSeverity
+    is_coherent: bool
+    documents: list[DealRoomDocumentSummary] = Field(default_factory=list)
+    precedence_edges: list[DealRoomPrecedenceEdge] = Field(default_factory=list)
+    conflicts: list[DealRoomConflict] = Field(default_factory=list)
+    remediation_en: str
+    remediation_bm: str
+    pii_scrub_summary: PIIScrubSummary
+    security_findings: list[DocumentSecurityFinding] = Field(default_factory=list)
+    audit_session_id: str
+    attestation_manifest: ComplianceAttestationManifest
+    attestation_record: AttestationLedgerRecord
+    telemetry: TelemetrySummary
+    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
+
+
+class RegulatoryPackRequest(BaseModel):
+    document_id: str = Field(default="REG-PACK-MY-001", min_length=1)
+    discovery_timestamp: str = Field(..., min_length=1)
+    execution_date: date | None = None
+    party_role: PartyRole = "BNM_FINANCIAL_INSTITUTION"
+    triggered_regimes: list[str] = Field(
+        default_factory=lambda: ["ACT_709", "ACT_854", "BNM_RMIT", "ACT_378", "ACT_53"]
+    )
+    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
+    as_of_date: date | None = None
+    incident_summary: str = ""
+    contract_text: str | None = None
+    organization_name: str = "Regulated Malaysian Entity Sdn Bhd"
+    dpo_contact: str = "dpo@entity.example.my"
+    transaction_value_myr: float = 25000.0
+    audit_session_id: str | None = None
+    rehydrate_pii: bool = False
+    format: Literal["json", "docx", "lexpack"] = "json"
+
+
+class RegulatoryArtifactSection(BaseModel):
+    artifact_id: str
+    regulator: str
+    statutory_basis: str
+    deadline_myt: str | None = None
+    deadline_utc: str | None = None
+    act_388_s54_metadata: dict[str, Any] | None = None
+    title_en: str
+    title_bm: str
+    body_en: str
+    body_bm: str
+    structured_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class RegulatoryPackResponse(BaseModel):
+    pack_id: str
+    document_id: str
+    as_of_date: date
+    discovery_timestamp_utc: str
+    discovery_timestamp_myt: str
+    party_role: PartyRole
+    triggered_regimes: list[str] = Field(default_factory=list)
+    pdpd_pack: list[RegulatoryArtifactSection] = Field(default_factory=list)
+    nacsa_bnm_pack: list[RegulatoryArtifactSection] = Field(default_factory=list)
+    closing_tax_stamp_sheet: list[RegulatoryArtifactSection] = Field(
+        default_factory=list
+    )
+    playbook_snapshot: IncidentPlaybookResponse
+    pii_rehydrated_count: int = 0
+    audit_session_id: str
+    output_sha256: str
+    attestation_manifest: ComplianceAttestationManifest
+    attestation_record: AttestationLedgerRecord
+    telemetry: TelemetrySummary
+    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER

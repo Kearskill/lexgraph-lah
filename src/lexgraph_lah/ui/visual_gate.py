@@ -206,8 +206,8 @@ def create_overview_composite(preview_dir: Path) -> Path:
             "06 / Zero-Bloat Word Add-in (Office.js) & Tracked Redline Simulator",
         ),
         (
-            "07-counter-redline-retrieval-explain.png",
-            "07 / Counter-Redline .docx Compiler & Retrieval Explainability",
+            "07-deal-room-coherence.png",
+            "07 / Multi-Document Deal-Room Precedence & Flow-Down Coherence",
         ),
     ]
     tiles: list[tuple[Any, str]] = []

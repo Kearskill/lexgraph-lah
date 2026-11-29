@@ -32,6 +32,7 @@ ALL_SUPPORTED_REGIMES: tuple[str, ...] = (
     "ACT_866",
     "ACT_872",
     "ACT_873",
+    "ACT_877",
     "ACT_882",
     "ACT_562",
     "ACT_563",
@@ -196,6 +197,18 @@ _REGIME_ALIASES: dict[str, str] = {
     "government procurement": "ACT_882",
     "perolehan kerajaan": "ACT_882",
     "procurement appeal tribunal": "ACT_882",
+    "act_877": "ACT_877",
+    "act 877": "ACT_877",
+    "act877": "ACT_877",
+    "akta 877": "ACT_877",
+    "cross-border insolvency": "ACT_877",
+    "cross border insolvency": "ACT_877",
+    "insolvensi rentas sempadan": "ACT_877",
+    "p.u. (b) 311/2026": "ACT_877",
+    "p.u.(b) 311/2026": "ACT_877",
+    "p.u. (a) 299/2026": "ACT_877",
+    "p.u.(a) 299/2026": "ACT_877",
+    "comi": "ACT_877",
 }
 
 
@@ -263,6 +276,15 @@ def normalize_regime_key(raw: str) -> str:
         return "MOSTI_AIGE"
     if "872" in cleaned or "gig worker" in cleaned or "pekerja gig" in cleaned:
         return "ACT_872"
+    if (
+        "877" in cleaned
+        or "insolvency" in cleaned
+        or "insolvensi" in cleaned
+        or "311/2026" in cleaned
+        or "299/2026" in cleaned
+        or "comi" in cleaned
+    ):
+        return "ACT_877"
     if (
         "882" in cleaned
         or "government procurement" in cleaned

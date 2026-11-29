@@ -51,7 +51,8 @@ CAPTURE_FILENAMES: tuple[str, ...] = (
     "04-portfolio-attestation-finops.png",
     "05-mobile-responsive.png",
     "06-word-addin-simulator.png",
-    "07-counter-redline-retrieval-explain.png",
+    "07-deal-room-coherence.png",
+    "08-counter-redline-retrieval-explain.png",
 )
 
 
@@ -358,7 +359,34 @@ def run_capture_suite(
             )
             page.screenshot(path=str(out_dir / "01-contract-redline-workbench.png"))
 
-            # 07: Counterparty Track-Changes & Retrieval Explainability
+            # 07: Multi-Document Deal-Room Precedence & Flow-Down Coherence (4-doc packet)
+            page.click("#subTabDealRoomBtn")
+            page.click("#loadSampleDealRoomBtn")
+            page.wait_for_selector("#dealRoomMatrixBody tr", timeout=15000)
+            page.wait_for_selector(
+                "#dealRoomConflictsContainer .finding-card", timeout=15000
+            )
+            page.evaluate(
+                """() => {
+                    const toast = document.getElementById('workbenchToast');
+                    if (toast) toast.classList.add('hidden');
+                    const kpis = document.getElementById('dealRoomKpis');
+                    const ws = document.getElementById('worksurface');
+                    if (kpis && ws) ws.scrollTop = Math.max(0, kpis.offsetTop - 92);
+                }"""
+            )
+            wait_for_settled_fonts(page)
+            layer_a_failures.extend(
+                _run_layer_a_audit(
+                    page,
+                    label="deal-room-coherence-1600x1000",
+                    console_errors=d_con_errs,
+                    page_errors=d_pg_errs,
+                )
+            )
+            page.screenshot(path=str(out_dir / "07-deal-room-coherence.png"))
+
+            # 08: Counterparty Track-Changes & Retrieval Explainability
             page.click("#subTabNegotiationBtn")
             page.click("#loadCounterpartySampleBtn")
             page.wait_for_selector("#negDeltasContainer .finding-card", timeout=15000)
@@ -388,7 +416,7 @@ def run_capture_suite(
             )
             wait_for_settled_fonts(page)
             page.screenshot(
-                path=str(out_dir / "07-counter-redline-retrieval-explain.png")
+                path=str(out_dir / "08-counter-redline-retrieval-explain.png")
             )
             page.evaluate(
                 """() => {
