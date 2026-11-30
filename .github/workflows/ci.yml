@@ -122,7 +122,7 @@ jobs:
         run: uv sync --all-extras --dev --frozen
 
       - name: Cache Playwright Chromium browser binaries
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
