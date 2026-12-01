@@ -3,6 +3,11 @@ import re
 from datetime import date
 from typing import TYPE_CHECKING, Literal
 
+from lexgraph_lah.ingestion.text_canonicalizer import (
+    SLA_WORD_NUM_REGEX_ALT,
+    canonicalize_legal_text,
+    parse_word_or_numeric_token,
+)
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 from lexgraph_lah.schemas.domain import (
     DEFAULT_LEGAL_DISCLAIMER,
@@ -28,6 +33,12 @@ ACT_388_SECTION_63_BASIS = (
 # Negation / prohibition patterns MUST be masked before matching permissive/mandatory modals
 # so phrases like "tidak boleh", "tiada ... boleh", "may not", or "shall not" are never
 # misclassified as permissive or affirmative obligations.
+_EN_EXEMPTION_RE = re.compile(
+    r"\b(?:need\s+not|not\s+(?:be\s+)?(?:required|obliged|obligated)\s+to|"
+    r"no\s+(?:duty|obligation|requirement)\s+to|under\s+no\s+obligation\s+to|"
+    r"exempt(?:ed)?\s+from|shall\s+not\s+be\s+(?:required|obliged|obligated)\s+to)\b",
+    re.IGNORECASE,
+)
 _EN_PROHIBITION_RE = re.compile(
     r"\b(?:shall\s+not|shall\s+be\s+no|must\s+not|may\s+not|cannot|"
     r"prohibited\s+from|no\s+(?:\w+\s+){1,4}shall)\b",
@@ -44,6 +55,11 @@ _EN_PERMISSION_RE = re.compile(
     re.IGNORECASE,
 )
 
+_BM_EXEMPTION_RE = re.compile(
+    r"\b(?:tidak\s+(?:perlu|wajib|diwajibkan|dikehendaki)|"
+    r"tiada\s+kewajipan(?:\s+untuk)?|dikecualikan\s+daripada)\b",
+    re.IGNORECASE,
+)
 _BM_PROHIBITION_RE = re.compile(
     r"\b(?:tidak\s+boleh|dilarang|tiada\s+(?:\w+\s+){0,5}boleh|tanpa\s+diskriminasi)\b",
     re.IGNORECASE,
@@ -57,34 +73,14 @@ _BM_PERMISSION_RE = re.compile(
     re.IGNORECASE,
 )
 
-_WORD_NUMBERS: dict[str, float] = {
-    "one": 1.0,
-    "satu": 1.0,
-    "two": 2.0,
-    "dua": 2.0,
-    "three": 3.0,
-    "tiga": 3.0,
-    "four": 4.0,
-    "empat": 4.0,
-    "five": 5.0,
-    "lima": 5.0,
-    "six": 6.0,
-    "enam": 6.0,
-    "seven": 7.0,
-    "tujuh": 7.0,
-    "eight": 8.0,
-    "lapan": 8.0,
-    "nine": 9.0,
-    "sembilan": 9.0,
-    "ten": 10.0,
-    "sepuluh": 10.0,
-    "fourteen": 14.0,
-    "empat belas": 14.0,
-    "thirty": 30.0,
-    "tiga puluh": 30.0,
-}
-
 _UNIT_CANONICAL: dict[str, str] = {
+    "min": "minutes",
+    "mins": "minutes",
+    "minute": "minutes",
+    "minutes": "minutes",
+    "minit": "minutes",
+    "hr": "hours",
+    "hrs": "hours",
     "hour": "hours",
     "hours": "hours",
     "jam": "hours",
@@ -103,21 +99,31 @@ _UNIT_CANONICAL: dict[str, str] = {
 }
 
 _NUM_TOKEN_PATTERN = (
-    r"(?P<num>\d+(?:\.\d+)?|"
-    r"empat\s+belas|tiga\s+puluh|"
-    r"one|two|three|four|five|six|seven|eight|nine|ten|fourteen|thirty|"
-    r"satu|dua|tiga|empat|lima|enam|tujuh|lapan|sembilan|sepuluh)"
+    rf"(?P<num>\d+(?:\.\d+)?|{SLA_WORD_NUM_REGEX_ALT})"
+    r"(?:\s*\(\s*\d+(?:\.\d+)?\s*\))?"
 )
 _UNIT_TOKEN_PATTERN = (
     r"(?:(?:working|calendar|business|hari)\s+)?"
-    r"(?P<unit>hours?|days?|weeks?|months?|years?|jam|hari|minggu|bulan|tahun)"
+    r"(?P<unit>mins?|minutes?|minit|hrs?|hours?|days?|weeks?|months?|years?|jam|hari|minggu|bulan|tahun)"
 )
 _DEADLINE_RE = re.compile(
-    rf"\b{_NUM_TOKEN_PATTERN}\s+{_UNIT_TOKEN_PATTERN}\b",
+    rf"\b{_NUM_TOKEN_PATTERN}(?:\s*-\s*|\s+){_UNIT_TOKEN_PATTERN}\b",
     re.IGNORECASE,
 )
 
-_RM_PENALTY_RE = re.compile(r"\bRM\s*([0-9][0-9,]*(?:\.\d+)?)\b", re.IGNORECASE)
+_RM_MULTIPLIERS: dict[str, float] = {
+    "thousand": 1_000.0,
+    "ribu": 1_000.0,
+    "million": 1_000_000.0,
+    "juta": 1_000_000.0,
+    "billion": 1_000_000_000.0,
+    "bilion": 1_000_000_000.0,
+}
+
+_RM_PENALTY_RE = re.compile(
+    r"\bRM\s*([0-9][0-9,]*(?:\.\d+)?)(?:\s*(million|juta|billion|bilion|thousand|ribu))?\b",
+    re.IGNORECASE,
+)
 
 _SUBCLAUSE_NUM_RE = re.compile(r"(?<!\w)\((\d+[A-Za-z]?)\)")
 _SUBCLAUSE_ALPHA_RE = re.compile(r"(?<![A-Za-z0-9.])\(([a-z])\)")
@@ -127,13 +133,18 @@ _BM_PROVISO_RE = re.compile(r"\bDengan\s+syarat\s+bahawa\b", re.IGNORECASE)
 
 def _extract_modalities(text: str, lang: Literal["en", "ms"]) -> list[str]:
     found: list[str] = []
+    exemp_re = _EN_EXEMPTION_RE if lang == "en" else _BM_EXEMPTION_RE
     proh_re = _EN_PROHIBITION_RE if lang == "en" else _BM_PROHIBITION_RE
     obl_re = _EN_OBLIGATION_RE if lang == "en" else _BM_OBLIGATION_RE
     perm_re = _EN_PERMISSION_RE if lang == "en" else _BM_PERMISSION_RE
 
-    if proh_re.search(text):
+    masked = text
+    if exemp_re.search(masked):
+        found.append("EXEMPTION")
+        masked = exemp_re.sub(" __EXEMP__ ", masked)
+    if proh_re.search(masked):
         found.append("PROHIBITION")
-    masked = proh_re.sub(" __NEG__ ", text)
+        masked = proh_re.sub(" __NEG__ ", masked)
     if obl_re.search(masked):
         found.append("OBLIGATION")
     if perm_re.search(masked):
@@ -142,13 +153,7 @@ def _extract_modalities(text: str, lang: Literal["en", "ms"]) -> list[str]:
 
 
 def _parse_num_token(raw: str) -> float | None:
-    norm = re.sub(r"\s+", " ", raw.strip().lower())
-    if norm in _WORD_NUMBERS:
-        return _WORD_NUMBERS[norm]
-    try:
-        return float(norm)
-    except ValueError:
-        return None
+    return parse_word_or_numeric_token(raw)
 
 
 def _extract_deadlines(text: str) -> set[tuple[float, str]]:
@@ -166,9 +171,11 @@ def _extract_rm_penalties(text: str) -> set[float]:
     for m in _RM_PENALTY_RE.finditer(text):
         raw_num = m.group(1).replace(",", "")
         try:
-            amounts.add(float(raw_num))
+            val = float(raw_num)
         except ValueError:
             continue
+        mult = _RM_MULTIPLIERS.get((m.group(2) or "").strip().lower(), 1.0)
+        amounts.add(val * mult)
     return amounts
 
 
@@ -261,6 +268,8 @@ def audit_bilingual_pair(
             resolved_en_text = scrub_malaysian_pii(en_text).masked_text
         if bm_text is not None and not bm_node:
             resolved_bm_text = scrub_malaysian_pii(bm_text).masked_text
+        resolved_en_text = canonicalize_legal_text(resolved_en_text)
+        resolved_bm_text = canonicalize_legal_text(resolved_bm_text)
 
         resolved_act_name = (
             (en_node.act_name if en_node else None)
@@ -418,15 +427,16 @@ def audit_bilingual_pair(
 
         issues: list[BilingualDivergenceIssue] = []
 
-        # 1. Deontic Modality Mismatch (e.g. BM wajib/hendaklah vs EN may)
+        # 1. Deontic Modality Mismatch (e.g. BM wajib/hendaklah vs EN may / need not)
+        soft_modalities = {"PERMISSION", "EXEMPTION"}
         has_perm_mismatch = (
             bool({"OBLIGATION", "PROHIBITION"} & en_mod_set)
-            and "PERMISSION" in bm_mod_set
-            and "PERMISSION" not in en_mod_set
+            and bool(soft_modalities & bm_mod_set)
+            and not bool(soft_modalities & en_mod_set)
         ) or (
             bool({"OBLIGATION", "PROHIBITION"} & bm_mod_set)
-            and "PERMISSION" in en_mod_set
-            and "PERMISSION" not in bm_mod_set
+            and bool(soft_modalities & en_mod_set)
+            and not bool(soft_modalities & bm_mod_set)
         )
         has_polarity_flip = bool(
             en_mod_set and bm_mod_set and en_mod_set.isdisjoint(bm_mod_set)

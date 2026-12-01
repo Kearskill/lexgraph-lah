@@ -400,12 +400,17 @@ def _offline_deterministic_assess(
             ] or [primary_pdpa_id]
             over_id = trap.overriding_clause_id
             tgt_id = trap.target_clause_id
+            is_foreign_venue = "foreign venue" in trap.trigger_phrase.lower()
             clauses.append(
                 ClauseAudit(
                     clause_id=over_id,
-                    category="Shadow Override Trap (Priority Carve-Out)",
+                    category=(
+                        "Shadow Override Trap (Foreign Dispute Venue Shift)"
+                        if is_foreign_venue
+                        else "Shadow Override Trap (Priority Carve-Out)"
+                    ),
                     exact_quote=trap.overriding_quote,
-                    severity=RiskSeverity.CRITICAL,
+                    severity=trap.severity,
                     rationale=_format_rationale(
                         practitioner_en=(
                             f"Hostile priority override '{trap.trigger_phrase}' in {over_id} subordinates "
@@ -426,17 +431,23 @@ def _offline_deterministic_assess(
                         language=language,
                     ),
                     recommended_redline=(
-                        f"Notwithstanding anything to the contrary in {over_id}, the Vendor's obligations "
-                        f"under {tgt_id}, Act 709, Act 854, and BNM RMiT (including {int(proposed_h)}-hour "
-                        f"incident notification and regulatory audit rights) shall NOT be limited, waived, or excluded."
+                        f"Notwithstanding {over_id}, this Agreement and all disputes shall remain "
+                        f"exclusively governed by the laws of Malaysia with Kuala Lumpur / AIAC venue as "
+                        f"specified in {tgt_id}, without displacement by foreign arbitration or forum schedules."
+                        if is_foreign_venue
+                        else (
+                            f"Notwithstanding anything to the contrary in {over_id}, the Vendor's obligations "
+                            f"under {tgt_id}, Act 709, Act 854, and BNM RMiT (including {int(proposed_h)}-hour "
+                            f"incident notification and regulatory audit rights) shall NOT be limited, waived, or excluded."
+                        )
                     ),
                     violated_statute_ids=violated_sids,
                     source_span_ids=_span_ids_for(violated_sids),
                     overriding_clause_id=over_id,
                     overriding_clause_quote=trap.overriding_quote,
                     addresses_shadow_override=True,
-                    proposed_notice_hours=proposed_h,
-                    proposed_report_days=proposed_d,
+                    proposed_notice_hours=None if is_foreign_venue else proposed_h,
+                    proposed_report_days=None if is_foreign_venue else proposed_d,
                 )
             )
             covered_clause_ids.add(over_id)

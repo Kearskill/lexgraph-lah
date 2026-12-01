@@ -16,8 +16,10 @@ from pydantic import BaseModel, Field
 
 from lexgraph_lah.config import settings
 from lexgraph_lah.ingestion.text_canonicalizer import (
+    SLA_WORD_NUM_REGEX_ALT,
     canonicalize_legal_text,
     is_consolidated_einvoice_prohibited,
+    parse_word_or_numeric_token,
 )
 from lexgraph_lah.middleware.pii_scrubber import ReversiblePIIVault
 from lexgraph_lah.schemas.domain import (
@@ -38,6 +40,7 @@ _CLAUSE_BOUNDARY_RE = re.compile(
     r"(?P<header>"
     r"(?:SEC-\d+(?:\.\d+)*)"
     r"|(?:(?:Clause|Section|Seksyen|Klausa)\s+\d+(?:\.\d+)*(?:\([a-zA-Z0-9]+\))?(?:\s+[^:\n]{0,60})?:)"
+    r"|(?:^(?:Schedule|Jadual|Appendix|Lampiran)\s+[A-Za-z0-9]+(?:\s+[^:\n|]{0,50})?(?::|\s*\||\s+[-—]))"
     r"|(?:^\d+(?:\.\d+)+\s+[A-Z][A-Za-z0-9\s\-/&]+:)"
     r")",
     re.MULTILINE,
@@ -288,55 +291,245 @@ def get_ocr_adapter(provider_name: str | None = None) -> OCRAdapter:
     return NullOCRAdapter()
 
 
+_SLA_NUM_TOKEN_PATTERN = (
+    rf"\b(?P<num>\d+(?:\.\d+)?|{SLA_WORD_NUM_REGEX_ALT})"
+    r"(?:\s*\(\s*\d+(?:\.\d+)?\s*\))?"
+)
 _HOURS_RE = re.compile(
-    r"\b(\d+(?:\.\d+)?)\s*(?:hour|hours|hr|hrs|jam)\b",
+    rf"{_SLA_NUM_TOKEN_PATTERN}(?:\s*-\s*|\s+)(?:hour|hours|hr|hrs|jam)\b",
     re.IGNORECASE,
 )
 _DAYS_RE = re.compile(
-    r"\b(\d+(?:\.\d+)?)\s*(?:business\s+days?|calendar\s+days?|working\s+days?|days?|hari\s+bekerja|hari)\b",
+    rf"{_SLA_NUM_TOKEN_PATTERN}(?:\s*-\s*|\s+)"
+    r"(?:business\s+days?|calendar\s+days?|working\s+days?|days?|hari\s+bekerja|hari)\b",
     re.IGNORECASE,
 )
+
+_DEFER_FLOOR_RE = re.compile(
+    r"(?:"
+    r"\b(?:shall\s+not\s+be\s+(?:required|obliged|obligated)|"
+    r"not\s+(?:be\s+)?(?:required|obliged|obligated)\s+to\s+(?:notify|report|disclose|escalate|provide|inform)|"
+    r"need\s+not\s+(?:notify|report|disclose|provide|inform)|"
+    r"no\s+(?:duty|obligation|requirement)\s+to\s+(?:notify|report|disclose|inform)|"
+    r"under\s+no\s+obligation\s+to\s+(?:notify|report|disclose)|"
+    r"exempt(?:ed)?\s+from\s+(?:notifying|reporting)|"
+    r"shall\s+not\s+(?:notify|report))\b[^;\n]{0,95}"
+    r"(?:\b(?:earlier\s+than|before|prior\s+to|sooner\s+than|less\s+than|within|until)\b)?"
+    r"|\b(?:tidak\s+(?:perlu|wajib|diwajibkan|dikehendaki)|"
+    r"tiada\s+kewajipan(?:\s+untuk)?|dikecualikan\s+daripada)\b[^;\n]{0,95}"
+    r"(?:\b(?:sebelum|kurang\s+daripada|lebih\s+awal\s+daripada|dalam\s+tempoh)\b)?"
+    r"|\b(?:not\s+earlier\s+than|no\s+earlier\s+than|no\s+sooner\s+than|not\s+sooner\s+than|"
+    r"not\s+less\s+than|only\s+after|earliest\s+(?:after|at)|"
+    r"minimum\s+(?:waiting\s+)?(?:period|delay)\s+of|"
+    r"tidak\s+lebih\s+awal\s+daripada|hanya\s+selepas|sekurang-kurangnya\s+selepas)"
+    r")$",
+    re.IGNORECASE,
+)
+
+_ASPIRATIONAL_SLA_RE = re.compile(
+    r"\b(?:endeavou?r(?:s|ing)?(?:\s+to)?|strive(?:s|ing)?\s+to|aim(?:s|ing)?\s+(?:to|for)|"
+    r"as\s+a\s+(?:non-binding\s+)?(?:target|goal)|(?:target|goal|preference)\s+(?:of|is)|"
+    r"prefer(?:s|ably)?|ideally|commercially\s+reasonable\s+efforts?|"
+    r"best\s+(?:reasonable\s+)?efforts?|non-binding|where\s+practicable|"
+    r"sasaran|berusaha\s+untuk|sebaik-baiknya)\b",
+    re.IGNORECASE,
+)
+
+
+def _match_num_val(m: re.Match[str]) -> float | None:
+    return parse_word_or_numeric_token(m.group("num"))
+
+
+def _local_sla_window(low: str, start: int, end: int) -> tuple[str, str]:
+    pre_raw = low[max(0, start - 160) : start]
+    cut = max(pre_raw.rfind(";"), pre_raw.rfind("\n"))
+    pos = pre_raw.rfind(". ")
+    while pos != -1 and pos > cut:
+        prefix = pre_raw[:pos].rstrip()
+        if re.search(r"(?:^|[^a-z])(?:s|sec|cl|art|no|reg|para|p\.u)$", prefix):
+            pos = pre_raw.rfind(". ", 0, pos)
+            continue
+        cut = pos + 1
+        break
+    pre = pre_raw[cut + 1 :].strip() if cut >= 0 else pre_raw.strip()
+
+    post_raw = low[end : min(len(low), end + 55)]
+    post_cut = len(post_raw)
+    for sep in (";", "\n", ". "):
+        idx = post_raw.find(sep)
+        if idx != -1 and idx < post_cut:
+            if sep == ". " and re.search(
+                r"(?:^|[^a-z])(?:s|sec|cl|art|no|reg|para|p\.u)$",
+                post_raw[:idx].rstrip(),
+            ):
+                continue
+            post_cut = idx
+    return pre, post_raw[:post_cut].strip()
+
+
+def _is_statutory_window_ref(pre: str, post: str, val_hours: float) -> bool:
+    if val_hours > 72.0:
+        return False
+    if re.search(
+        r"(?:rmit|nacsa|pdpa|act\s*\d+|section\s*\d+|sec\.?\s*\d+|s\.\s*\d+(?:\.\d+)*|p\.u\.\s*\([ab]\)\s*[\d/]+)\s*\($",
+        pre[-55:],
+    ):
+        return True
+    if re.search(r"(?:statutory|regulatory)\s+window\b", post[:35]):
+        return True
+    return bool(
+        re.search(r"\b(?:commissioner|pesuruhjaya)\b[^.;\n]{0,25}$", pre[-55:])
+        and (
+            re.search(
+                r"\b(?:under\s+(?:act|pdpa|section|sec|s\.|akta)|statutory)\b",
+                post[:40],
+            )
+            or re.search(
+                r"\b(?:so\s+(?:data\s+user|controller|client)|to\s+enable|to\s+allow|and\s+preserve)\b",
+                pre,
+            )
+        )
+    )
+
+
+def _classify_sla_match(
+    low: str, m: re.Match[str], val_hours: float
+) -> tuple[bool, bool, bool]:
+    pre, post = _local_sla_window(low, m.start(), m.end())
+    is_floor = bool(_DEFER_FLOOR_RE.search(pre.rstrip()))
+    if is_floor:
+        return True, False, False
+    is_stat = _is_statutory_window_ref(pre, post, val_hours)
+    is_asp = bool(_ASPIRATIONAL_SLA_RE.search(f"{pre} {post[:28]}"))
+    return False, is_asp, is_stat
 
 
 def extract_numeric_sla_from_text(text: str) -> tuple[float | None, float | None]:
     """
     Extracts `(incident_notice_hours, full_report_days)` from contract or redline text.
-    Supports both English (hours/days) and Bahasa Melayu (jam/hari).
-    Returns `None` for any metric not explicitly expressed.
+    Supports English/BM digits, hyphenated numerals, word-numbers, double-negative
+    deferral floors, and suppresses aspirational targets or statutory window citations.
     """
-    low = text.lower()
-    hours_matches = [float(m.group(1)) for m in _HOURS_RE.finditer(low)]
-    days_matches = [float(m.group(1)) for m in _DAYS_RE.finditer(low)]
+    low = canonicalize_legal_text(text).lower()
+    floor_h: list[float] = []
+    op_h: list[float] = []
+    asp_h: list[float] = []
+    stat_h: list[float] = []
 
-    notice_hours: float | None = min(hours_matches) if hours_matches else None
-    report_days: float | None = None
-
-    # Differentiate initial breach notice expressed in days (e.g., "notify within 10 days")
-    # vs post-incident full report timelines (e.g., "full report within 14 days").
-    if days_matches:
-        for m in _DAYS_RE.finditer(low):
-            val = float(m.group(1))
-            window = low[max(0, m.start() - 48) : min(len(low), m.end() + 24)]
-            if any(
-                kw in window
-                for kw in (
-                    "full report",
-                    "comprehensive report",
-                    "post-incident",
-                    "laporan penuh",
-                )
+    for m in _HOURS_RE.finditer(low):
+        val = _match_num_val(m)
+        if val is None:
+            continue
+        is_fl, is_asp, is_st = _classify_sla_match(low, m, val)
+        if not is_fl:
+            pre, post = _local_sla_window(low, m.start(), m.end())
+            if re.search(
+                r"\b(?:uin|myinvois|e-?invoi(?:ce|s)|invois|cancel(?:lation)?|pembatalan|"
+                r"retention|backup|uptime|maintenance|cooling-?off)\b",
+                f"{pre} {post}",
             ):
-                report_days = val if report_days is None else min(report_days, val)
-            elif notice_hours is None:
-                notice_hours = val * 24.0
-        if (
-            report_days is None
-            and len(days_matches) > 0
-            and any(
-                kw in low for kw in ("full report", "laporan penuh", "written report")
+                continue
+        if is_fl:
+            floor_h.append(val)
+        elif is_st:
+            stat_h.append(val)
+        elif is_asp:
+            asp_h.append(val)
+        else:
+            op_h.append(val)
+
+    notice_hours: float | None = None
+    if floor_h:
+        notice_hours = max(floor_h)
+    elif op_h:
+        notice_hours = max(op_h)
+    elif asp_h:
+        notice_hours = max(asp_h)
+    elif stat_h:
+        notice_hours = min(stat_h)
+
+    floor_rep_d: list[float] = []
+    op_rep_d: list[float] = []
+    asp_rep_d: list[float] = []
+    fallback_notice_days_h: list[float] = []
+    operative_notice_days_h: list[float] = []
+
+    days_matches_list: list[tuple[re.Match[str], float]] = []
+    for dm in _DAYS_RE.finditer(low):
+        val_d = _match_num_val(dm)
+        if val_d is not None:
+            days_matches_list.append((dm, val_d))
+
+    for dm, val_d in days_matches_list:
+        pre, post = _local_sla_window(low, dm.start(), dm.end())
+        local_win = f"{pre} {post}"
+        is_fl, is_asp, _ = _classify_sla_match(low, dm, val_d * 24.0)
+        if any(
+            kw in local_win
+            for kw in (
+                "full report",
+                "comprehensive report",
+                "post-incident",
+                "forensic",
+                "root-cause",
+                "root cause",
+                "written report",
+                "laporan penuh",
+                "laporan forensik",
+                "laporan bertulis",
             )
         ):
-            report_days = min(days_matches)
+            if is_fl:
+                floor_rep_d.append(val_d)
+            elif is_asp:
+                asp_rep_d.append(val_d)
+            else:
+                op_rep_d.append(val_d)
+        else:
+            is_non_breach_period = bool(
+                re.search(
+                    r"\b(?:retain|retention|stor(?:e|age)|terminat\w*|renew\w*|"
+                    r"audit\s+notice|invoice|billing|payment|stamp|cooling-?off)\b",
+                    local_win,
+                )
+            )
+            has_breach_notify = bool(
+                re.search(
+                    r"\b(?:notify|notification|breach|incident|kebocoran|insiden|pemberitahuan|memaklumkan)\b",
+                    local_win,
+                )
+            )
+            if is_fl and not is_non_breach_period:
+                floor_h.append(val_d * 24.0)
+            elif has_breach_notify and not is_non_breach_period and not is_asp:
+                operative_notice_days_h.append(val_d * 24.0)
+            elif not is_non_breach_period and not is_asp:
+                fallback_notice_days_h.append(val_d * 24.0)
+
+    if floor_h:
+        notice_hours = max(floor_h)
+    elif op_h or operative_notice_days_h:
+        notice_hours = max([*op_h, *operative_notice_days_h])
+    elif asp_h:
+        notice_hours = max(asp_h)
+    elif fallback_notice_days_h and notice_hours is None:
+        notice_hours = max(fallback_notice_days_h)
+    elif stat_h and notice_hours is None:
+        notice_hours = min(stat_h)
+
+    report_days: float | None = None
+    if floor_rep_d:
+        report_days = max(floor_rep_d)
+    elif op_rep_d:
+        report_days = max(op_rep_d)
+    elif asp_rep_d:
+        report_days = max(asp_rep_d)
+    elif (
+        days_matches_list
+        and any(kw in low for kw in ("full report", "laporan penuh", "written report"))
+        and not floor_h
+    ):
+        report_days = min(val_d for _, val_d in days_matches_list)
 
     if notice_hours is None and any(
         kw in low for kw in ("immediately", "dengan segera")
@@ -497,12 +690,20 @@ def extract_docx_structured(
             rows = _extract_table_rows(child)
             if rows:
                 table_counter += 1
-                sched_match = _SCHEDULE_HEADING_RE.search(last_para_text)
+                header_match = _SCHEDULE_HEADING_RE.match(last_para_text)
+                first_cell = rows[0][0] if rows[0] else ""
+                row_sched_match = _SCHEDULE_HEADING_RE.search(first_cell)
+                ref_sched_match = _SCHEDULE_HEADING_RE.search(last_para_text)
+                sched_match = header_match or row_sched_match or ref_sched_match
                 if sched_match:
                     kind_raw = sched_match.group("kind").upper()
                     code_raw = (sched_match.group("code") or str(table_counter)).upper()
                     sched_code = f"SCHED-{kind_raw}-{code_raw}"
-                    heading = last_para_text[:80]
+                    heading = (
+                        last_para_text[:80]
+                        if header_match
+                        else sched_match.group(0).strip()
+                    )
                 else:
                     sched_code = f"SCHED-{table_counter}"
                     heading = f"Schedule Table {table_counter}"
@@ -929,7 +1130,9 @@ def _extract_clause_metrics(
             or "setem" in low
         ):
             for dm in _DAYS_RE.finditer(low):
-                metrics["stamp_duty_payment_days"] = float(dm.group(1))
+                d_val = _match_num_val(dm)
+                if d_val is not None:
+                    metrics["stamp_duty_payment_days"] = d_val
         if any(
             kw in low
             for kw in (
@@ -1007,12 +1210,16 @@ def _extract_clause_metrics(
             )
         ):
             for hm in _HOURS_RE.finditer(low):
-                metrics["myinvois_cancellation_hours"] = float(hm.group(1))
+                h_val = _match_num_val(hm)
+                if h_val is not None:
+                    metrics["myinvois_cancellation_hours"] = h_val
             for dm in _DAYS_RE.finditer(low):
-                metrics["myinvois_cancellation_hours"] = max(
-                    float(metrics.get("myinvois_cancellation_hours", 0.0)),
-                    float(dm.group(1)) * 24.0,
-                )
+                d_val = _match_num_val(dm)
+                if d_val is not None:
+                    metrics["myinvois_cancellation_hours"] = max(
+                        float(metrics.get("myinvois_cancellation_hours", 0.0)),
+                        d_val * 24.0,
+                    )
             if any(
                 kw in low
                 for kw in (
@@ -1405,6 +1612,36 @@ def _extract_clause_metrics(
     ):
         metrics["insolvency_local_creditor_waiver"] = True
 
+    # Dispute venue & governing-law markers (for Schedule/Appendix stealth override detection)
+    law_venue_ctx = bool(
+        re.search(
+            r"\b(?:governing\s+law|jurisdiction|arbitrat\w*|dispute(?:s)?|venue|seat|forum|"
+            r"courts?\s+of|laws?\s+of|construed\s+in\s+accordance|undang-undang|"
+            r"bidang\s+kuasa|timbang\s+tara|mahkamah)\b",
+            low,
+        )
+    )
+    if law_venue_ctx:
+        if re.search(
+            r"\b(?:laws?\s+of\s+malaysia|undang-undang\s+malaysia|kuala\s+lumpur|"
+            r"aiac|asian\s+international\s+arbitration|courts?\s+of\s+malaysia|"
+            r"high\s+court\s+of\s+malaya|mahkamah\s+malaysia)\b",
+            low,
+        ):
+            metrics["malaysia_venue_or_law"] = True
+        foreign_m = re.search(
+            r"\b(siac|singapore\s+international\s+arbitration|singapore|lcia|london|"
+            r"icc\s+paris|international\s+chamber\s+of\s+commerce|paris|hkiac|hong\s+kong|"
+            r"new\s+york|delaware|england\s+and\s+wales|english\s+law|tokyo)\b",
+            low,
+        )
+        if foreign_m and not re.search(
+            r"\b(?:not|rather\s+than|instead\s+of)\s+"
+            r"(?:siac|singapore|lcia|london|hong\s+kong|new\s+york)\b",
+            low,
+        ):
+            metrics["foreign_venue_detected"] = foreign_m.group(1).upper()
+
     _extract_commercial_metrics(low, metrics)
     return metrics
 
@@ -1748,8 +1985,8 @@ def _detect_narrow_definition_trap(term_name: str, clause_text: str) -> str | No
 
 
 def _is_hostile_override_clause(clause_text: str) -> bool:
-    low = clause_text.lower()
-    return any(
+    low = canonicalize_legal_text(clause_text).lower()
+    if any(
         kw in low
         for kw in (
             "zero",
@@ -1763,13 +2000,23 @@ def _is_hostile_override_clause(clause_text: str) -> bool:
             "30 days",
             "waive",
             "exclude",
+            "not be required",
+            "need not",
+            "siac",
+            "lcia",
+            "singapore",
+            "english law",
             "tiada liabiliti",
             "had liabiliti",
             "dikecualikan",
             "mengecualikan",
             "budi bicara mutlak",
+            "tidak perlu",
         )
-    )
+    ):
+        return True
+    notice_h, _ = extract_numeric_sla_from_text(low)
+    return notice_h is not None and notice_h > 72.0
 
 
 def build_contract_ast(
@@ -1825,6 +2072,18 @@ def build_contract_ast(
             section_type = "SCHEDULE"
         elif "preamble" in first_line.lower():
             section_type = "GENERAL"
+
+        if (
+            section_type == "SCHEDULE"
+            and docx_tables
+            and any(
+                seg_txt.strip()[:80] == tbl.heading.strip()
+                or seg_txt.strip().startswith(f"{tbl.heading.strip()}: ")
+                for tbl in docx_tables
+            )
+        ):
+            # The structured `DocxTableBlock` appended below owns this OOXML `<w:tbl>` schedule.
+            continue
 
         defined_terms = [
             m.group("term").strip() for m in _DEFINITION_RE.finditer(seg_txt)
@@ -2061,9 +2320,12 @@ def build_contract_ast(
                 )
 
     # 4. INCORPORATES_SCHEDULE edges (Schedule / Appendix / Jadual / Lampiran)
-    for src_clause in clauses:
-        if src_clause.section_type == "SCHEDULE":
-            continue
+    body_clauses = [c for c in clauses if c.section_type != "SCHEDULE"]
+    sched_clauses = [c for c in clauses if c.section_type == "SCHEDULE"]
+    sched_edges_by_pair: dict[tuple[str, str], ContractDependencyEdge] = {}
+    sched_incorporators: dict[str, list[ContractClauseNode]] = {}
+
+    for src_clause in body_clauses:
         for sched_m in _SCHEDULE_HEADING_RE.finditer(src_clause.text):
             kind = sched_m.group("kind").upper()
             code = (sched_m.group("code") or "").upper()
@@ -2080,16 +2342,148 @@ def build_contract_ast(
                     f"SCHED-{kind}-{code}" if code else f"SCHED-{kind}"
                 ]
             for sid in matched_sched_ids:
-                edges.append(
-                    ContractDependencyEdge(
-                        source_clause_id=src_clause.clause_id,
-                        target_clause_id=sid,
-                        edge_type=ContractEdgeType.INCORPORATES_SCHEDULE,
-                        trigger_phrase=sched_m.group(0).strip(),
-                        is_hostile_trap=False,
-                        rationale=f"{src_clause.clause_id} incorporates {sid}.",
-                    )
+                edge = ContractDependencyEdge(
+                    source_clause_id=src_clause.clause_id,
+                    target_clause_id=sid,
+                    edge_type=ContractEdgeType.INCORPORATES_SCHEDULE,
+                    trigger_phrase=sched_m.group(0).strip(),
+                    is_hostile_trap=False,
+                    rationale=f"{src_clause.clause_id} incorporates {sid}.",
                 )
+                edges.append(edge)
+                sched_edges_by_pair[(src_clause.clause_id, sid)] = edge
+                if sid in schedule_nodes_by_id:
+                    sched_incorporators.setdefault(sid, []).append(src_clause)
+
+    # 4b. Schedule/Appendix stealth override detection (SLA weakening & foreign venue shift)
+    body_sla_clauses = [
+        c
+        for c in body_clauses
+        if isinstance(
+            c.extracted_metrics.get("incident_notice_max_hours"), (int, float)
+        )
+    ]
+    body_rep_clauses = [
+        c
+        for c in body_clauses
+        if isinstance(c.extracted_metrics.get("full_report_max_days"), (int, float))
+    ]
+    body_law_clauses = [
+        c for c in body_clauses if c.extracted_metrics.get("malaysia_venue_or_law")
+    ]
+    seen_sched_traps: set[tuple[str, str]] = {
+        (t.overriding_clause_id, t.target_clause_id) for t in shadow_traps
+    }
+
+    def _emit_schedule_override_trap(
+        body_c: ContractClauseNode,
+        sched: ContractClauseNode,
+        *,
+        trigger_phrase: str,
+        trap_desc: str,
+        severity: RiskSeverity,
+    ) -> None:
+        existing_edge = sched_edges_by_pair.get((body_c.clause_id, sched.clause_id))
+        if existing_edge is not None:
+            existing_edge.is_hostile_trap = True
+            existing_edge.rationale = f"{existing_edge.rationale} {trap_desc}"
+        else:
+            hostile_edge = ContractDependencyEdge(
+                source_clause_id=body_c.clause_id,
+                target_clause_id=sched.clause_id,
+                edge_type=ContractEdgeType.INCORPORATES_SCHEDULE,
+                trigger_phrase=trigger_phrase,
+                is_hostile_trap=True,
+                rationale=trap_desc,
+            )
+            edges.append(hostile_edge)
+            sched_edges_by_pair[(body_c.clause_id, sched.clause_id)] = hostile_edge
+
+        pair_key = (sched.clause_id, body_c.clause_id)
+        if pair_key not in seen_sched_traps:
+            seen_sched_traps.add(pair_key)
+            shadow_traps.append(
+                ShadowOverrideTrap(
+                    overriding_clause_id=sched.clause_id,
+                    target_clause_id=body_c.clause_id,
+                    trigger_phrase=trigger_phrase,
+                    overriding_quote=sched.text,
+                    target_quote=body_c.text,
+                    trap_description=trap_desc,
+                    severity=severity,
+                )
+            )
+
+    for sched in sched_clauses:
+        linked_body = sched_incorporators.get(sched.clause_id, [])
+        sched_h = sched.extracted_metrics.get("incident_notice_max_hours")
+        sla_cands = [
+            c for c in linked_body if c in body_sla_clauses
+        ] or body_sla_clauses
+        if isinstance(sched_h, (int, float)) and sla_cands:
+            strictest_body = min(
+                sla_cands,
+                key=lambda c: float(c.extracted_metrics["incident_notice_max_hours"]),
+            )
+            body_h = float(
+                strictest_body.extracted_metrics["incident_notice_max_hours"]
+            )
+            if float(sched_h) > body_h:
+                _emit_schedule_override_trap(
+                    strictest_body,
+                    sched,
+                    trigger_phrase=f"{sched.clause_id} weakens {strictest_body.clause_id} SLA ({float(sched_h):g}h vs {body_h:g}h)",
+                    trap_desc=(
+                        f"Schedule stealth override: {sched.clause_id} relaxes incident notice "
+                        f"to {float(sched_h):g}h, undermining {strictest_body.clause_id} ({body_h:g}h)."
+                    ),
+                    severity=RiskSeverity.CRITICAL,
+                )
+
+        sched_d = sched.extracted_metrics.get("full_report_max_days")
+        rep_cands = [
+            c for c in linked_body if c in body_rep_clauses
+        ] or body_rep_clauses
+        if isinstance(sched_d, (int, float)) and rep_cands:
+            strictest_rep = min(
+                rep_cands,
+                key=lambda c: float(c.extracted_metrics["full_report_max_days"]),
+            )
+            body_d = float(strictest_rep.extracted_metrics["full_report_max_days"])
+            if float(sched_d) > body_d:
+                _emit_schedule_override_trap(
+                    strictest_rep,
+                    sched,
+                    trigger_phrase=f"{sched.clause_id} weakens {strictest_rep.clause_id} report SLA ({float(sched_d):g}d vs {body_d:g}d)",
+                    trap_desc=(
+                        f"Schedule stealth override: {sched.clause_id} extends full report timeline "
+                        f"to {float(sched_d):g}d, undermining {strictest_rep.clause_id} ({body_d:g}d)."
+                    ),
+                    severity=RiskSeverity.CRITICAL,
+                )
+
+        foreign_v = sched.extracted_metrics.get("foreign_venue_detected")
+        law_cands = [
+            c for c in linked_body if c in body_law_clauses
+        ] or body_law_clauses
+        if (
+            isinstance(foreign_v, str)
+            and foreign_v
+            and law_cands
+            and not sched.extracted_metrics.get("malaysia_venue_or_law")
+        ):
+            sched.extracted_metrics["schedule_foreign_venue_override"] = True
+            gov_body = law_cands[0]
+            _emit_schedule_override_trap(
+                gov_body,
+                sched,
+                trigger_phrase=f"Schedule foreign venue override ({foreign_v})",
+                trap_desc=(
+                    f"Schedule stealth override: {sched.clause_id} shifts governing law/dispute forum "
+                    f"to foreign venue ({foreign_v}), overriding Malaysian forum in {gov_body.clause_id}."
+                ),
+                severity=RiskSeverity.HIGH,
+            )
 
     # 5. SURVIVES_TERMINATION edges
     for src_clause in clauses:

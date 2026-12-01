@@ -17,7 +17,9 @@ from typing import Literal
 
 from lexgraph_lah.compliance.sla_cascade import _extract_vendor_windows
 from lexgraph_lah.deal_room.models import AnalyzedDealDoc
+from lexgraph_lah.deal_room.precedence_dag import is_statutory_remediation_addendum
 from lexgraph_lah.ingestion.contract_ast import (
+    _DEFER_FLOOR_RE,
     _extract_rm_amounts,
     build_contract_ast,
     extract_contract_paragraphs,
@@ -412,25 +414,50 @@ def ingest_deal_room_packet(
         all_rm = _extract_rm_amounts(canon_scrubbed)
         defined_terms = extract_defined_terms(raw_doc.doc_id, role, ast_graph)
 
-        analyzed.append(
-            AnalyzedDealDoc(
-                doc_id=raw_doc.doc_id,
-                title=raw_doc.title or raw_doc.doc_id,
-                role=role,
-                sanitized_text=combined_safe,
-                scrubbed_text=scrubbed_text,
-                ast_graph=ast_graph,
-                notice_hours=notice_h,
-                territorial_hints=territorial_hints,
-                foreign_seats=foreign_seats,
-                liability_cap_myr=cap_myr,
-                table_amounts_myr=extracted_tbl_amounts,
-                all_rm_amounts=all_rm,
-                defined_terms=defined_terms,
-                pii_scrub=doc_scrub,
-                security_findings=list(sec_report.findings),
-            )
+        doc_obj = AnalyzedDealDoc(
+            doc_id=raw_doc.doc_id,
+            title=raw_doc.title or raw_doc.doc_id,
+            role=role,
+            sanitized_text=combined_safe,
+            scrubbed_text=scrubbed_text,
+            ast_graph=ast_graph,
+            notice_hours=notice_h,
+            territorial_hints=territorial_hints,
+            foreign_seats=foreign_seats,
+            liability_cap_myr=cap_myr,
+            table_amounts_myr=extracted_tbl_amounts,
+            all_rm_amounts=all_rm,
+            defined_terms=defined_terms,
+            pii_scrub=doc_scrub,
+            security_findings=list(sec_report.findings),
         )
+        if is_statutory_remediation_addendum(doc_obj) and not _DEFER_FLOOR_RE.search(
+            canon_scrubbed.lower()
+        ):
+            strictest_hits: list[float] = []
+            for seg in re.split(r"[;\n]+", canon_scrubbed):
+                seg_l = seg.lower()
+                if not any(
+                    kw in seg_l
+                    for kw in (
+                        "incident",
+                        "breach",
+                        "notify",
+                        "escalat",
+                        "notis",
+                        "insiden",
+                        "pemberitahuan",
+                        "sla",
+                        "alert",
+                    )
+                ):
+                    continue
+                sh, _, _ = _extract_vendor_windows(seg)
+                if sh is not None and sh > 0.0:
+                    strictest_hits.append(sh)
+            if strictest_hits:
+                doc_obj.notice_hours = min(strictest_hits)
+        analyzed.append(doc_obj)
 
     if packet_vault.token_map:
         packet_vault.persist_session(tenant_id, session_id, store=active_pii_store)

@@ -13,6 +13,7 @@ import re
 from datetime import date
 from typing import TYPE_CHECKING
 
+from lexgraph_lah.ingestion.text_canonicalizer import canonicalize_legal_text
 from lexgraph_lah.schemas.domain import (
     ClauseAudit,
     CompositeDeonticEnvelope,
@@ -46,8 +47,9 @@ def _active_filter(active_ids: set[str], candidates: list[str]) -> list[str]:
 
 
 def _max_rm_in_text(text: str) -> float | None:
+    canon = canonicalize_legal_text(text)
     vals: list[float] = []
-    for m in _RM_VAL_RE.finditer(text):
+    for m in _RM_VAL_RE.finditer(canon):
         try:
             vals.append(float(m.group(1).replace(",", "")))
         except ValueError:
@@ -94,7 +96,7 @@ def evaluate_fiscal_aige_clauses(
         )
         for cnode in ordered_clauses:
             m = cnode.extracted_metrics
-            low = cnode.text.lower()
+            low = canonicalize_legal_text(cnode.text).lower()
 
             # 1a. Employment exemption threshold RM300 -> RM3,000/month (eff. 2026-01-01)
             claimed_exempt = m.get("stamp_duty_exempt_claimed_myr")

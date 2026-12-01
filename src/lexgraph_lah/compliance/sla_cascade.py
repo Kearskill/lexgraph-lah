@@ -34,6 +34,7 @@ from lexgraph_lah.ingestion.contract_ast import (
     build_contract_ast,
     extract_numeric_sla_from_text,
 )
+from lexgraph_lah.ingestion.text_canonicalizer import canonicalize_legal_text
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 from lexgraph_lah.schemas.domain import (
     DEFAULT_LEGAL_DISCLAIMER,
@@ -113,15 +114,28 @@ def _extract_vendor_windows(text: str) -> tuple[float | None, float | None, bool
     """
     Extracts `(vendor_notice_hours, vendor_report_days, is_business_days)` from contract text.
     """
-    low = text.lower()
+    canon = canonicalize_legal_text(text)
+    low = canon.lower()
     is_business = bool(_BUSINESS_DAYS_RE.search(low))
-    notice_h, report_d = extract_numeric_sla_from_text(text)
+    notice_h, report_d = extract_numeric_sla_from_text(canon)
 
     # Check explicit minutes (e.g. "within 30 minutes" / "dalam tempoh 30 minit")
-    min_matches = [float(m.group(1)) / 60.0 for m in _MINUTES_RE.finditer(low)]
+    # excluding aspirational targets and double-negative deferral floors.
+    min_matches: list[float] = []
+    for m in _MINUTES_RE.finditer(low):
+        pre = low[max(0, m.start() - 95) : m.start()]
+        if re.search(
+            r"\b(?:endeavou?r|target|goal|aim|prefer|best\s+efforts?|"
+            r"not\s+(?:be\s+)?required|need\s+not|no\s+(?:duty|obligation)|"
+            r"sasaran|tidak\s+(?:perlu|wajib))\b",
+            pre,
+        ):
+            continue
+        min_matches.append(float(m.group(1)) / 60.0)
     if min_matches:
         min_h = min(min_matches)
-        notice_h = min_h if notice_h is None else min(notice_h, min_h)
+        if notice_h is None or notice_h <= 1.0:
+            notice_h = min_h if notice_h is None else min(notice_h, min_h)
 
     return notice_h, report_d, is_business
 
@@ -254,7 +268,7 @@ def verify_sla_cascade(
         source_excerpt = safe_text[:240]
 
         for cnode in ast_graph.clauses:
-            low_c = cnode.text.lower()
+            low_c = canonicalize_legal_text(cnode.text).lower()
             if not any(
                 kw in low_c
                 for kw in (
@@ -271,9 +285,15 @@ def verify_sla_cascade(
                 )
             ):
                 continue
+            if (
+                "incident_notice_max_hours" not in cnode.extracted_metrics
+                and "full_report_max_days" not in cnode.extracted_metrics
+                and not _MINUTES_RE.search(low_c)
+            ):
+                continue
             ch, cd, c_biz = _extract_vendor_windows(cnode.text)
             if ch is not None and (
-                extracted_notice_h is None or ch < extracted_notice_h
+                extracted_notice_h is None or ch > extracted_notice_h
             ):
                 extracted_notice_h = ch
                 is_business_days = is_business_days or c_biz

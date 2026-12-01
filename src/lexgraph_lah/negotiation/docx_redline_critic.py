@@ -34,6 +34,7 @@ from lexgraph_lah.ingestion.contract_ast import (
     build_contract_ast,
     extract_numeric_sla_from_text,
 )
+from lexgraph_lah.ingestion.text_canonicalizer import canonicalize_legal_text
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     ReversiblePIIVault,
@@ -471,7 +472,7 @@ def _detect_comment_conflict(
     envelope: CompositeDeonticEnvelope,
     as_of_date: date,
 ) -> str | None:
-    low = comment_text.lower()
+    low = canonicalize_legal_text(comment_text).lower()
 
     # Check if comment claims a statutory regime does not apply or proposes liability waiver
     if any(
@@ -574,12 +575,14 @@ def _evaluate_text_deontic_breaches(
     Returns `(breached_bounds, violated_statute_ids, source_span_ids, suggested_redline)`
     for a single reconstructed baseline or proposed clause string.
     """
-    low = f"{text} {context_hint}".lower()
+    canon_text = canonicalize_legal_text(text)
+    canon_ctx = canonicalize_legal_text(context_hint)
+    low = f"{canon_text} {canon_ctx}".lower()
     breached: list[str] = []
     violated_nodes: list[str] = []
     suggested_parts: list[str] = []
 
-    notice_h, report_d = extract_numeric_sla_from_text(text)
+    notice_h, report_d = extract_numeric_sla_from_text(canon_text)
     if (
         notice_h is not None
         and "incident_notice_max_hours" in envelope.resolved_bounds

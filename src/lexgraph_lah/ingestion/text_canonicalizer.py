@@ -128,7 +128,83 @@ def is_consolidated_einvoice_prohibited(text: str) -> bool:
     return has_prohibition and not has_positive
 
 
+SLA_WORD_NUMBERS: dict[str, float] = {
+    "one hundred and twenty": 120.0,
+    "one hundred twenty": 120.0,
+    "hundred and twenty": 120.0,
+    "seratus dua puluh": 120.0,
+    "ninety six": 96.0,
+    "sembilan puluh enam": 96.0,
+    "ninety": 90.0,
+    "sembilan puluh": 90.0,
+    "seventy two": 72.0,
+    "tujuh puluh dua": 72.0,
+    "sixty": 60.0,
+    "enam puluh": 60.0,
+    "forty eight": 48.0,
+    "empat puluh lapan": 48.0,
+    "thirty six": 36.0,
+    "tiga puluh enam": 36.0,
+    "thirty": 30.0,
+    "tiga puluh": 30.0,
+    "twenty four": 24.0,
+    "dua puluh empat": 24.0,
+    "twenty": 20.0,
+    "dua puluh": 20.0,
+    "eighteen": 18.0,
+    "lapan belas": 18.0,
+    "fifteen": 15.0,
+    "lima belas": 15.0,
+    "fourteen": 14.0,
+    "empat belas": 14.0,
+    "twelve": 12.0,
+    "dua belas": 12.0,
+    "eleven": 11.0,
+    "sebelas": 11.0,
+    "ten": 10.0,
+    "sepuluh": 10.0,
+    "nine": 9.0,
+    "sembilan": 9.0,
+    "eight": 8.0,
+    "lapan": 8.0,
+    "seven": 7.0,
+    "tujuh": 7.0,
+    "six": 6.0,
+    "enam": 6.0,
+    "five": 5.0,
+    "lima": 5.0,
+    "four": 4.0,
+    "empat": 4.0,
+    "three": 3.0,
+    "tiga": 3.0,
+    "two": 2.0,
+    "dua": 2.0,
+    "one": 1.0,
+    "satu": 1.0,
+}
+
+# Longest-first regex alternation allowing spaces or hyphens between multi-word number tokens.
+SLA_WORD_NUM_REGEX_ALT: str = "|".join(
+    re.escape(k).replace(r"\ ", r"[-\s]+")
+    for k in sorted(SLA_WORD_NUMBERS.keys(), key=len, reverse=True)
+)
+
+
+def parse_word_or_numeric_token(raw: str) -> float | None:
+    """Converts a digit or EN/BM number-word token into a float, or None if invalid."""
+    norm = re.sub(r"[-\s]+", " ", raw.strip().lower())
+    if norm in SLA_WORD_NUMBERS:
+        return SLA_WORD_NUMBERS[norm]
+    try:
+        return float(norm)
+    except ValueError:
+        return None
+
+
 __all__ = [
+    "SLA_WORD_NUMBERS",
+    "SLA_WORD_NUM_REGEX_ALT",
     "canonicalize_legal_text",
     "is_consolidated_einvoice_prohibited",
+    "parse_word_or_numeric_token",
 ]

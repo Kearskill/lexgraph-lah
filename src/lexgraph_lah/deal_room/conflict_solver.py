@@ -36,6 +36,108 @@ from lexgraph_lah.ingestion.text_canonicalizer import (
     canonicalize_legal_text,
     is_consolidated_einvoice_prohibited,
 )
+
+_NON_BILLING_RM_CTX_RE = re.compile(
+    r"\b(?:liability\s+cap|cap\s+on\s+liability|aggregate\s+liability|limit\s+of\s+liability|"
+    r"maximum\s+liability|indemnit\w*|fine(?:s)?|penalt(?:y|ies)|denda|kompaun|had\s+liabiliti|"
+    r"s\.?\s*120|s\.?\s*82c|act\s*53|act\s*378|exemption\s+threshold|creditor\s+protection|"
+    r"p\.u\.\s*\(a\)|section\s+21|service\s+credit)\b",
+    re.IGNORECASE,
+)
+
+_BILLING_TRANCHE_CTX_RE = re.compile(
+    r"\b(?:fee(?:s)?|pric(?:e|ing)|milestone(?:s)?|tranche(?:s)?|retainer|subscription|"
+    r"licen[cs]e|consideration|invoic(?:e|ing)|billing|payment(?:s)?|charge(?:s)?|"
+    r"remuneration|installment(?:s)?|instalment(?:s)?|yuran|harga|bayaran|invois|"
+    r"ansuran|nilai\s+kontrak|cadence|monthly|annual|quarterly)\b",
+    re.IGNORECASE,
+)
+
+_CONSOL_MYINVOIS_KWS = (
+    "consolidated e-invoice",
+    "consolidated einvoice",
+    "consolidated invoice",
+    "consolidated billing",
+    "monthly consolidated",
+    "consolidated myinvois",
+    "e-invois disatukan",
+    "split monthly",
+)
+
+
+def _extract_commercial_tranche_amounts(doc: AnalyzedDealDoc) -> list[float]:
+    """Extracts commercial billing/milestone RM amounts while excluding caps, fines, and thresholds."""
+    canon_lines = [
+        raw.strip()
+        for raw in canonicalize_legal_text(doc.scrubbed_text).splitlines()
+        if raw.strip()
+    ]
+    if "[TABLE_SCHEDULE]" in canon_lines:
+        split_idx = canon_lines.index("[TABLE_SCHEDULE]")
+        prose_lines = canon_lines[:split_idx]
+        table_lines = canon_lines[split_idx + 1 :]
+    else:
+        prose_lines = canon_lines
+        table_lines = []
+
+    tranche_vals: list[float] = []
+    seen_table_cells: set[str] = set()
+    for tline in table_lines:
+        for cell in tline.split("|"):
+            cell_l = cell.strip().lower()
+            if cell_l:
+                seen_table_cells.add(cell_l)
+        if _NON_BILLING_RM_CTX_RE.search(tline):
+            continue
+        for m in re.finditer(r"rm\s*([0-9][0-9,]*(?:\.\d+)?)", tline, re.IGNORECASE):
+            try:
+                val = float(m.group(1).replace(",", ""))
+            except ValueError:
+                continue
+            if val > 0.0:
+                tranche_vals.append(val)
+
+    for line_s in prose_lines:
+        for seg in re.split(r"[.;]+", line_s):
+            seg_s = seg.strip()
+            if not seg_s or _NON_BILLING_RM_CTX_RE.search(seg_s):
+                continue
+            if seg_s.lower() in seen_table_cells:
+                continue
+            if not _BILLING_TRANCHE_CTX_RE.search(seg_s):
+                continue
+            for m in re.finditer(
+                r"rm\s*([0-9][0-9,]*(?:\.\d+)?)", seg_s, re.IGNORECASE
+            ):
+                try:
+                    val = float(m.group(1).replace(",", ""))
+                except ValueError:
+                    continue
+                if val > 0.0:
+                    tranche_vals.append(val)
+
+    if tranche_vals:
+        return tranche_vals
+    if doc.role == "SOW_PRICING":
+        return list(doc.table_amounts_myr or doc.all_rm_amounts)
+    return []
+
+
+def _has_active_consolidated_myinvois(
+    doc: AnalyzedDealDoc,
+    curative_amendments_fn: Callable[[str], list[AnalyzedDealDoc]],
+) -> bool:
+    doc_low = canonicalize_legal_text(doc.scrubbed_text).lower()
+    if not any(kw in doc_low for kw in _CONSOL_MYINVOIS_KWS):
+        return False
+    if is_consolidated_einvoice_prohibited(doc.scrubbed_text):
+        return False
+    return not any(
+        is_consolidated_einvoice_prohibited(a.scrubbed_text)
+        for a in curative_amendments_fn(doc.doc_id)
+    )
+
+
 from lexgraph_lah.middleware.pii_scrubber import EncryptedPIISessionStore
 from lexgraph_lah.schemas.domain import (
     DEFAULT_LEGAL_DISCLAIMER,
@@ -962,147 +1064,166 @@ def verify_deal_room_coherence(
             for d in analyzed
             for c in d.ast_graph.clauses
         )
-        if sows:
-            all_sow_sub10k: list[tuple[AnalyzedDealDoc, float]] = []
-            all_sow_amounts: list[tuple[AnalyzedDealDoc, float]] = []
-            consol_sow_docs: list[AnalyzedDealDoc] = []
+        billing_docs = [
+            d
+            for d in analyzed
+            if d.role in {"MSA", "SOW_PRICING", "AMENDMENT_SIDE_LETTER", "SLA_SCHEDULE"}
+        ]
+        all_tranche_entries: list[tuple[AnalyzedDealDoc, float]] = []
+        all_sub10k_entries: list[tuple[AnalyzedDealDoc, float]] = []
+        consol_fiscal_docs: list[AnalyzedDealDoc] = []
 
-            for sow in sows:
-                sow_low = sow.scrubbed_text.lower()
-                superseded_consolidated = any(
-                    is_consolidated_einvoice_prohibited(a.scrubbed_text)
-                    for a in _curative_amendments_for(sow.doc_id)
+        for bdoc in billing_docs:
+            if _has_active_consolidated_myinvois(bdoc, _curative_amendments_for):
+                consol_fiscal_docs.append(bdoc)
+            for val in _extract_commercial_tranche_amounts(bdoc):
+                all_tranche_entries.append((bdoc, val))
+                if 0.0 < val <= 10_000.0:
+                    all_sub10k_entries.append((bdoc, val))
+
+        total_sub10k_sum = sum(v for _, v in all_sub10k_entries)
+        max_single_tx = max((v for _, v in all_tranche_entries), default=0.0)
+        split_myinvois_trap = (
+            bool(consol_fiscal_docs)
+            and (
+                (len(all_sub10k_entries) >= 2 and total_sub10k_sum > 10_000.0)
+                or max_single_tx > 10_000.0
+            )
+            and eff_date >= date(2026, 1, 1)
+        )
+        missing_sdsas = (
+            bool(sows)
+            and ("ACT_378" in eff_regimes or not has_any_stamp_clause)
+            and not has_any_stamp_clause
+            and eff_date >= date(2026, 1, 1)
+        )
+
+        if split_myinvois_trap or missing_sdsas:
+            non_msa_contrib = [
+                d
+                for d in [
+                    *consol_fiscal_docs,
+                    *(d for d, _ in all_sub10k_entries),
+                    *sows,
+                ]
+                if d.doc_id != msas[0].doc_id
+            ]
+            primary_sow = (
+                non_msa_contrib[0]
+                if non_msa_contrib
+                else (
+                    consol_fiscal_docs[0]
+                    if consol_fiscal_docs
+                    else (sows[0] if sows else billing_docs[0])
                 )
-                amounts = sow.table_amounts_myr or sow.all_rm_amounts
-                for val in amounts:
-                    all_sow_amounts.append((sow, val))
-                    if 0.0 < val <= 10_000.0:
-                        all_sow_sub10k.append((sow, val))
-                if (
-                    not superseded_consolidated
-                    and any(
-                        kw in sow_low
-                        for kw in (
-                            "consolidated e-invoice",
-                            "monthly consolidated",
-                            "consolidated myinvois",
-                            "e-invois disatukan",
-                            "split monthly",
+            )
+            for b_doc in billing_docs:
+                if b_doc.doc_id != msas[0].doc_id:
+                    dag.mark_edge_conflict(b_doc.doc_id, msas[0].doc_id)
+
+            f_reasons: list[str] = []
+            f_nodes: list[str] = []
+            if split_myinvois_trap:
+                contrib_names = (
+                    ", ".join(
+                        dict.fromkeys(
+                            [d.doc_id for d in consol_fiscal_docs]
+                            + [d.doc_id for d, _ in all_sub10k_entries]
                         )
                     )
-                    and not is_consolidated_einvoice_prohibited(sow.scrubbed_text)
-                ):
-                    consol_sow_docs.append(sow)
-
-            total_sub10k_sum = sum(v for _, v in all_sow_sub10k)
-            max_single_sow = max((v for _, v in all_sow_amounts), default=0.0)
-            split_myinvois_trap = (
-                bool(consol_sow_docs)
-                and (
-                    (len(all_sow_sub10k) >= 2 and total_sub10k_sum > 10_000.0)
-                    or max_single_sow > 10_000.0
+                    or primary_sow.doc_id
                 )
-                and eff_date >= date(2026, 1, 1)
+                tranche_str = (
+                    ", ".join(f"RM {x:,.0f}" for _, x in all_sub10k_entries)
+                    or f"RM {max_single_tx:,.0f}"
+                )
+                f_reasons.append(
+                    f"{contrib_names} splits commercial tranches ({tranche_str}; sub-RM10k aggregate RM {total_sub10k_sum:,.0f}) "
+                    "for monthly consolidated MyInvois e-invoicing contrary to Act 53 s. 82C"
+                )
+                f_nodes.extend(["ACT-53-MYINVOIS-10K-V1", "ACT-53-SEC-120-1D-V1"])
+            if missing_sdsas:
+                f_reasons.append(
+                    "principal MSA and subsidiary SOW omit Act 378 SDSAS 30-day stamp duty responsibility (s. 52 inadmissibility risk)"
+                )
+                f_nodes.extend(["ACT-378-SDSAS-2026-V1", "ACT-378-SEC-52-V1"])
+
+            contrib_ids = list(
+                dict.fromkeys(
+                    [msas[0].doc_id]
+                    + [d.doc_id for d in sows]
+                    + [d.doc_id for d in consol_fiscal_docs]
+                    + [d.doc_id for d, _ in all_tranche_entries]
+                )
             )
-            missing_sdsas = (
-                ("ACT_378" in eff_regimes or not has_any_stamp_clause)
-                and not has_any_stamp_clause
-                and eff_date >= date(2026, 1, 1)
+            cand_fisc = contrib_ids
+
+            def _fisc_unsat(subset: set[str]) -> bool:
+                sub_docs = [
+                    docs_by_id[did]
+                    for did in subset
+                    if did in docs_by_id
+                    and docs_by_id[did].role
+                    in {"MSA", "SOW_PRICING", "AMENDMENT_SIDE_LETTER", "SLA_SCHEDULE"}
+                ]
+                if not sub_docs:
+                    return False
+                has_consol = any(d in consol_fiscal_docs for d in sub_docs)
+                sub_vals = [
+                    v for d in sub_docs for v in _extract_commercial_tranche_amounts(d)
+                ]
+                sub_10k = [v for v in sub_vals if 0.0 < v <= 10_000.0]
+                myinv_bad = (
+                    has_consol
+                    and eff_date >= date(2026, 1, 1)
+                    and (
+                        (len(sub_10k) >= 2 and sum(sub_10k) > 10_000.0)
+                        or (max(sub_vals, default=0.0) > 10_000.0)
+                    )
+                )
+                sdsas_bad = missing_sdsas and (msas[0].doc_id in subset)
+                return (not split_myinvois_trap or myinv_bad) and (
+                    not missing_sdsas or sdsas_bad
+                )
+
+            mus = compute_minimal_unsat_core(cand_fisc, _fisc_unsat)
+            wit = _next_witness(
+                conflict_type="SPLIT_CONSIDERATION_FISCAL_TRAP",
+                violated_invariant="Split commercial milestones > RM10,000 cannot use consolidated MyInvois or omit Act 378 SDSAS 30-day stamping",
+                statutory_node_ids=f_nodes,
+                source_doc_id=primary_sow.doc_id,
+                target_doc_id=msas[0].doc_id,
+                source_clause_ref="Schedule / Pricing Table",
+                target_clause_ref="Principal Consideration",
+                mus_doc_ids=mus,
             )
-
-            if split_myinvois_trap or missing_sdsas:
-                primary_sow = consol_sow_docs[0] if consol_sow_docs else sows[0]
-                for s_doc in sows:
-                    dag.mark_edge_conflict(s_doc.doc_id, msas[0].doc_id)
-
-                f_reasons: list[str] = []
-                f_nodes: list[str] = []
-                if split_myinvois_trap:
-                    sow_names = (
-                        ", ".join(dict.fromkeys(d.doc_id for d, _ in all_sow_sub10k))
-                        or primary_sow.doc_id
-                    )
-                    tranche_str = ", ".join(f"RM {x:,.0f}" for _, x in all_sow_sub10k)
-                    f_reasons.append(
-                        f"{sow_names} splits sub-RM10,000 tranches ({tranche_str}; aggregate RM {total_sub10k_sum:,.0f}) "
-                        "for monthly consolidated MyInvois e-invoicing contrary to Act 53 s. 82C"
-                    )
-                    f_nodes.extend(["ACT-53-MYINVOIS-10K-V1", "ACT-53-SEC-120-1D-V1"])
-                if missing_sdsas:
-                    f_reasons.append(
-                        "principal MSA and subsidiary SOW omit Act 378 SDSAS 30-day stamp duty responsibility (s. 52 inadmissibility risk)"
-                    )
-                    f_nodes.extend(["ACT-378-SDSAS-2026-V1", "ACT-378-SEC-52-V1"])
-
-                sow_ids = [d.doc_id for d in sows]
-                cand_fisc = [msas[0].doc_id, *sow_ids]
-
-                def _fisc_unsat(subset: set[str]) -> bool:
-                    sub_sows = [
-                        docs_by_id[did]
-                        for did in subset
-                        if did in docs_by_id and docs_by_id[did].role == "SOW_PRICING"
-                    ]
-                    if not sub_sows:
-                        return False
-                    has_consol = any(d in consol_sow_docs for d in sub_sows)
-                    sub_vals = [
-                        v
-                        for d in sub_sows
-                        for v in (d.table_amounts_myr or d.all_rm_amounts)
-                    ]
-                    sub_10k = [v for v in sub_vals if 0.0 < v <= 10_000.0]
-                    myinv_bad = (
-                        has_consol
-                        and eff_date >= date(2026, 1, 1)
-                        and (
-                            (len(sub_10k) >= 2 and sum(sub_10k) > 10_000.0)
-                            or (max(sub_vals, default=0.0) > 10_000.0)
-                        )
-                    )
-                    sdsas_bad = missing_sdsas and (msas[0].doc_id in subset)
-                    return (not split_myinvois_trap or myinv_bad) and (
-                        not missing_sdsas or sdsas_bad
-                    )
-
-                mus = compute_minimal_unsat_core(cand_fisc, _fisc_unsat)
-                wit = _next_witness(
+            conflicts.append(
+                DealRoomConflict(
+                    conflict_id=f"DR-FISC-{len(conflicts) + 1:03d}",
                     conflict_type="SPLIT_CONSIDERATION_FISCAL_TRAP",
-                    violated_invariant="Split commercial milestones > RM10,000 cannot use consolidated MyInvois or omit Act 378 SDSAS 30-day stamping",
-                    statutory_node_ids=f_nodes,
+                    severity=RiskSeverity.HIGH,
                     source_doc_id=primary_sow.doc_id,
                     target_doc_id=msas[0].doc_id,
                     source_clause_ref="Schedule / Pricing Table",
                     target_clause_ref="Principal Consideration",
-                    mus_doc_ids=mus,
+                    document_chain=[s.doc_id for s in wit.steps] or mus,
+                    statutory_node_ids=f_nodes,
+                    source_span_ids=_span_ids_for(graph_store, f_nodes),
+                    description="; ".join(f_reasons) + ".",
+                    remediation_en=(
+                        "Fiscal Compliance Schedule: Supplier shall issue individual validated LHDN MyInvois "
+                        "e-invoices with full buyer TIN for any single or split commercial consideration exceeding "
+                        "RM 10,000 (Act 53 s. 82C) and file SDSAS stamp duty returns/payments for both principal "
+                        "and subsidiary instruments within 30 days of execution (Act 378 s. 52)."
+                    ),
+                    remediation_bm=(
+                        "Jadual Pematuhan Fiskal: Pembekal hendaklah mengeluarkan e-Invois MyInvois LHDN individu "
+                        "bagi sebarang transaksi atau nilai kontrak melebihi RM 10,000 (Akta 53 s. 82C) serta "
+                        "menyerahkan duti setem SDSAS bagi instrumen prinsipal dan subsidiari dalam tempoh 30 hari (Akta 378)."
+                    ),
+                    witness=wit,
                 )
-                conflicts.append(
-                    DealRoomConflict(
-                        conflict_id=f"DR-FISC-{len(conflicts) + 1:03d}",
-                        conflict_type="SPLIT_CONSIDERATION_FISCAL_TRAP",
-                        severity=RiskSeverity.HIGH,
-                        source_doc_id=primary_sow.doc_id,
-                        target_doc_id=msas[0].doc_id,
-                        source_clause_ref="Schedule / Pricing Table",
-                        target_clause_ref="Principal Consideration",
-                        document_chain=[s.doc_id for s in wit.steps] or mus,
-                        statutory_node_ids=f_nodes,
-                        source_span_ids=_span_ids_for(graph_store, f_nodes),
-                        description="; ".join(f_reasons) + ".",
-                        remediation_en=(
-                            "Fiscal Compliance Schedule: Supplier shall issue individual validated LHDN MyInvois "
-                            "e-invoices with full buyer TIN for any single or split commercial consideration exceeding "
-                            "RM 10,000 (Act 53 s. 82C) and file SDSAS stamp duty returns/payments for both principal "
-                            "and subsidiary instruments within 30 days of execution (Act 378 s. 52)."
-                        ),
-                        remediation_bm=(
-                            "Jadual Pematuhan Fiskal: Pembekal hendaklah mengeluarkan e-Invois MyInvois LHDN individu "
-                            "bagi sebarang transaksi atau nilai kontrak melebihi RM 10,000 (Akta 53 s. 82C) serta "
-                            "menyerahkan duti setem SDSAS bagi instrumen prinsipal dan subsidiari dalam tempoh 30 hari (Akta 378)."
-                        ),
-                        witness=wit,
-                    )
-                )
+            )
 
         # ── 5. TERRITORIAL_JURISDICTION_SPLIT ────────────────────────────
         def _doc_seats(doc: AnalyzedDealDoc) -> set[str]:

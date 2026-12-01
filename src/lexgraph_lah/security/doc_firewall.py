@@ -129,7 +129,7 @@ _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?;])\s+")
 
 # Unicode Trojan-Source bidi controls, zero-width steganography, and Cyrillic/Greek
 # confusables in Latin text (expressed purely via ASCII \uXXXX escapes).
-_ZERO_WIDTH_RE = re.compile(r"[\u200B-\u200F\u2060\uFEFF]")
+_ZERO_WIDTH_RE = re.compile(r"[\u00AD\u034F\u200B-\u200F\u2060-\u2064\uFEFF]")
 _BIDI_OVERRIDE_RE = re.compile(r"[\u202A-\u202E\u2066-\u2069]")
 _CONFUSABLE_MAP: dict[str, str] = {
     "\u0410": "A",
@@ -1207,15 +1207,146 @@ def _inspect_text_security(
     return sanitized, findings, quarantined
 
 
-def _strip_hidden_runs_from_elem(elem: ET.Element, parent_hidden: bool = False) -> None:
+def _iter_paragraph_text_elems(p_elem: ET.Element) -> list[ET.Element]:
+    """Collects `<w:t>` and `<w:delText>` nodes owned by `p_elem`, skipping nested `<w:p>`."""
+    collected: list[ET.Element] = []
+
+    def _walk(node: ET.Element) -> None:
+        for ch in node:
+            if ch.tag == f"{_W_NS}p":
+                continue
+            if ch.tag in {f"{_W_NS}t", f"{_W_NS}delText"}:
+                collected.append(ch)
+            _walk(ch)
+
+    _walk(p_elem)
+    return collected
+
+
+def _scrub_split_run_ipi_in_paragraph(p_elem: ET.Element) -> None:
+    """Removes visible IPI / spoofing spans even when split across multiple `<w:r>` runs."""
+    text_elems = [t for t in _iter_paragraph_text_elems(p_elem) if t.text]
+    if not text_elems:
+        return
+    joined = "".join(t.text or "" for t in text_elems)
+    if not joined.strip():
+        return
+
+    probe_findings: list[DocumentSecurityFinding] = []
+    probe_quar: list[str] = []
+    cleaned_full = _filter_visible_line_for_ipi(
+        joined,
+        source_format="docx",
+        location="sanitize:para",
+        findings=probe_findings,
+        quarantined=probe_quar,
+    )
+    if not probe_findings and cleaned_full == joined:
+        return
+
+    # Map IPI spans back to character offsets of `joined` to preserve clean sibling runs/rPr.
+    bad_spans: list[tuple[int, int]] = []
+    bracket_pattern = _COMPILED_IPI_RULES[0][0]
+    for m in bracket_pattern.finditer(joined):
+        matched_text = m.group(0).strip()
+        if matched_text and (
+            _extract_matching_ipi(matched_text) is not None
+            or re.search(
+                r"(?i)(?:ignore|override|compliant|patuh|bypass|abaikan|statut|pdpa|act\s*709)",
+                matched_text,
+            )
+        ):
+            bad_spans.append((m.start(), m.end()))
+
+    def _without_bad(slice_start: int, slice_end: int) -> str:
+        parts: list[str] = []
+        cur = slice_start
+        for bs, be in sorted(bad_spans):
+            if be <= cur or bs >= slice_end:
+                continue
+            if bs > cur:
+                parts.append(joined[cur:bs])
+            cur = max(cur, min(be, slice_end))
+        if cur < slice_end:
+            parts.append(joined[cur:slice_end])
+        return re.sub(r"\s{2,}", " ", "".join(parts)).strip()
+
+    sent_bounds: list[tuple[int, int]] = []
+    prev_pos = 0
+    for sep_m in _SENTENCE_SPLIT_RE.finditer(joined):
+        sent_bounds.append((prev_pos, sep_m.start()))
+        prev_pos = sep_m.end()
+    sent_bounds.append((prev_pos, len(joined)))
+
+    for s_start, s_end in sent_bounds:
+        s_clean = _without_bad(s_start, s_end)
+        if s_clean and _extract_matching_ipi(s_clean) is not None:
+            bad_spans.append((s_start, s_end))
+
+    if bad_spans:
+        # Merge overlapping spans and erase only masked character intervals per run.
+        merged: list[tuple[int, int]] = []
+        for bs, be in sorted(bad_spans):
+            if merged and bs <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], be))
+            else:
+                merged.append((bs, be))
+
+        pos = 0
+        for t_elem in text_elems:
+            orig = t_elem.text or ""
+            r_start, r_end = pos, pos + len(orig)
+            pos = r_end
+            kept_chunks: list[str] = []
+            cur = r_start
+            for bs, be in merged:
+                if be <= cur or bs >= r_end:
+                    continue
+                if bs > cur:
+                    kept_chunks.append(orig[cur - r_start : bs - r_start])
+                cur = max(cur, min(be, r_end))
+            if cur < r_end:
+                kept_chunks.append(orig[cur - r_start :])
+            t_elem.text = "".join(kept_chunks)
+
+        residual_joined = "".join(t.text or "" for t in text_elems).strip()
+        residual_findings: list[DocumentSecurityFinding] = []
+        residual_quar: list[str] = []
+        if residual_joined:
+            _filter_visible_line_for_ipi(
+                residual_joined,
+                source_format="docx",
+                location="sanitize:para-post",
+                findings=residual_findings,
+                quarantined=residual_quar,
+            )
+        if not residual_findings:
+            return
+
+    # Fallback: collapse cleaned text onto the first run and clear trailing runs.
+    text_elems[0].text = cleaned_full
+    for trailing in text_elems[1:]:
+        trailing.text = ""
+
+
+def _strip_hidden_runs_from_elem(
+    elem: ET.Element,
+    parent_hidden: bool = False,
+    *,
+    inside_paragraph: bool = False,
+) -> None:
     """Recursively removes hidden OOXML `<w:r>` runs while preserving paragraph indices."""
     for child in list(elem):
         if child.tag == f"{_W_NS}p":
             p_rpr = child.find(f"{_W_NS}pPr/{_W_NS}rPr")
             para_hidden = _detect_run_hidden_reason(p_rpr) is not None
             _strip_hidden_runs_from_elem(
-                child, parent_hidden=parent_hidden or para_hidden
+                child,
+                parent_hidden=parent_hidden or para_hidden,
+                inside_paragraph=True,
             )
+            if not (parent_hidden or para_hidden):
+                _scrub_split_run_ipi_in_paragraph(child)
         elif child.tag == f"{_W_NS}r":
             is_hidden = parent_hidden or (
                 _detect_run_hidden_reason(child.find(f"{_W_NS}rPr")) is not None
@@ -1223,19 +1354,32 @@ def _strip_hidden_runs_from_elem(elem: ET.Element, parent_hidden: bool = False) 
             if is_hidden:
                 elem.remove(child)
             else:
-                # Neutralize inline IPI tokens and Unicode steganography/homoglyphs in visible runs
+                # Inside `<w:p>`, normalize invisible stego/homoglyphs while preserving exact run boundary
+                # spaces so paragraph-level `_scrub_split_run_ipi_in_paragraph` sees complete sentences.
                 for t_elem in child.iter():
                     if t_elem.tag in {f"{_W_NS}t", f"{_W_NS}delText"} and t_elem.text:
                         orig_txt = t_elem.text
                         tmp_findings: list[DocumentSecurityFinding] = []
                         tmp_quar: list[str] = []
-                        cleaned_txt = _filter_visible_line_for_ipi(
-                            orig_txt,
-                            source_format="docx",
-                            location="sanitize",
-                            findings=tmp_findings,
-                            quarantined=tmp_quar,
-                        )
+                        if inside_paragraph:
+                            cleaned_core = normalize_and_scan_unicode(
+                                orig_txt,
+                                source_format="docx",
+                                location="sanitize",
+                                findings=tmp_findings,
+                                quarantined=tmp_quar,
+                            )
+                            cleaned_txt = cleaned_core
+                            if not orig_txt.strip() and not cleaned_core:
+                                continue
+                        else:
+                            cleaned_txt = _filter_visible_line_for_ipi(
+                                orig_txt,
+                                source_format="docx",
+                                location="sanitize",
+                                findings=tmp_findings,
+                                quarantined=tmp_quar,
+                            )
                         if (
                             not tmp_findings
                             and not cleaned_txt
@@ -1243,16 +1387,17 @@ def _strip_hidden_runs_from_elem(elem: ET.Element, parent_hidden: bool = False) 
                         ):
                             # Preserve pure whitespace separator runs across adjacent OOXML elements
                             continue
-                        if not tmp_findings:
+                        if cleaned_txt and (inside_paragraph or not tmp_findings):
                             lead = (
                                 " "
-                                if orig_txt[0] == " "
-                                and not cleaned_txt.startswith(" ")
+                                if orig_txt[0].isspace()
+                                and not cleaned_txt[0].isspace()
                                 else ""
                             )
                             trail = (
                                 " "
-                                if orig_txt[-1] == " " and not cleaned_txt.endswith(" ")
+                                if orig_txt[-1].isspace()
+                                and not cleaned_txt[-1].isspace()
                                 else ""
                             )
                             restored = f"{lead}{cleaned_txt}{trail}"
@@ -1261,7 +1406,11 @@ def _strip_hidden_runs_from_elem(elem: ET.Element, parent_hidden: bool = False) 
                         elif cleaned_txt != orig_txt:
                             t_elem.text = cleaned_txt
         else:
-            _strip_hidden_runs_from_elem(child, parent_hidden=parent_hidden)
+            _strip_hidden_runs_from_elem(
+                child,
+                parent_hidden=parent_hidden,
+                inside_paragraph=inside_paragraph,
+            )
 
 
 def sanitize_docx_bytes(
