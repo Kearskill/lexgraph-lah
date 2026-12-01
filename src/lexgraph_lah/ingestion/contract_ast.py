@@ -1827,7 +1827,13 @@ def _extract_commercial_metrics(
         r"s\.?\s*11a|s\.?\s*64a|act\s*712|act\s*713)\b",
         low,
     ) and not re.search(
-        r"\b(?:nothing\s+in\s+this|shall\s+not\s+prohibit|protected\s+whistleblow|does\s+not\s+restrict)\b",
+        r"\b(?:"
+        r"nothing\s+(?:herein\s+|hereunder\s+|in\s+(?:this|the|any)\s+\w+\s+)?"
+        r"(?:shall\s+)?(?:prohibit|restrict|bar|forbid|prevent|limit)\w*|"
+        r"(?:shall|will|does)\s+not\s+(?:prohibit|restrict|bar|forbid|prevent|limit)|"
+        r"protected\s+(?:whistleblow\w*|disclosure\w*)|"
+        r"tiada\s+apa-apa[^.;\n]{0,40}(?:melarang|menghalang|menyekat)"
+        r")\b",
         low,
     ):
         metrics["competition_mycc_gag_or_whistleblower_ban"] = True
