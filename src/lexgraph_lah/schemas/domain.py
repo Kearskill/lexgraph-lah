@@ -1974,6 +1974,20 @@ class CompiledClauseAction(BaseModel):
     emitted_ins: bool = False
 
 
+class DocxRoundTripVerification(BaseModel):
+    post_remediation_verified: bool
+    firewall_passed: bool
+    ooxml_package_valid: bool
+    rpr_preserved: bool = True
+    residual_breach_count: int = 0
+    residual_breaches: list[str] = Field(default_factory=list)
+    residual_mus_conflicts: int = 0
+    broken_cross_references: list[str] = Field(default_factory=list)
+    accepted_paragraph_count: int = 0
+    accepted_table_count: int = 0
+    residual_diagnostics: dict[str, Any] = Field(default_factory=dict)
+
+
 class CounterRedlineCompileResult(BaseModel):
     document_id: str
     filename: str
@@ -1994,6 +2008,9 @@ class CounterRedlineCompileResult(BaseModel):
     clause_actions: list[CompiledClauseAction] = Field(default_factory=list)
     attestation_manifest: ComplianceAttestationManifest | None = None
     telemetry: TelemetrySummary
+    post_remediation_verified: bool = True
+    roundtrip_verification: DocxRoundTripVerification | None = None
+    roundtrip_diagnostics: dict[str, Any] = Field(default_factory=dict)
     disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 

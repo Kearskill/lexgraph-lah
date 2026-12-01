@@ -7,13 +7,25 @@ from lexgraph_lah.drafting.ooxml_builder import (
     validate_ooxml_package,
     xml_safe,
 )
+from lexgraph_lah.drafting.ooxml_verifier import (
+    accept_ooxml_revisions,
+    extract_docx_cross_ref_issues,
+    verify_counter_docx_roundtrip,
+    verify_omnibus_addendum_roundtrip,
+    verify_rpr_preservation,
+)
 from lexgraph_lah.drafting.regulatory_dossier import build_regulatory_dossier_docx
 
 __all__ = [
     "REQUIRED_OOXML_PARTS",
     "OOXMLDocumentBuilder",
+    "accept_ooxml_revisions",
     "build_regulatory_dossier_docx",
     "compile_omnibus_addendum",
+    "extract_docx_cross_ref_issues",
     "validate_ooxml_package",
+    "verify_counter_docx_roundtrip",
+    "verify_omnibus_addendum_roundtrip",
+    "verify_rpr_preservation",
     "xml_safe",
 ]

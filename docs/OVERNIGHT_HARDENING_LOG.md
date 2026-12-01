@@ -27,8 +27,11 @@
 - Documented load-bearing `v1.0.0` invariants, 9 concrete verified fault surfaces (`BUG-01`..`BUG-09`), and explicitly rejected bloat candidates in [CHESTERTON_AUDIT.md](file:///C:/Users/User/Desktop/LahHackathon/lexgraph-lah/docs/CHESTERTON_AUDIT.md).
 - Confirmed clean `v1.0.0` Outside Judge baseline across all 5 suites above.
 
-### Phase 1 — Closed-Loop `.docx` Round-Trip Self-Verification *(Next)*
-- Pending execution.
+### Phase 1 — Closed-Loop `.docx` Round-Trip Self-Verification *(PASS & Committed)*
+- Built [ooxml_verifier.py](file:///C:/Users/User/Desktop/LahHackathon/lexgraph-lah/src/lexgraph_lah/drafting/ooxml_verifier.py) (`accept_ooxml_revisions`, `verify_rpr_preservation`, `extract_docx_cross_ref_issues`, `verify_counter_docx_roundtrip`, `verify_omnibus_addendum_roundtrip`) and shared [text_canonicalizer.py](file:///C:/Users/User/Desktop/LahHackathon/lexgraph-lah/src/lexgraph_lah/ingestion/text_canonicalizer.py).
+- Fixed `BUG-01` (`<w:delText>` deletion pollution, ignored `<w:sdt>` controls, `<w:tab/>`/`<w:br/>`/`<w:noBreakHyphen/>` token fusing, nested `<w:tbl>` cell extraction, `"notice"` metric context), `BUG-02` (`<w:rPr>` stripping, missing `<w:tbl>`/`<w:sdt>` in-place matching, bilingual deadline self-contradiction), `BUG-03` (ECMA-376 nested `(in_ins, in_del)` track-changes, `<w:tbl>` row context propagation, alphanumeric clause hints `SEC-12B`), and `BUG-07` partial (negated consolidated e-invoice false positives, local BYOK/audit scoping, Omnibus supersession across `PrecedenceDAG` & `conflict_solver.py`).
+- Wired `post_remediation_verified` + `roundtrip_diagnostics` into both `compile_counter_redline_docx` (plus `X-Post-Remediation-Verified` HTTP header) and `compile_omnibus_addendum` (plus `X-Lexgraph-Post-Remediation-Verified` HTTP header).
+- Verified gates: `ruff check` & `ruff format --check` (`0` errors, 142 files), `mypy src tests evals` (`0` issues, 139 files), `tests/property/test_ooxml_roundtrip_properties.py` (`HYPOTHESIS_PROFILE=marathon`: 500x EN/BM/`<w:rPr>`/`<w:tbl>`/Omnibus/escalate-honesty PASS), full `pytest -q` (`162 passed, 2 skipped`), `evals.run_benchmark --suite all --mode mock --trials 5 --ablation` (`100.00%` acc/det, `0.00%` temporal contam, p50 `31.48 ms`), `verify_prod_config.py` (`PASS`).
 
 ### Phase 2 — Brutal OOXML & Legal Red-Team Fuzzing Harness *(Pending)*
 - Pending execution.

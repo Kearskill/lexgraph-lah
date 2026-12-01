@@ -28,9 +28,14 @@ from lexgraph_lah.deal_room.precedence_dag import (
     PRECEDENCE_TRIGGER_RE,
     PrecedenceDAG,
     build_precedence_dag,
+    is_statutory_remediation_addendum,
 )
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
+from lexgraph_lah.ingestion.text_canonicalizer import (
+    canonicalize_legal_text,
+    is_consolidated_einvoice_prohibited,
+)
 from lexgraph_lah.middleware.pii_scrubber import EncryptedPIISessionStore
 from lexgraph_lah.schemas.domain import (
     DEFAULT_LEGAL_DISCLAIMER,
@@ -78,6 +83,18 @@ _BIOMETRIC_EXCLUSION_RE = re.compile(
 
 _NARROWING_EXCLUSION_RE = re.compile(
     r"\b(?:excludes?|excluding|shall\s+not\s+include|tidak\s+termasuk|kecuali)\b",
+    re.IGNORECASE,
+)
+
+_NEGATED_BYOK_RE = re.compile(
+    r"\b(?:without|no|waives?|excludes?|prohibits?|tiada|tanpa)\s+"
+    r"(?:\w+\s+){0,4}(?:byok|customer-?managed\s+key|cryptographic\s+key|encryption\s+(?:key|escrow))\b",
+    re.IGNORECASE,
+)
+
+_NEGATED_AUDIT_RE = re.compile(
+    r"\b(?:without|no|waives?|excludes?|prohibits?|menolak|tiada|tanpa)\s+"
+    r"(?:\w+\s+){0,4}(?:customer\s+audit|regulator\s+audit|bnm\s+audit|audit\s+access|right\s+of\s+audit)\b",
     re.IGNORECASE,
 )
 
@@ -585,11 +602,27 @@ def verify_deal_room_coherence(
         )
         max_allowed_sub_h = round(strict_h * 0.75, 2)
 
+        def _curative_amendments_for(doc_id: str) -> list[AnalyzedDealDoc]:
+            eff_d = dag.effective_terms.get(doc_id)
+            if eff_d is None:
+                return []
+            return [
+                docs_by_id[aid]
+                for aid in eff_d.amended_by_doc_ids
+                if aid in docs_by_id
+                and is_statutory_remediation_addendum(docs_by_id[aid])
+            ]
+
         def _evaluate_flowdown(
             sub_doc: AnalyzedDealDoc, up_subset: list[AnalyzedDealDoc]
         ) -> tuple[list[str], list[str]]:
             up_blob = "\n".join(d.scrubbed_text for d in up_subset).lower()
-            sub_low = sub_doc.scrubbed_text.lower()
+            curative_blobs = "\n".join(
+                a.scrubbed_text for a in _curative_amendments_for(sub_doc.doc_id)
+            ).lower()
+            sub_low = canonicalize_legal_text(sub_doc.scrubbed_text).lower()
+            eval_sub_low = f"{sub_low}\n{curative_blobs}" if curative_blobs else sub_low
+            has_curative = bool(curative_blobs)
             eff_sub_h = dag.effective_terms[sub_doc.doc_id].notice_hours
             gaps_found: list[str] = []
             nodes_found = list(strict_nodes)
@@ -615,7 +648,7 @@ def verify_deal_room_coherence(
                 )
             )
             sub_has_adequacy = any(
-                kw in sub_low
+                kw in eval_sub_low
                 for kw in (
                     "129",
                     "cbpdt",
@@ -623,6 +656,7 @@ def verify_deal_room_coherence(
                     "adequacy agreement",
                     "binding corporate",
                     "contractual safeguard",
+                    "adequacy/binding",
                 )
             )
             if up_cross_border and not sub_has_adequacy:
@@ -634,30 +668,25 @@ def verify_deal_room_coherence(
                         nodes_found.append(nid)
 
             if "BNM_RMIT" in eff_regimes:
-                sub_has_audit = (
-                    any(
-                        kw in sub_low
-                        for kw in (
-                            "regulator audit",
-                            "bnm audit",
-                            "right of audit",
-                            "audit access",
-                        )
+                sub_has_audit = any(
+                    kw in eval_sub_low
+                    for kw in (
+                        "regulator audit",
+                        "bnm audit",
+                        "right of audit",
+                        "audit access",
+                        "right-of-audit",
                     )
-                    and "no audit" not in sub_low
-                    and "without customer audit" not in sub_low
-                )
-                sub_has_byok = (
-                    any(
-                        kw in sub_low
-                        for kw in (
-                            "byok",
-                            "customer owns cryptographic key",
-                            "client key ownership",
-                        )
+                ) and (has_curative or not _NEGATED_AUDIT_RE.search(sub_low))
+                sub_has_byok = any(
+                    kw in eval_sub_low
+                    for kw in (
+                        "byok",
+                        "customer owns cryptographic key",
+                        "client key ownership",
+                        "customer-held byok",
                     )
-                    and "without" not in sub_low
-                )
+                ) and (has_curative or not _NEGATED_BYOK_RE.search(sub_low))
                 if not sub_has_audit or not sub_has_byok:
                     gaps_found.append(
                         "missing BNM RMiT / Outsourcing regulator right-of-audit or Client BYOK cryptographic key flow-down"
@@ -671,7 +700,9 @@ def verify_deal_room_coherence(
                 or "public-sector" in up_blob
             ):
                 sub_has_864 = (
-                    "864" in sub_low or "public-sector vendor accountability" in sub_low
+                    "864" in eval_sub_low
+                    or "public-sector vendor accountability" in eval_sub_low
+                    or "public-sector agency data" in eval_sub_low
                 )
                 if not sub_has_864:
                     gaps_found.append(
@@ -754,11 +785,19 @@ def verify_deal_room_coherence(
         for entry in all_defined_terms:
             terms_by_norm.setdefault(entry.normalized_term, []).append(entry)
 
+        def _term_narrowing_superseded(doc_id: str) -> bool:
+            return any(
+                "deleted in their entirety" in a.scrubbed_text.lower()
+                or "dimansuhkan sepenuhnya" in a.scrubbed_text.lower()
+                for a in _curative_amendments_for(doc_id)
+            )
+
         for norm_term, entries in terms_by_norm.items():
             narrowing = [
                 e
                 for e in entries
-                if e.exclusions or _NARROWING_EXCLUSION_RE.search(e.definition_text)
+                if (e.exclusions or _NARROWING_EXCLUSION_RE.search(e.definition_text))
+                and not _term_narrowing_superseded(e.doc_id)
             ]
             broad = [
                 e
@@ -849,6 +888,7 @@ def verify_deal_room_coherence(
                 doc
                 for doc in analyzed
                 if _BIOMETRIC_EXCLUSION_RE.search(doc.scrubbed_text)
+                and not _term_narrowing_superseded(doc.doc_id)
             ]
             bio_ok = [
                 doc
@@ -929,20 +969,28 @@ def verify_deal_room_coherence(
 
             for sow in sows:
                 sow_low = sow.scrubbed_text.lower()
+                superseded_consolidated = any(
+                    is_consolidated_einvoice_prohibited(a.scrubbed_text)
+                    for a in _curative_amendments_for(sow.doc_id)
+                )
                 amounts = sow.table_amounts_myr or sow.all_rm_amounts
                 for val in amounts:
                     all_sow_amounts.append((sow, val))
                     if 0.0 < val <= 10_000.0:
                         all_sow_sub10k.append((sow, val))
-                if any(
-                    kw in sow_low
-                    for kw in (
-                        "consolidated e-invoice",
-                        "monthly consolidated",
-                        "consolidated myinvois",
-                        "e-invois disatukan",
-                        "split monthly",
+                if (
+                    not superseded_consolidated
+                    and any(
+                        kw in sow_low
+                        for kw in (
+                            "consolidated e-invoice",
+                            "monthly consolidated",
+                            "consolidated myinvois",
+                            "e-invois disatukan",
+                            "split monthly",
+                        )
                     )
+                    and not is_consolidated_einvoice_prohibited(sow.scrubbed_text)
                 ):
                     consol_sow_docs.append(sow)
 
@@ -1065,7 +1113,22 @@ def verify_deal_room_coherence(
         for doc in analyzed:
             all_seats_union.update(_doc_seats(doc))
 
-        if len(all_seats_union) > 1:
+        all_eff_foreign_seats = {
+            fs
+            for doc in analyzed
+            for fs in dag.effective_terms[doc.doc_id].foreign_seats
+        }
+        has_harmonized_partition = (not all_eff_foreign_seats) and any(
+            is_statutory_remediation_addendum(doc)
+            and (
+                "harmonized malaysian statutory partition" in doc.scrubbed_text.lower()
+                or "pembahagian wilayah berkanun yang diselaraskan"
+                in doc.scrubbed_text.lower()
+            )
+            for doc in analyzed
+        )
+
+        if len(all_seats_union) > 1 and not has_harmonized_partition:
             seat_docs = [d for d in analyzed if _doc_seats(d)]
             # Pick two documents introducing distinct jurisdictional seats
             doc_a = seat_docs[0]

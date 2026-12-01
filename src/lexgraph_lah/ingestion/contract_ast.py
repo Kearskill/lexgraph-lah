@@ -15,6 +15,10 @@ from xml.etree import ElementTree as ET
 from pydantic import BaseModel, Field
 
 from lexgraph_lah.config import settings
+from lexgraph_lah.ingestion.text_canonicalizer import (
+    canonicalize_legal_text,
+    is_consolidated_einvoice_prohibited,
+)
 from lexgraph_lah.middleware.pii_scrubber import ReversiblePIIVault
 from lexgraph_lah.schemas.domain import (
     ContractASTGraph,
@@ -342,12 +346,111 @@ def extract_numeric_sla_from_text(text: str) -> tuple[float | None, float | None
     return notice_hours, report_days
 
 
+_SKIP_DOCX_SUBTREES: frozenset[str] = frozenset(
+    {
+        f"{_W_NS}del",
+        f"{_W_NS}moveFrom",
+        f"{_W_NS}delText",
+        f"{_W_NS}rPr",
+        f"{_W_NS}pPr",
+        f"{_W_NS}sectPr",
+        f"{_W_NS}tblPr",
+        f"{_W_NS}tblGrid",
+        f"{_W_NS}trPr",
+        f"{_W_NS}tcPr",
+        f"{_W_NS}rPrChange",
+        f"{_W_NS}pPrChange",
+        f"{_W_NS}tblPrChange",
+        f"{_W_NS}trPrChange",
+        f"{_W_NS}tcPrChange",
+        f"{_W_NS}sectPrChange",
+        f"{_W_NS}proofErr",
+        f"{_W_NS}bookmarkStart",
+        f"{_W_NS}bookmarkEnd",
+        f"{_W_NS}commentRangeStart",
+        f"{_W_NS}commentRangeEnd",
+        f"{_W_NS}commentReference",
+        f"{_W_NS}moveFromRangeStart",
+        f"{_W_NS}moveFromRangeEnd",
+        f"{_W_NS}moveToRangeStart",
+        f"{_W_NS}moveToRangeEnd",
+    }
+)
+
+
 def _extract_paragraph_text(para: ET.Element) -> str:
+    """
+    Extracts accepted/visible text from a `<w:p>` element while ignoring `<w:del>` /
+    `<w:delText>` deletions and preserving separators across `<w:tab/>`, `<w:br/>`,
+    `<w:cr/>`, and `<w:noBreakHyphen/>`.
+    """
     texts: list[str] = []
-    for elem in para.iter():
-        if elem.tag in {f"{_W_NS}t", f"{_W_NS}delText"} and elem.text:
-            texts.append(elem.text)
-    return "".join(texts).strip()
+
+    def _walk(node: ET.Element) -> None:
+        tag = node.tag
+        if tag in _SKIP_DOCX_SUBTREES:
+            return
+        if tag == f"{_W_NS}t":
+            if node.text:
+                texts.append(node.text)
+            return
+        if tag in {f"{_W_NS}tab", f"{_W_NS}br", f"{_W_NS}cr"}:
+            texts.append(" ")
+            return
+        if tag == f"{_W_NS}noBreakHyphen":
+            texts.append("-")
+            return
+        for child in node:
+            _walk(child)
+
+    for child in para:
+        _walk(child)
+    return re.sub(r"[ \t]{2,}", " ", "".join(texts)).strip()
+
+
+def _iter_ooxml_block_elements(container: ET.Element) -> list[ET.Element]:
+    """Yields direct `<w:p>` and `<w:tbl>` blocks descending through `<w:sdt>/<w:sdtContent>`."""
+    blocks: list[ET.Element] = []
+    for child in container:
+        if child.tag in {f"{_W_NS}p", f"{_W_NS}tbl"}:
+            blocks.append(child)
+        elif child.tag == f"{_W_NS}sdt":
+            sdt_content = child.find(f"{_W_NS}sdtContent")
+            if sdt_content is not None:
+                blocks.extend(_iter_ooxml_block_elements(sdt_content))
+            else:
+                blocks.extend(_iter_ooxml_block_elements(child))
+        elif child.tag == f"{_W_NS}sdtContent":
+            blocks.extend(_iter_ooxml_block_elements(child))
+    return blocks
+
+
+def _extract_cell_text(tc: ET.Element) -> str:
+    """Extracts `<w:p>` paragraphs and nested `<w:tbl>` cells cleanly from `<w:tc>`."""
+    parts: list[str] = []
+    for block in _iter_ooxml_block_elements(tc):
+        if block.tag == f"{_W_NS}p":
+            txt = _extract_paragraph_text(block)
+            if txt:
+                parts.append(txt)
+        elif block.tag == f"{_W_NS}tbl":
+            nested_rows = _extract_table_rows(block)
+            for nrow in nested_rows:
+                row_txt = " | ".join(c for c in nrow if c)
+                if row_txt:
+                    parts.append(row_txt)
+    return " ".join(parts).strip()
+
+
+def _extract_table_rows(tbl: ET.Element) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for tr in tbl.findall(f"{_W_NS}tr"):
+        row_cells: list[str] = []
+        for tc in tr.findall(f"{_W_NS}tc"):
+            row_cells.append(_extract_cell_text(tc))
+        if any(row_cells):
+            rows.append(row_cells)
+    return rows
 
 
 def extract_docx_structured(
@@ -355,7 +458,8 @@ def extract_docx_structured(
 ) -> tuple[list[tuple[int, str]], list[DocxTableBlock]]:
     """
     Extracts `(page_number, paragraph_text)` tuples AND structured `<w:tbl>`
-    schedule/table blocks (`DocxTableBlock`) from a `.docx` OpenXML archive.
+    schedule/table blocks (`DocxTableBlock`) from a `.docx` OpenXML archive,
+    including content wrapped inside `<w:sdt>` controls and nested `<w:tbl>` cells.
     """
     from lexgraph_lah.security.doc_firewall import validate_zip_archive_safety
 
@@ -369,7 +473,11 @@ def extract_docx_structured(
         xml_bytes = zf.read("word/document.xml")
     root = ET.fromstring(xml_bytes)
     body = root.find(f"{_W_NS}body")
-    children = list(body) if body is not None else list(root)
+    children = (
+        _iter_ooxml_block_elements(body)
+        if body is not None
+        else _iter_ooxml_block_elements(root)
+    )
 
     last_para_text = ""
     table_counter = 0
@@ -386,17 +494,7 @@ def extract_docx_structured(
                 paragraphs.append((page_num, joined))
                 last_para_text = joined
         elif child.tag == f"{_W_NS}tbl":
-            rows: list[list[str]] = []
-            for tr in child.findall(f"{_W_NS}tr"):
-                row_cells: list[str] = []
-                for tc in tr.findall(f"{_W_NS}tc"):
-                    cell_paras = [
-                        _extract_paragraph_text(p) for p in tc.findall(f".//{_W_NS}p")
-                    ]
-                    cell_txt = " ".join(cp for cp in cell_paras if cp).strip()
-                    row_cells.append(cell_txt)
-                if any(row_cells):
-                    rows.append(row_cells)
+            rows = _extract_table_rows(child)
             if rows:
                 table_counter += 1
                 sched_match = _SCHEDULE_HEADING_RE.search(last_para_text)
@@ -728,9 +826,10 @@ def _extract_clause_metrics(
     table_rows: list[list[str]] | None = None,
 ) -> dict[str, float | str | bool]:
     metrics: dict[str, float | str | bool] = {}
-    low = clause_text.lower()
-    notice_h, report_d = extract_numeric_sla_from_text(clause_text)
-    if notice_h is not None and any(
+    canon = canonicalize_legal_text(clause_text)
+    low = canon.lower()
+    notice_h, report_d = extract_numeric_sla_from_text(canon)
+    has_incident_notice_ctx = any(
         kw in low
         for kw in (
             "breach",
@@ -738,12 +837,23 @@ def _extract_clause_metrics(
             "notify",
             "notification",
             "report",
+            "reporting",
             "kebocoran",
             "insiden",
             "notis",
             "pemberitahuan",
+            "12b",
+            "sla",
         )
-    ):
+    ) or (
+        "notice" in low
+        and not re.search(
+            r"\b(?:terminat\w*|renew\w*|variat\w*|price|fee|cancel\w*|stamp)\s+(?:prior\s+)?(?:written\s+)?notice"
+            r"|\bnotice\s+of\s+(?:terminat\w*|renew\w*|variat\w*|cancel\w*)",
+            low,
+        )
+    )
+    if notice_h is not None and has_incident_notice_ctx:
         metrics["incident_notice_max_hours"] = notice_h
     if report_d is not None:
         metrics["full_report_max_days"] = report_d
@@ -860,24 +970,27 @@ def _extract_clause_metrics(
         )
     )
     if is_billing_ctx:
-        if any(
-            kw in low
-            for kw in (
-                "consolidated e-invoice",
-                "consolidated einvoice",
-                "consolidated invoice",
-                "consolidated billing",
-                "consolidated monthly",
-                "monthly consolidated",
-                "e-invois disatukan",
-                "bil disatukan",
+        if (
+            any(
+                kw in low
+                for kw in (
+                    "consolidated e-invoice",
+                    "consolidated einvoice",
+                    "consolidated invoice",
+                    "consolidated billing",
+                    "consolidated monthly",
+                    "monthly consolidated",
+                    "e-invois disatukan",
+                    "bil disatukan",
+                )
             )
-        ) or (
-            "consolidated" in low
-            and any(
-                kw in low for kw in ("e-invoice", "einvoice", "e-invois", "invoice")
+            or (
+                "consolidated" in low
+                and any(
+                    kw in low for kw in ("e-invoice", "einvoice", "e-invois", "invoice")
+                )
             )
-        ):
+        ) and not is_consolidated_einvoice_prohibited(clause_text):
             metrics["myinvois_consolidated_billing"] = True
         if all_rm_amounts:
             metrics["myinvois_max_single_tx_myr"] = max(all_rm_amounts)

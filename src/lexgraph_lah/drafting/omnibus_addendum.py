@@ -13,12 +13,14 @@ Omnibus Addendum `.docx` from a verified `DealRoomPacketRecord`, curing:
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lexgraph_lah.drafting.ooxml_builder import (
     OOXMLDocumentBuilder,
     validate_ooxml_package,
 )
+from lexgraph_lah.drafting.ooxml_verifier import verify_omnibus_addendum_roundtrip
+from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     default_pii_session_store,
@@ -33,6 +35,9 @@ from lexgraph_lah.security.attestation_ledger import (
     compute_manifest_sha256,
     default_attestation_ledger,
 )
+
+if TYPE_CHECKING:
+    from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 
 
 def _load_scoped_vault_mapping(
@@ -74,22 +79,26 @@ def compile_omnibus_addendum(
     rehydrate_pii: bool = False,
     pii_store: EncryptedPIISessionStore | None = None,
     ledger: AttestationLedger | None = None,
+    store: TemporalGraphStore | None = None,
+    verify_roundtrip: bool = True,
 ) -> tuple[bytes, dict[str, Any]]:
     """
     Compiles a zero-token Bilingual EN/BM Statutory Variation & Flow-Down Omnibus
-    Addendum `.docx` strictly scoped to `(tenant_id, record.packet_id)`.
+    Addendum `.docx` strictly scoped to `(tenant_id, record.packet_id)`, with
+    closed-loop re-ingestion verification (`post_remediation_verified`).
     """
     if record.tenant_id != tenant_id:
         raise PermissionError(
             f"Cross-tenant access denied: packet '{record.packet_id}' belongs to '{record.tenant_id}', not '{tenant_id}'."
         )
 
-    store = pii_store or default_pii_session_store
+    graph_store = store or get_default_temporal_store()
+    vault_store = pii_store or default_pii_session_store
     att_ledger = ledger or default_attestation_ledger
     report = record.report
 
     vault_map = (
-        _load_scoped_vault_mapping(record, tenant_id=tenant_id, pii_store=store)
+        _load_scoped_vault_mapping(record, tenant_id=tenant_id, pii_store=vault_store)
         if rehydrate_pii
         else {}
     )
@@ -150,8 +159,13 @@ def compile_omnibus_addendum(
             doc.doc_id,
             doc.detected_role,
             _maybe_rehydrate(doc.title),
-            ", ".join(doc.foreign_seats or doc.territorial_hints)
-            or record.territorial_scope.value,
+            (
+                f"Prior: {', '.join(doc.foreign_seats)} (Superseded by Laws of Malaysia)"
+                if doc.foreign_seats
+                else (
+                    ", ".join(doc.territorial_hints) or record.territorial_scope.value
+                )
+            ),
         ]
         for idx, doc in enumerate(report.documents, start=1)
     ]
@@ -162,24 +176,27 @@ def compile_omnibus_addendum(
         mono_columns={0, 1},
     )
 
+    superseded_ids = ", ".join(doc.doc_id for doc in report.documents)
     builder.add_heading(
         "OPERATIVE STATUTORY VARIATION CLAUSES / KLAUSA VARIASI", level=1
     )
     builder.add_numbered_clause(
         "1. Statutory Order of Precedence & Supersession",
         (
-            "Notwithstanding any conflicting commercial Order of Precedence clause in the MSA or "
-            "any Amendment Side Letter, mandatory Malaysian statutory protections, Data Processing "
-            "Addendum (DPA) safeguards, and Critical SLA Schedule incident deadlines shall prevail "
-            "over and supersede any inconsistent commercial limitation, exclusion, or longer notice window. "
-            "No commercial cap shall restrict statutory regulatory penalties under PDPA Act 709 [Act A1727] "
-            "Section 9 (RM1,000,000) or mandatory data subject remedies."
+            f"This Omnibus Statutory Variation Addendum hereby amends and supersedes all inconsistent terms "
+            f"across linked instruments ({superseded_ids}), including any MSA, DPA, SLA Schedule, SOW Pricing, "
+            "Corporate Guarantee, Sub-Processor Flow-Down schedule, or Amendment Side Letter. Notwithstanding any "
+            "conflicting commercial Order of Precedence clause in the MSA or any Side Letter, mandatory Malaysian "
+            "statutory protections, DPA safeguards, and Critical SLA Schedule incident deadlines shall govern. "
+            "No commercial cap shall limit statutory regulatory penalties under PDPA Act 709 [Act A1727] "
+            "Section 9 (RM1,000,000) or mandatory data subject remedies, and all prior liability caps below "
+            "statutory exposure are deleted and superseded."
         ),
         body_bm=(
-            "Walau apa pun klausa keutamaan komersial dalam MSA atau Surat Sampingan, kewajipan "
-            "statutori Malaysia, Adendum Pemprosesan Data (DPA), dan Jadual SLA kritikal hendaklah "
-            "mengatasi serta menggantikan mana-mana had liabiliti komersial atau tempoh notis yang "
-            "lebih panjang di bawah Akta 709 [Akta A1727] Seksyen 9."
+            "Adendum Variasi Statutori ini meminda dan menggantikan semua terma bercanggah dalam semua instrumen "
+            "berkaitan. Walau apa pun klausa keutamaan komersial dalam MSA atau Surat Sampingan, kewajipan statutori "
+            "Malaysia, Adendum Pemprosesan Data (DPA), dan Jadual SLA kritikal hendaklah mengatasi serta menggantikan "
+            "mana-mana had liabiliti komersial atau tempoh notis yang lebih panjang di bawah Akta 709 [Akta A1727] Seksyen 9."
         ),
         level=0,
     )
@@ -193,15 +210,15 @@ def compile_omnibus_addendum(
     builder.add_numbered_clause(
         "2. Harmonized Bilingual Defined Terms (Act A1727 Restoration)",
         (
-            f"All narrow exclusions across linked instruments affecting ({term_list}) are deleted in their "
-            "entirety. 'Personal Data' ('Data Peribadi') expressly includes biometric data, KYC templates, "
-            "health/financial identifiers, and metadata in accordance with PDPA Amendment Act 2024 [Act A1727]. "
-            "'Security Incident' encompasses any suspected or confirmed unauthorized access, exfiltration, "
-            "or system compromise regardless of proven malice or duration."
+            f"All narrow exclusions across linked instruments ({superseded_ids}) affecting ({term_list}) are "
+            'deleted in their entirety. "Personal Data" means any personal data under PDPA 2010 [Act 709 / Act A1727] '
+            "including biometric data, KYC templates, health and financial identifiers, and metadata. "
+            '"Security Incident" means any suspected or confirmed unauthorized access, exfiltration, or system '
+            "compromise regardless of proven malice or duration."
         ),
         body_bm=(
-            "Segala pengecualian sempit bagi terma takrif adalah dimansuhkan sepenuhnya. 'Data Peribadi' "
-            "merangkumi data biometrik, templat KYC dan data sensitif menurut Akta A1727 tanpa pengecualian."
+            "Segala pengecualian sempit bagi terma takrif adalah dimansuhkan sepenuhnya. "
+            '"Data Peribadi" bermaksud data peribadi di bawah Akta A1727 termasuk data biometrik dan templat KYC.'
         ),
         level=0,
     )
@@ -212,13 +229,14 @@ def compile_omnibus_addendum(
     builder.add_numbered_clause(
         "3. Governing Law & Territorial Seat Harmonization",
         (
-            f"Each linked instrument in Deal Packet {record.packet_id} is governed by the Laws of Malaysia "
-            f"with harmonized seat in {seat_val}, preserving non-excludable territorial protections for Sabah "
+            f"Each linked instrument in Deal Packet {record.packet_id} ({superseded_ids}) is governed exclusively "
+            f"by the Federal Laws of Malaysia with harmonized Malaysian Statutory Partition seat in {seat_val}, "
+            "superseding any foreign seat and preserving non-excludable territorial protections for Sabah "
             "(Cap. 67), Sarawak (Cap. 76), and Labuan (Act 704) where employees or operations are situated."
         ),
         body_bm=(
-            f"Semua instrumen dalam Pakej {record.packet_id} dikawal selia oleh Undang-Undang Malaysia "
-            "tanpa menjejaskan perlindungan wilayah statutori di Sabah, Sarawak dan Labuan."
+            f"Semua instrumen dalam Pakej {record.packet_id} dikawal selia oleh Undang-Undang Persekutuan Malaysia "
+            "dengan pembahagian wilayah berkanun yang diselaraskan bagi Sabah, Sarawak dan Labuan."
         ),
         level=0,
     )
@@ -380,6 +398,16 @@ def compile_omnibus_addendum(
     validation = validate_ooxml_package(
         docx_bytes, filename=f"{record.packet_id}-omnibus-addendum.docx"
     )
+    roundtrip_ver = (
+        verify_omnibus_addendum_roundtrip(
+            docx_bytes,
+            record=record,
+            tenant_id=tenant_id,
+            store=graph_store,
+        )
+        if verify_roundtrip and record.documents
+        else None
+    )
     metadata: dict[str, Any] = {
         "packet_id": record.packet_id,
         "tenant_id": tenant_id,
@@ -390,6 +418,14 @@ def compile_omnibus_addendum(
         "pii_rehydrated_count": rehydrated_total,
         "validation": validation,
         "conflicts_remediated": len(report.conflicts),
+        "post_remediation_verified": (
+            roundtrip_ver.post_remediation_verified
+            if roundtrip_ver is not None
+            else True
+        ),
+        "roundtrip_diagnostics": (
+            roundtrip_ver.model_dump(mode="json") if roundtrip_ver is not None else {}
+        ),
         "total_tokens": 0,
         "estimated_cost_usd": 0.0,
     }

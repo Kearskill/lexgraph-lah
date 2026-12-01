@@ -22,6 +22,7 @@ from lexgraph_lah.ingestion.contract_ast import (
     build_contract_ast,
     extract_contract_paragraphs,
 )
+from lexgraph_lah.ingestion.text_canonicalizer import canonicalize_legal_text
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     ReversiblePIIVault,
@@ -233,18 +234,43 @@ def decode_doc_bytes(doc: DealRoomDocumentInput) -> bytes | None:
 
 def extract_liability_cap_myr(text: str) -> float | None:
     """Extracts the strictest (lowest) contractual aggregate liability cap in MYR."""
+    canon = canonicalize_legal_text(text)
     caps: list[float] = []
     cap_re = re.compile(
         r"(?:liability\s+cap|maximum\s+aggregate\s+liability|aggregate\s+liability|"
         r"total\s+liability\s+(?:is\s+)?capped|had\s+liabiliti\s+maksimum)[^.\n]{0,80}?\bRM\s*([0-9][0-9,]*(?:\.\d+)?)\b",
         re.IGNORECASE,
     )
-    for match in cap_re.finditer(text):
+    for match in cap_re.finditer(canon):
+        prefix = canon[max(0, match.start() - 35) : match.start()].lower()
+        if any(
+            neg in prefix
+            for neg in (
+                "no ",
+                "without ",
+                "deleted",
+                "superseded",
+                "not ",
+                "prohibit",
+            )
+        ):
+            continue
         try:
             caps.append(float(match.group(1).replace(",", "")))
         except ValueError:
             continue
     return min(caps) if caps else None
+
+
+_SUPERSEDED_SEAT_LINE_RE = re.compile(
+    r"(?:Prior:\s*[^|;\n]*?\(Superseded[^)\n]*\)|superseding\s+any\s+foreign\s+seat[^.;\n]*)",
+    re.IGNORECASE,
+)
+
+
+def _extract_foreign_seats(text: str) -> list[str]:
+    cleaned = _SUPERSEDED_SEAT_LINE_RE.sub(" ", canonicalize_legal_text(text))
+    return [label for label, pat in FOREIGN_SEAT_PATTERNS if pat.search(cleaned)]
 
 
 def extract_defined_terms(
@@ -373,18 +399,17 @@ def ingest_deal_room_packet(
             raw_text=scrubbed_text or "[EMPTY_DOCUMENT]",
             token_style="vault",
         )
-        role = classify_deal_room_role(raw_doc, combined_safe)
-        notice_h, _, _ = _extract_vendor_windows(scrubbed_text)
+        canon_scrubbed = canonicalize_legal_text(scrubbed_text)
+        role = classify_deal_room_role(raw_doc, canonicalize_legal_text(combined_safe))
+        notice_h, _, _ = _extract_vendor_windows(canon_scrubbed)
         territorial_hints = [
             label
             for label, pat in TERRITORIAL_HINT_PATTERNS
-            if pat.search(scrubbed_text)
+            if pat.search(canon_scrubbed)
         ]
-        foreign_seats = [
-            label for label, pat in FOREIGN_SEAT_PATTERNS if pat.search(scrubbed_text)
-        ]
-        cap_myr = extract_liability_cap_myr(scrubbed_text)
-        all_rm = _extract_rm_amounts(scrubbed_text)
+        foreign_seats = _extract_foreign_seats(canon_scrubbed)
+        cap_myr = extract_liability_cap_myr(canon_scrubbed)
+        all_rm = _extract_rm_amounts(canon_scrubbed)
         defined_terms = extract_defined_terms(raw_doc.doc_id, role, ast_graph)
 
         analyzed.append(

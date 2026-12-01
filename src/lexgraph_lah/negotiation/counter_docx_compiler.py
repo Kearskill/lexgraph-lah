@@ -19,6 +19,7 @@ bytes + counsel disposition overrides) into a ready-to-send Microsoft Word
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import io
 import re
@@ -30,6 +31,7 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from lexgraph_lah.config import settings
+from lexgraph_lah.drafting.ooxml_verifier import verify_counter_docx_roundtrip
 from lexgraph_lah.graph.deontic_solver import (
     DeonticEnvelopeResolver,
     normalize_regimes,
@@ -42,6 +44,7 @@ from lexgraph_lah.hitl.precedent_playbook import (
     PrecedentPlaybookStore,
     default_precedent_playbook_store,
 )
+from lexgraph_lah.ingestion.contract_ast import extract_numeric_sla_from_text
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     default_pii_session_store,
@@ -160,17 +163,74 @@ def _extract_paragraph_surface(p_el: ET.Element) -> str:
     for node in p_el.iter():
         if node.tag in {f"{_W}t", f"{_W}delText"} and node.text:
             parts.append(node.text)
-    return "".join(parts)
+        elif node.tag in {f"{_W}tab", f"{_W}br", f"{_W}cr"}:
+            parts.append(" ")
+        elif node.tag == f"{_W}noBreakHyphen":
+            parts.append("-")
+    return re.sub(r"[ \t]{2,}", " ", "".join(parts))
+
+
+def _collect_all_body_paragraphs(container: ET.Element) -> list[ET.Element]:
+    """Collects `<w:p>` elements recursively across body, `<w:tbl>` (nested), and `<w:sdt>`."""
+    out: list[ET.Element] = []
+    for child in container:
+        if child.tag == f"{_W}p":
+            out.append(child)
+        elif child.tag == f"{_W}tbl":
+            for tr in child.findall(f"{_W}tr"):
+                for tc in tr.findall(f"{_W}tc"):
+                    out.extend(_collect_all_body_paragraphs(tc))
+        elif child.tag == f"{_W}sdt":
+            sdt_content = child.find(f"{_W}sdtContent")
+            out.extend(
+                _collect_all_body_paragraphs(
+                    sdt_content if sdt_content is not None else child
+                )
+            )
+        elif child.tag == f"{_W}sdtContent":
+            out.extend(_collect_all_body_paragraphs(child))
+    return out
+
+
+def _extract_representative_rpr(p_el: ET.Element) -> ET.Element | None:
+    """Clones the first `<w:rPr>` element from visible/revised runs in `p_el`."""
+    for run in p_el.iter(f"{_W}r"):
+        rpr = run.find(f"{_W}rPr")
+        if rpr is not None:
+            return copy.deepcopy(rpr)
+    return None
+
+
+def _ensure_clause_prefix(clause_id: str, text: str) -> str:
+    cid = (clause_id or "").strip()
+    if not cid or cid.startswith(("PARA-", "COMMENT-")):
+        return text
+    if cid.lower() in text.lower():
+        return text
+    return f"{cid}: {text}"
 
 
 def _resolve_bilingual_remediation(
     *,
     delta: ClauseRedlineDelta,
     store: TemporalGraphStore,
+    envelope: CompositeDeonticEnvelope | None = None,
 ) -> tuple[str, list[str]]:
     en_base = (delta.recommended_counter_redline or delta.baseline_text or "").strip()
+    if delta.classification in {"DEONTIC_REGRESSION", "COMMENT_CONFLICT"}:
+        en_base = _ensure_clause_prefix(delta.clause_id, en_base)
     citations: list[str] = []
     bm_snippets: list[str] = []
+
+    limit_h: float | None = None
+    limit_d: float | None = None
+    if envelope is not None:
+        nb = envelope.resolved_bounds.get("incident_notice_max_hours")
+        if nb and isinstance(nb.strictest_value, (int, float)):
+            limit_h = float(nb.strictest_value)
+        rb = envelope.resolved_bounds.get("full_report_max_days")
+        if rb and isinstance(rb.strictest_value, (int, float)):
+            limit_d = float(rb.strictest_value)
 
     for sid in delta.violated_statute_ids:
         node = store.nodes.get(sid)
@@ -182,7 +242,17 @@ def _resolve_bilingual_remediation(
         if node.translation_node_id and node.translation_node_id in store.nodes:
             bm_node = store.nodes[node.translation_node_id]
             bm_first = bm_node.text.strip()
-            if len(bm_first) > 180:
+            bm_h, bm_d = extract_numeric_sla_from_text(bm_first)
+            exceeds_bound = (
+                limit_h is not None and bm_h is not None and bm_h > limit_h
+            ) or (limit_d is not None and bm_d is not None and bm_d > limit_d)
+            if exceeds_bound and limit_h is not None:
+                h_str = f"{int(limit_h)}" if limit_h.is_integer() else f"{limit_h:g}"
+                bm_first = (
+                    f"Notis insiden siber dan data peribadi wajib dikemukakan dalam tempoh "
+                    f"{h_str} jam serta mengekalkan liabiliti berkanun penuh dan hak audit."
+                )
+            elif len(bm_first) > 180:
                 bm_first = bm_first[:177].rstrip() + "..."
             bm_snippets.append(
                 f"{bm_node.act_number} {bm_node.section_code}: {bm_first}"
@@ -265,9 +335,12 @@ def _populate_paragraph_children(
     rev_date: str,
     rev_counter: list[int],
     comment_id: int | None,
+    rpr_template: ET.Element | None = None,
 ) -> tuple[bool, bool]:
-    """Mutates a `<w:p>` element's children in-place while preserving `<w:pPr>`."""
+    """Mutates a `<w:p>` element's children in-place while preserving `<w:pPr>` and `<w:rPr>`."""
     preserved_ppr = p_el.find(f"{_W}pPr")
+    if rpr_template is None:
+        rpr_template = _extract_representative_rpr(p_el)
     for child in list(p_el):
         p_el.remove(child)
     if preserved_ppr is not None:
@@ -278,6 +351,12 @@ def _populate_paragraph_children(
         rev_counter[0] += 1
         return str(val)
 
+    def _new_styled_run() -> ET.Element:
+        r_el = _w_el("r")
+        if rpr_template is not None:
+            r_el.append(copy.deepcopy(rpr_template))
+        return r_el
+
     emitted_del = False
     emitted_ins = False
 
@@ -285,11 +364,11 @@ def _populate_paragraph_children(
         p_el.append(_w_el("commentRangeStart", {f"{_W}id": str(comment_id)}))
 
     if disposition == "ACCEPT_COUNTERPARTY":
-        run = _w_el("r")
+        run = _new_styled_run()
         run.append(_w_el("t", {_XML_SPACE: "preserve"}, accepted_text))
         p_el.append(run)
     elif disposition == "ESCALATE_COMMENT_ONLY":
-        run = _w_el("r")
+        run = _new_styled_run()
         run.append(_w_el("t", {_XML_SPACE: "preserve"}, old_text))
         p_el.append(run)
     else:
@@ -303,13 +382,13 @@ def _populate_paragraph_children(
                     f"{_W}date": rev_date,
                 },
             )
-            del_run = _w_el("r")
+            del_run = _new_styled_run()
             del_run.append(_w_el("delText", {_XML_SPACE: "preserve"}, old_text))
             del_el.append(del_run)
             p_el.append(del_el)
             emitted_del = True
 
-            spacer = _w_el("r")
+            spacer = _new_styled_run()
             spacer.append(_w_el("t", {_XML_SPACE: "preserve"}, " "))
             p_el.append(spacer)
 
@@ -322,7 +401,7 @@ def _populate_paragraph_children(
                     f"{_W}date": rev_date,
                 },
             )
-            ins_run = _w_el("r")
+            ins_run = _new_styled_run()
             ins_run.append(_w_el("t", {_XML_SPACE: "preserve"}, counter_text))
             ins_el.append(ins_run)
             p_el.append(ins_el)
@@ -630,7 +709,7 @@ def compile_counter_redline_docx(
             matched_pb: PrecedentPlaybookRule | None = None
             pb_tier_used: PlaybookTier | None = None
             stat_remed, citations = _resolve_bilingual_remediation(
-                delta=delta, store=graph_store
+                delta=delta, store=graph_store, envelope=envelope
             )
 
             old_raw = (delta.proposed_text or delta.baseline_text or "").strip()
@@ -664,8 +743,11 @@ def compile_counter_redline_docx(
                             preferred_tier=tier_choice,
                         )
                     if matched_pb is not None:
-                        counter_raw, pb_tier_used = _select_playbook_text(
+                        selected_pb, pb_tier_used = _select_playbook_text(
                             matched_pb, tier_choice
+                        )
+                        counter_raw = _ensure_clause_prefix(
+                            delta.clause_id, selected_pb
                         )
                         source = "TENANT_PLAYBOOK"
                     else:
@@ -737,7 +819,7 @@ def compile_counter_redline_docx(
                 body_el = _w_el("body")
                 doc_root.append(body_el)
 
-            para_elements = [p for p in body_el.findall(f"{_W}p")]
+            para_elements = _collect_all_body_paragraphs(body_el)
             used_para_indices: set[int] = set()
 
             def _match_paragraph_index(
@@ -981,6 +1063,16 @@ def compile_counter_redline_docx(
                 zout.writestr("word/document.xml", doc_xml_bytes)
             out_docx_bytes = out_buf.getvalue()
 
+        rt_verification = verify_counter_docx_roundtrip(
+            out_docx_bytes,
+            document_id=document_id,
+            as_of_date=eff_date,
+            regimes=eff_regimes,
+            territorial_scope=eff_scope,
+            store=graph_store,
+            source_docx_bytes=safe_docx_bytes,
+        )
+
         output_sha256 = hashlib.sha256(out_docx_bytes).hexdigest()
 
         # Ed25519 Attestation (strictly $0.00 USD / 0 LLM tokens)
@@ -1044,6 +1136,7 @@ def compile_counter_redline_docx(
                 "counter_docx.reverted_count": reverted_count,
                 "counter_docx.comments_appended": comments_appended,
                 "counter_docx.rehydrated_pii_count": rehydrated_pii_count,
+                "counter_docx.post_remediation_verified": rt_verification.post_remediation_verified,
             },
             telemetry=telemetry,
             timestamp_epoch=time.time(),
@@ -1073,6 +1166,9 @@ def compile_counter_redline_docx(
         clause_actions=actions,
         attestation_manifest=manifest,
         telemetry=telemetry,
+        post_remediation_verified=rt_verification.post_remediation_verified,
+        roundtrip_verification=rt_verification,
+        roundtrip_diagnostics=rt_verification.residual_diagnostics,
         disclaimer=DEFAULT_LEGAL_DISCLAIMER,
     )
     return out_docx_bytes, result

@@ -91,6 +91,7 @@ class _ParsedParagraphDelta:
     proposed_text: str
     revisions: list[RedlineRevisionItem] = field(default_factory=list)
     comment_ids: list[str] = field(default_factory=list)
+    context_hint: str = ""
 
 
 def _attr(elem: ET.Element, local_name: str, ns: str = _W_NS) -> str:
@@ -212,135 +213,216 @@ def _walk_paragraph_revisions(
         if cid and cid not in touched_comments:
             touched_comments.append(cid)
 
-    def _collect_text(node: ET.Element, *, include_del_text: bool) -> str:
-        buf: list[str] = []
-        for sub in node.iter():
-            if (
-                sub.tag == f"{_W_NS}t"
-                and sub.text
-                or include_del_text
-                and sub.tag == f"{_W_NS}delText"
-                and sub.text
-            ):
-                buf.append(sub.text)
-        return "".join(buf)
-
-    def _visit(elem: ET.Element) -> None:
-        tag = elem.tag
+    def _walk_node(node: ET.Element, *, in_ins: bool, in_del: bool) -> None:
+        tag = node.tag
         if tag == f"{_W_NS}commentRangeStart":
-            cid = _attr(elem, "id")
+            cid = _attr(node, "id")
             if cid:
                 active_comment_ids.add(cid)
                 _note_comment(cid)
             return
         if tag == f"{_W_NS}commentRangeEnd":
-            cid = _attr(elem, "id")
+            cid = _attr(node, "id")
             if cid:
                 _note_comment(cid)
                 active_comment_ids.discard(cid)
             return
         if tag == f"{_W_NS}commentReference":
-            cid = _attr(elem, "id")
+            cid = _attr(node, "id")
             if cid:
                 _note_comment(cid)
+            return
+        if tag in {
+            f"{_W_NS}rPr",
+            f"{_W_NS}pPr",
+            f"{_W_NS}rPrChange",
+            f"{_W_NS}pPrChange",
+            f"{_W_NS}sectPrChange",
+            f"{_W_NS}proofErr",
+            f"{_W_NS}bookmarkStart",
+            f"{_W_NS}bookmarkEnd",
+        }:
             return
 
         if tag in {f"{_W_NS}ins", f"{_W_NS}moveTo"}:
             rev_type: Literal["INS", "MOVE_TO"] = (
                 "MOVE_TO" if tag == f"{_W_NS}moveTo" else "INS"
             )
-            txt = _collect_text(elem, include_del_text=False)
-            if txt:
-                prop_parts.append(txt)
+            before_len = len(prop_parts)
+            for child in node:
+                _walk_node(child, in_ins=True, in_del=in_del)
+            txt = "".join(prop_parts[before_len:])
+            if txt and not in_del:
                 revisions.append(
                     RedlineRevisionItem(
-                        revision_id=_attr(elem, "id"),
+                        revision_id=_attr(node, "id"),
                         revision_type=rev_type,
-                        author=_attr(elem, "author") or "counterparty",
-                        date=_attr(elem, "date"),
+                        author=_attr(node, "author") or "counterparty",
+                        date=_attr(node, "date"),
                         text=txt,
                     )
                 )
-            for sub in elem.iter():
-                if sub.tag == f"{_W_NS}commentRangeStart":
-                    cid = _attr(sub, "id")
-                    if cid:
-                        active_comment_ids.add(cid)
-                        _note_comment(cid)
-                elif sub.tag == f"{_W_NS}commentRangeEnd":
-                    cid = _attr(sub, "id")
-                    if cid:
-                        _note_comment(cid)
-                        active_comment_ids.discard(cid)
-                elif sub.tag == f"{_W_NS}commentReference":
-                    cid = _attr(sub, "id")
-                    if cid:
-                        _note_comment(cid)
             return
 
         if tag in {f"{_W_NS}del", f"{_W_NS}moveFrom"}:
             del_type: Literal["DEL", "MOVE_FROM"] = (
                 "MOVE_FROM" if tag == f"{_W_NS}moveFrom" else "DEL"
             )
-            txt = _collect_text(elem, include_del_text=True)
-            if txt:
-                base_parts.append(txt)
-                revisions.append(
-                    RedlineRevisionItem(
-                        revision_id=_attr(elem, "id"),
-                        revision_type=del_type,
-                        author=_attr(elem, "author") or "counterparty",
-                        date=_attr(elem, "date"),
-                        text=txt,
-                    )
-                )
-            for sub in elem.iter():
-                if sub.tag == f"{_W_NS}commentRangeStart":
+            del_buf: list[str] = []
+
+            def _collect_del_subtree(sub: ET.Element) -> None:
+                stag = sub.tag
+                if stag in {
+                    f"{_W_NS}rPr",
+                    f"{_W_NS}pPr",
+                    f"{_W_NS}proofErr",
+                    f"{_W_NS}bookmarkStart",
+                    f"{_W_NS}bookmarkEnd",
+                    f"{_W_NS}ins",
+                    f"{_W_NS}moveTo",
+                }:
+                    return
+                if stag == f"{_W_NS}commentRangeStart":
                     cid = _attr(sub, "id")
                     if cid:
                         active_comment_ids.add(cid)
                         _note_comment(cid)
-                elif sub.tag == f"{_W_NS}commentRangeEnd":
+                    return
+                if stag == f"{_W_NS}commentRangeEnd":
                     cid = _attr(sub, "id")
                     if cid:
                         _note_comment(cid)
                         active_comment_ids.discard(cid)
-                elif sub.tag == f"{_W_NS}commentReference":
+                    return
+                if stag == f"{_W_NS}commentReference":
                     cid = _attr(sub, "id")
                     if cid:
                         _note_comment(cid)
+                    return
+                if stag in {f"{_W_NS}delText", f"{_W_NS}t"} and sub.text:
+                    del_buf.append(sub.text)
+                    return
+                if stag in {f"{_W_NS}tab", f"{_W_NS}br", f"{_W_NS}cr"}:
+                    del_buf.append(" ")
+                    return
+                if stag == f"{_W_NS}noBreakHyphen":
+                    del_buf.append("-")
+                    return
+                for ch in sub:
+                    _collect_del_subtree(ch)
+
+            for child in node:
+                _collect_del_subtree(child)
+            txt = "".join(del_buf)
+            if txt:
+                if not in_ins:
+                    base_parts.append(txt)
+                revisions.append(
+                    RedlineRevisionItem(
+                        revision_id=_attr(node, "id"),
+                        revision_type=del_type,
+                        author=_attr(node, "author") or "counterparty",
+                        date=_attr(node, "date"),
+                        text=txt,
+                    )
+                )
             return
 
-        if tag == f"{_W_NS}r":
-            for child in elem:
-                if child.tag in {f"{_W_NS}t", f"{_W_NS}delText"} and child.text:
-                    base_parts.append(child.text)
-                    prop_parts.append(child.text)
-                elif child.tag == f"{_W_NS}commentReference":
-                    cid = _attr(child, "id")
-                    if cid:
-                        _note_comment(cid)
+        if tag in {f"{_W_NS}t", f"{_W_NS}delText"} and node.text:
+            if not in_ins:
+                base_parts.append(node.text)
+            if not in_del:
+                prop_parts.append(node.text)
+            return
+        if tag in {f"{_W_NS}tab", f"{_W_NS}br", f"{_W_NS}cr"}:
+            if not in_ins:
+                base_parts.append(" ")
+            if not in_del:
+                prop_parts.append(" ")
+            return
+        if tag == f"{_W_NS}noBreakHyphen":
+            if not in_ins:
+                base_parts.append("-")
+            if not in_del:
+                prop_parts.append("-")
             return
 
-        for child in elem:
-            _visit(child)
+        for child in node:
+            _walk_node(child, in_ins=in_ins, in_del=in_del)
 
     for child in para:
-        _visit(child)
+        _walk_node(child, in_ins=False, in_del=False)
 
     baseline = re.sub(r"\s{2,}", " ", "".join(base_parts)).strip()
     proposed = re.sub(r"\s{2,}", " ", "".join(prop_parts)).strip()
     return baseline, proposed, revisions, touched_comments
 
 
+def _quick_para_surface(para: ET.Element) -> str:
+    buf: list[str] = []
+    for node in para.iter():
+        if node.tag in {f"{_W_NS}t", f"{_W_NS}delText"} and node.text:
+            buf.append(node.text)
+        elif node.tag in {f"{_W_NS}tab", f"{_W_NS}br", f"{_W_NS}cr"}:
+            buf.append(" ")
+        elif node.tag == f"{_W_NS}noBreakHyphen":
+            buf.append("-")
+    return re.sub(r"\s{2,}", " ", "".join(buf)).strip()
+
+
+def _collect_revision_paragraphs(
+    container: ET.Element,
+    *,
+    inherited_ctx: str = "",
+) -> list[tuple[ET.Element, str]]:
+    """
+    Collects `(paragraph_element, row_context_hint)` recursively across body,
+    `<w:tbl>` (nested), and `<w:sdt>`, carrying same-row header context into cells.
+    """
+    out: list[tuple[ET.Element, str]] = []
+    for child in container:
+        if child.tag == f"{_W_NS}p":
+            out.append((child, inherited_ctx))
+        elif child.tag == f"{_W_NS}tbl":
+            for tr in child.findall(f"{_W_NS}tr"):
+                tcs = tr.findall(f"{_W_NS}tc")
+                cell_surfaces = [
+                    " ".join(
+                        _quick_para_surface(p) for p in tc.iter(f"{_W_NS}p")
+                    ).strip()
+                    for tc in tcs
+                ]
+                for tc_idx, tc in enumerate(tcs):
+                    peer_txt = " | ".join(
+                        s for i, s in enumerate(cell_surfaces) if i != tc_idx and s
+                    )
+                    row_ctx = (
+                        f"{inherited_ctx} | {peer_txt}".strip(" |")
+                        if inherited_ctx
+                        else peer_txt
+                    )
+                    out.extend(_collect_revision_paragraphs(tc, inherited_ctx=row_ctx))
+        elif child.tag == f"{_W_NS}sdt":
+            sdt_content = child.find(f"{_W_NS}sdtContent")
+            out.extend(
+                _collect_revision_paragraphs(
+                    sdt_content if sdt_content is not None else child,
+                    inherited_ctx=inherited_ctx,
+                )
+            )
+        elif child.tag == f"{_W_NS}sdtContent":
+            out.extend(_collect_revision_paragraphs(child, inherited_ctx=inherited_ctx))
+    return out
+
+
 def _extract_clause_id_hint(text: str, fallback_idx: int) -> str:
     m = re.search(
-        r"\b(?:SEC-|Clause\s+|Section\s+|Klausa\s+|Seksyen\s+)(\d+(?:\.\d+)*)\b",
+        r"\b(?:SEC-|Clause\s+|Section\s+|Klausa\s+|Seksyen\s+)(\d+[A-Za-z]?(?:\.\d+[A-Za-z]?)*)\b",
         text,
         re.IGNORECASE,
     )
     if m:
-        return f"SEC-{m.group(1)}"
+        return f"SEC-{m.group(1).upper()}"
     return f"PARA-{fallback_idx}"
 
 
@@ -360,16 +442,9 @@ def _parse_docx_revisions(
     paragraphs: list[_ParsedParagraphDelta] = []
     active_comments: set[str] = set()
     body = doc_root.find(f"{_W_NS}body")
-    root_children = list(body) if body is not None else list(doc_root)
+    para_items = _collect_revision_paragraphs(body if body is not None else doc_root)
 
-    para_elements: list[ET.Element] = []
-    for child in root_children:
-        if child.tag == f"{_W_NS}p":
-            para_elements.append(child)
-        elif child.tag == f"{_W_NS}tbl":
-            para_elements.extend(child.findall(f".//{_W_NS}p"))
-
-    for idx, p_el in enumerate(para_elements, start=1):
+    for idx, (p_el, row_ctx) in enumerate(para_items, start=1):
         base_txt, prop_txt, revs, cids = _walk_paragraph_revisions(
             p_el, active_comment_ids=active_comments
         )
@@ -383,6 +458,7 @@ def _parse_docx_revisions(
                 proposed_text=prop_txt,
                 revisions=revs,
                 comment_ids=cids,
+                context_hint=row_ctx,
             )
         )
 
@@ -492,12 +568,13 @@ def _evaluate_text_deontic_breaches(
     envelope: CompositeDeonticEnvelope,
     as_of_date: date,
     store: TemporalGraphStore,
+    context_hint: str = "",
 ) -> tuple[list[str], list[str], list[str], str]:
     """
     Returns `(breached_bounds, violated_statute_ids, source_span_ids, suggested_redline)`
     for a single reconstructed baseline or proposed clause string.
     """
-    low = text.lower()
+    low = f"{text} {context_hint}".lower()
     breached: list[str] = []
     violated_nodes: list[str] = []
     suggested_parts: list[str] = []
@@ -513,10 +590,14 @@ def _evaluate_text_deontic_breaches(
                 "incident",
                 "notify",
                 "notification",
+                "notice",
                 "report",
+                "reporting",
+                "sla",
                 "kebocoran",
                 "insiden",
                 "notis",
+                "pemberitahuan",
             )
         )
     ):
@@ -528,7 +609,7 @@ def _evaluate_text_deontic_breaches(
             )
             violated_nodes.append(b.dominating_node_id)
             suggested_parts.append(
-                f"notify Client and regulators within {int(limit_h) if limit_h.is_integer() else limit_h:g} hours"
+                f"notify Client and relevant regulators of any personal data or cyber incident within {int(limit_h) if limit_h.is_integer() else limit_h:g} hours"
             )
 
     if report_d is not None and "full_report_max_days" in envelope.resolved_bounds:
@@ -537,7 +618,9 @@ def _evaluate_text_deontic_breaches(
         if report_d > limit_d:
             breached.append(f"full_report_max_days ({report_d:g}d > <= {limit_d:g}d)")
             violated_nodes.append(bd.dominating_node_id)
-            suggested_parts.append(f"deliver full report within {int(limit_d)} days")
+            suggested_parts.append(
+                f"deliver full post-incident report within {int(limit_d)} days"
+            )
 
     if any(
         kw in low
@@ -943,6 +1026,7 @@ def analyze_counterparty_docx_redlines(
                     envelope=envelope,
                     as_of_date=eff_date,
                     store=graph_store,
+                    context_hint=p.context_hint,
                 )
                 if b_scrub
                 else ([], [], [], "")
@@ -955,6 +1039,7 @@ def analyze_counterparty_docx_redlines(
                     envelope=envelope,
                     as_of_date=eff_date,
                     store=graph_store,
+                    context_hint=p.context_hint,
                 )
                 if p_scrub
                 else ([], [], [], "")

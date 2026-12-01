@@ -303,6 +303,22 @@ def _find_mentioned_docs(
     return [d for _, d in matches]
 
 
+def is_statutory_remediation_addendum(doc: AnalyzedDealDoc) -> bool:
+    """True when an amendment side letter is a curative statutory omnibus variation."""
+    if doc.role != "AMENDMENT_SIDE_LETTER" or doc.foreign_seats:
+        return False
+    low = doc.scrubbed_text.lower()
+    if "omnibus statutory variation" in low and (
+        "amends and supersedes" in low or "meminda dan menggantikan" in low
+    ):
+        return True
+    return (
+        "amends and supersedes" in low
+        and "deleted in their entirety" in low
+        and ("federal laws of malaysia" in low or "laws of malaysia" in low)
+    )
+
+
 def build_precedence_dag(analyzed_docs: list[AnalyzedDealDoc]) -> PrecedenceDAG:
     """
     Constructs a directed Precedence & Amendment DAG over `analyzed_docs`, resolving
@@ -367,11 +383,17 @@ def build_precedence_dag(analyzed_docs: list[AnalyzedDealDoc]) -> PrecedenceDAG:
         if doc.role != "AMENDMENT_SIDE_LETTER" and not has_amend_phrase:
             continue
 
-        targets = _find_mentioned_docs(
-            doc.scrubbed_text, analyzed_docs, exclude_doc_id=doc.doc_id
-        )
-        if not targets and doc.role == "AMENDMENT_SIDE_LETTER":
-            targets = msas or [d for d in analyzed_docs if d.doc_id != doc.doc_id][:1]
+        is_curative_addendum = is_statutory_remediation_addendum(doc)
+        if is_curative_addendum:
+            targets = [d for d in analyzed_docs if d.doc_id != doc.doc_id]
+        else:
+            targets = _find_mentioned_docs(
+                doc.scrubbed_text, analyzed_docs, exclude_doc_id=doc.doc_id
+            )
+            if not targets and doc.role == "AMENDMENT_SIDE_LETTER":
+                targets = (
+                    msas or [d for d in analyzed_docs if d.doc_id != doc.doc_id][:1]
+                )
 
         clause_ref = next(
             (
@@ -381,6 +403,7 @@ def build_precedence_dag(analyzed_docs: list[AnalyzedDealDoc]) -> PrecedenceDAG:
             ),
             "Amendment / Variation",
         )
+        doc_low = doc.scrubbed_text.lower()
         for tgt in targets:
             _add_edge(
                 doc,
@@ -395,9 +418,23 @@ def build_precedence_dag(analyzed_docs: list[AnalyzedDealDoc]) -> PrecedenceDAG:
                 eff.notice_hours = doc.notice_hours
             if doc.liability_cap_myr is not None:
                 eff.liability_cap_myr = doc.liability_cap_myr
-            for fs in doc.foreign_seats:
-                if fs not in eff.foreign_seats:
-                    eff.foreign_seats.append(fs)
+            elif is_curative_addendum and any(
+                kw in doc_low
+                for kw in (
+                    "no commercial cap shall limit statutory",
+                    "no commercial cap shall restrict statutory",
+                    "deleted and superseded",
+                )
+            ):
+                eff.liability_cap_myr = None
+
+            if doc.foreign_seats:
+                for fs in doc.foreign_seats:
+                    if fs not in eff.foreign_seats:
+                        eff.foreign_seats.append(fs)
+            elif is_curative_addendum:
+                eff.foreign_seats.clear()
+
             if PRECEDENCE_TRIGGER_RE.search(doc.scrubbed_text):
                 explicit_precedence_sources.setdefault(doc.doc_id, []).append(
                     tgt.doc_id

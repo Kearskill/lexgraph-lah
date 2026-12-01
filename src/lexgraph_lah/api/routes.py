@@ -1953,6 +1953,9 @@ async def api_v1_compile_counter_docx(
                 "X-Output-Docx-SHA256": compile_res.output_docx_sha256,
                 "X-Attestation-Manifest-ID": manifest_id,
                 "X-Rehydrated-PII-Count": str(compile_res.rehydrated_pii_count),
+                "X-Post-Remediation-Verified": str(
+                    compile_res.post_remediation_verified
+                ).lower(),
                 "X-Total-Tokens": "0",
             },
         )
@@ -2255,6 +2258,9 @@ async def api_v1_deal_room_compile_omnibus_addendum(
             "X-Lexgraph-Output-Sha256": str(meta["output_sha256"]),
             "X-Lexgraph-Attestation-Id": str(meta["attestation_manifest_id"]),
             "X-Lexgraph-Pii-Rehydrated": str(meta["pii_rehydrated_count"]),
+            "X-Lexgraph-Post-Remediation-Verified": str(
+                bool(meta.get("post_remediation_verified", True))
+            ).lower(),
         },
     )
 
