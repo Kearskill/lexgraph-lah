@@ -1104,7 +1104,8 @@ def _evaluate_competition_712(
         m = cnode.extracted_metrics
         if m.get("competition_rpm_clause") and "ACT712-S4-1-RPM" not in fired_rules:
             v_ids = _active_filter(
-                active_ids, ["ACT-712-SEC-4-1-V1", "ACT-712-SEC-40-V1"]
+                active_ids,
+                ["ACT-712-SEC-4-1-V2", "ACT-712-SEC-4-1-V1", "ACT-712-SEC-40-V1"],
             )
             findings.append(
                 ClauseAudit(
@@ -1212,6 +1213,43 @@ def _evaluate_competition_712(
                 )
             )
             fired_rules.add("ACT712-S10-2-TYING")
+
+        if (
+            as_of_date >= date(2026, 12, 1)
+            and m.get("competition_mycc_gag_or_whistleblower_ban")
+            and "ACT712-S64A-WHISTLEBLOWER" not in fired_rules
+        ):
+            v_ids = _active_filter(
+                active_ids,
+                [
+                    "ACT-712-SEC-64A-V1",
+                    "ACT-712-SEC-11A-V1",
+                    "ACT-713-SEC-16-V2",
+                ],
+            )
+            findings.append(
+                ClauseAudit(
+                    clause_id=cnode.clause_id,
+                    category="Competition (Amendment) Act 2026 [Act A1800] Whistleblower / Market Review Gag Prohibition",
+                    exact_quote=cnode.text,
+                    severity=RiskSeverity.CRITICAL,
+                    rationale=(
+                        "Confidentiality or NDA restrictions barring whistleblower disclosures to MyCC "
+                        "or refusing compulsory Section 11A market review information supply violate "
+                        "Competition Act 2010 [Act 712] s. 64A / s. 11A (Act A1800) and Act 713 (Act A1801), "
+                        "effective 2026-12-01."
+                    ),
+                    recommended_redline=(
+                        "Nothing in this Agreement shall prohibit, restrict, or penalize any party, "
+                        "director, or employee from making protected whistleblower disclosures to MyCC "
+                        "under Act 712 s. 64A or supplying compulsory market review information under s. 11A."
+                    ),
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="PROHIBITION",
+                )
+            )
+            fired_rules.add("ACT712-S64A-WHISTLEBLOWER")
 
 
 def _evaluate_fsa_758(

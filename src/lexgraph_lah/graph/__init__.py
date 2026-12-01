@@ -6,6 +6,10 @@ from lexgraph_lah.graph.diff_engine import (
     diff_statute_lineage,
     evaluate_contract_delta_impact,
 )
+from lexgraph_lah.graph.horizon_sweep import (
+    collect_statutory_cutover_dates,
+    sweep_contract_horizon,
+)
 from lexgraph_lah.graph.ingestion import (
     BilingualCrosswalkResolver,
     ingest_amended_provision,
@@ -31,6 +35,7 @@ __all__ = [
     "build_point_in_time_cypher",
     "build_repeal_cypher",
     "build_upsert_amendment_cypher",
+    "collect_statutory_cutover_dates",
     "diff_statute_lineage",
     "evaluate_contract_delta_impact",
     "get_default_temporal_store",
@@ -38,4 +43,5 @@ __all__ = [
     "ingest_structured_statute",
     "load_lineage_fixture_store",
     "scan_portfolio_blast_radius",
+    "sweep_contract_horizon",
 ]

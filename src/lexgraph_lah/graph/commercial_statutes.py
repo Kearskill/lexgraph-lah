@@ -1108,6 +1108,9 @@ def _seed_act712_competition(store: TemporalGraphStore) -> None:
                 "competition, including hardcoded minimum Resale Price Maintenance (RPM)."
             ),
             valid_from=eff,
+            valid_to=date(2026, 12, 1),
+            effective_to=date(2026, 11, 30),
+            status=StatutoryStatus.AMENDED,
             authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
             territorial_scope=[TerritorialScope.ALL_MALAYSIA],
             gazette_ref="Act 712 s. 4(1)",
@@ -1138,6 +1141,9 @@ def _seed_act712_competition(store: TemporalGraphStore) -> None:
                 "menghalang atau menyekat persaingan termasuk penentuan harga jualan semula minimum (RPM)."
             ),
             valid_from=eff,
+            valid_to=date(2026, 12, 1),
+            effective_to=date(2026, 11, 30),
+            status=StatutoryStatus.AMENDED,
             authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
             territorial_scope=[TerritorialScope.ALL_MALAYSIA],
             gazette_ref="Akta 712 s. 4(1)",
@@ -1153,6 +1159,315 @@ def _seed_act712_competition(store: TemporalGraphStore) -> None:
                 )
             ],
             deontic_constraints=s4_1_c,
+        ),
+    )
+
+    # Competition (Amendment) Act 2026 [Act A1800] & Competition Commission (Amendment) Act 2026 [Act A1801]
+    # Royal Assent 2026-10-08, Gazetted 2026-10-23, Commenced 2026-12-01 (No merger control).
+    act_a1800_gazette = date(2026, 10, 23)
+    act_a1800_eff = date(2026, 12, 1)
+
+    _add_pair(
+        store,
+        StatutoryNode(
+            node_id="ACT-712-SEC-4-1-V2",
+            act_name="Competition Act 2010 (as amended by Act A1800)",
+            act_number="Act 712",
+            section_code="SEC-4(1)",
+            version=2,
+            parent_node_id="ACT-712-PART-II",
+            hierarchy_level=HierarchyLevel.SECTION,
+            language="en",
+            text=(
+                "Section 4(1) (Amended by Act A1800, eff. 2026-12-01): Any commercial or economic "
+                "agreement between enterprises is prohibited insofar as it has the object or effect "
+                "of significantly preventing, restricting or distorting competition in any market for "
+                "goods or services, irrespective of horizontal or vertical classification (including RPM)."
+            ),
+            gazette_date=act_a1800_gazette,
+            valid_from=act_a1800_eff,
+            status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+            authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+            territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+            gazette_ref="Act A1800 / Act 712 s. 4(1)",
+            regime_code="ACT_712",
+            source_spans=[
+                _span(
+                    "SPAN-ACTA1800-S4-1-EN",
+                    "Act 712",
+                    "SEC-4(1)",
+                    "Competition (Amendment) Act 2026 [Act A1800] s. 4(1)",
+                    "en",
+                    "Broadens s. 4(1) across commercial/economic agreements without horizontal/vertical dichotomy.",
+                )
+            ],
+            deontic_constraints=s4_1_c,
+        ),
+        StatutoryNode(
+            node_id="ACT-712-SEC-4-1-V2-BM",
+            act_name="Akta Persaingan 2010 (dipinda oleh Akta A1800)",
+            act_number="Act 712",
+            section_code="SEC-4(1)",
+            version=2,
+            parent_node_id="ACT-712-PART-II",
+            hierarchy_level=HierarchyLevel.SECTION,
+            language="bm",
+            text=(
+                "Seksyen 4(1) (Dipinda oleh Akta A1800, berkuat kuasa 2026-12-01): Mana-mana perjanjian "
+                "komersial atau ekonomi antara perusahaan adalah dilarang sekiranya bertujuan atau berkesan "
+                "menghalang, menyekat atau memesongkan persaingan secara ketara termasuk RPM."
+            ),
+            gazette_date=act_a1800_gazette,
+            valid_from=act_a1800_eff,
+            status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+            authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+            territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+            gazette_ref="Akta A1800 / Akta 712 s. 4(1)",
+            regime_code="ACT_712",
+            source_spans=[
+                _span(
+                    "SPAN-ACTA1800-S4-1-BM",
+                    "Act 712",
+                    "SEC-4(1)",
+                    "Akta Persaingan (Pindaan) 2026 [Akta A1800] s. 4(1) (BM)",
+                    "bm",
+                    "Meluaskan larangan s. 4(1) merangkumi perjanjian komersial dan ekonomi tanpa dikotomi mendatar/menegak.",
+                )
+            ],
+            deontic_constraints=s4_1_c,
+        ),
+    )
+    store.add_edge(
+        StatutoryEdge(
+            source_id="ACT-712-SEC-4-1-V1",
+            target_id="ACT-712-SEC-4-1-V2",
+            edge_type=TemporalEdgeType.AMENDED_BY,
+            effective_date=act_a1800_eff,
+            gazette_ref="Act A1800",
+        )
+    )
+    store.add_edge(
+        StatutoryEdge(
+            source_id="ACT-712-SEC-4-1-V1-BM",
+            target_id="ACT-712-SEC-4-1-V2-BM",
+            edge_type=TemporalEdgeType.AMENDED_BY,
+            effective_date=act_a1800_eff,
+            gazette_ref="Act A1800",
+        )
+    )
+
+    _add_pair(
+        store,
+        StatutoryNode(
+            node_id="ACT-712-SEC-11A-V1",
+            act_name="Competition Act 2010 [Act A1800]",
+            act_number="Act 712",
+            section_code="SEC-11A",
+            parent_node_id="ACT-712-ACT",
+            hierarchy_level=HierarchyLevel.SECTION,
+            language="en",
+            text=(
+                "Section 11A (Compulsory Market Review Information Supply - Act A1800, eff. 2026-12-01): "
+                "MyCC may compel any enterprise or person to furnish documents or information for market "
+                "reviews under s. 11; contractual clauses obstructing compliance or non-cooperation constitute an offence."
+            ),
+            gazette_date=act_a1800_gazette,
+            valid_from=act_a1800_eff,
+            status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+            authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+            territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+            gazette_ref="Act A1800 / Act 712 s. 11A",
+            regime_code="ACT_712",
+            source_spans=[
+                _span(
+                    "SPAN-ACTA1800-S11A-EN",
+                    "Act 712",
+                    "SEC-11A",
+                    "Competition Act 2010 [Act 712] s. 11A (Act A1800)",
+                    "en",
+                    "Section 11A compels market review information supply to MyCC and penalizes non-cooperation.",
+                )
+            ],
+        ),
+        StatutoryNode(
+            node_id="ACT-712-SEC-11A-V1-BM",
+            act_name="Akta Persaingan 2010 [Akta A1800]",
+            act_number="Act 712",
+            section_code="SEC-11A",
+            parent_node_id="ACT-712-ACT",
+            hierarchy_level=HierarchyLevel.SECTION,
+            language="bm",
+            text=(
+                "Seksyen 11A (Bekalan Maklumat Kajian Pasaran Wajib - Akta A1800, berkuat kuasa 2026-12-01): "
+                "MyCC boleh mewajibkan mana-mana perusahaan membekalkan dokumen atau maklumat bagi kajian "
+                "pasaran; klausa kontrak yang menghalang kerjasama adalah dilarang dan merupakan suatu kesalahan."
+            ),
+            gazette_date=act_a1800_gazette,
+            valid_from=act_a1800_eff,
+            status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+            authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+            territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+            gazette_ref="Akta A1800 / Akta 712 s. 11A",
+            regime_code="ACT_712",
+            source_spans=[
+                _span(
+                    "SPAN-ACTA1800-S11A-BM",
+                    "Act 712",
+                    "SEC-11A",
+                    "Akta Persaingan 2010 [Akta 712] s. 11A (BM)",
+                    "bm",
+                    "Seksyen 11A mewajibkan penyediaan maklumat kajian pasaran kepada MyCC tanpa halangan kontrak.",
+                )
+            ],
+        ),
+    )
+
+    s64a_c = [
+        DeonticConstraint(
+            constraint_id="DC-ACT712-S64A-NO-GAG",
+            regime_id="ACT_712",
+            modality="PROHIBITION",
+            metric_key="competition_no_mycc_gag",
+            operator="==",
+            threshold_value=True,
+            description=(
+                "Section 64A-64B (Act A1800, eff. 2026-12-01) protects competition whistleblowers and prohibits "
+                "NDA/gag restrictions or retaliation against MyCC disclosures."
+            ),
+        )
+    ]
+    _add_pair(
+        store,
+        StatutoryNode(
+            node_id="ACT-712-SEC-64A-V1",
+            act_name="Competition Act 2010 [Act A1800]",
+            act_number="Act 712",
+            section_code="SEC-64A",
+            parent_node_id="ACT-712-ACT",
+            hierarchy_level=HierarchyLevel.SECTION,
+            language="en",
+            text=(
+                "Sections 64A-64B (Whistleblower Protection & Anti-Gag Mandate - Act A1800, eff. 2026-12-01): "
+                "Contractual confidentiality, NDA, or non-disparagement terms shall not prohibit or penalize "
+                "protected whistleblower disclosures or reward eligibility under MyCC enforcement."
+            ),
+            gazette_date=act_a1800_gazette,
+            valid_from=act_a1800_eff,
+            status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+            authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+            territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+            gazette_ref="Act A1800 / Act 712 s. 64A-64B",
+            regime_code="ACT_712",
+            source_spans=[
+                _span(
+                    "SPAN-ACTA1800-S64A-EN",
+                    "Act 712",
+                    "SEC-64A",
+                    "Competition (Amendment) Act 2026 [Act A1800] s. 64A-64B",
+                    "en",
+                    "Protects MyCC whistleblowers and prohibits NDA gag clauses or retaliatory detrimental action.",
+                )
+            ],
+            deontic_constraints=s64a_c,
+        ),
+        StatutoryNode(
+            node_id="ACT-712-SEC-64A-V1-BM",
+            act_name="Akta Persaingan 2010 [Akta A1800]",
+            act_number="Act 712",
+            section_code="SEC-64A",
+            parent_node_id="ACT-712-ACT",
+            hierarchy_level=HierarchyLevel.SECTION,
+            language="bm",
+            text=(
+                "Seksyen 64A-64B (Perlindungan Pemberi Maklumat MyCC - Akta A1800, berkuat kuasa 2026-12-01): "
+                "Klausa kerahsiaan atau NDA tidak boleh menghalang atau menghukum pendedahan pemberi maklumat "
+                "atau kelayakan ganjaran kepada Suruhanjaya Persaingan Malaysia (MyCC)."
+            ),
+            gazette_date=act_a1800_gazette,
+            valid_from=act_a1800_eff,
+            status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+            authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+            territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+            gazette_ref="Akta A1800 / Akta 712 s. 64A-64B",
+            regime_code="ACT_712",
+            source_spans=[
+                _span(
+                    "SPAN-ACTA1800-S64A-BM",
+                    "Act 712",
+                    "SEC-64A",
+                    "Akta Persaingan (Pindaan) 2026 [Akta A1800] s. 64A-64B (BM)",
+                    "bm",
+                    "Melindungi pemberi maklumat MyCC daripada klausa larangan pendedahan atau tindakan balas.",
+                )
+            ],
+            deontic_constraints=s64a_c,
+        ),
+    )
+
+    _add_pair(
+        store,
+        StatutoryNode(
+            node_id="ACT-713-SEC-16-V2",
+            act_name="Competition Commission Act 2010 [Act A1801]",
+            act_number="Act 713",
+            section_code="SEC-16",
+            version=2,
+            parent_node_id="ACT-712-ACT",
+            hierarchy_level=HierarchyLevel.SECTION,
+            language="en",
+            text=(
+                "Section 16 (Companion MyCC Institutional & Market-Review Powers - Act A1801, eff. 2026-12-01): "
+                "Enhances Competition Commission Act 2010 [Act 713] investigatory, enforcement, and committee "
+                "powers aligned with Act A1800."
+            ),
+            gazette_date=act_a1800_gazette,
+            valid_from=act_a1800_eff,
+            status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+            authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+            territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+            gazette_ref="Act A1801 / Act 713 s. 16",
+            regime_code="ACT_712",
+            source_spans=[
+                _span(
+                    "SPAN-ACTA1801-S16-EN",
+                    "Act 713",
+                    "SEC-16",
+                    "Competition Commission (Amendment) Act 2026 [Act A1801]",
+                    "en",
+                    "Companion Act 713 institutional powers supporting Act A1800 market reviews and enforcement.",
+                )
+            ],
+        ),
+        StatutoryNode(
+            node_id="ACT-713-SEC-16-V2-BM",
+            act_name="Akta Suruhanjaya Persaingan 2010 [Akta A1801]",
+            act_number="Act 713",
+            section_code="SEC-16",
+            version=2,
+            parent_node_id="ACT-712-ACT",
+            hierarchy_level=HierarchyLevel.SECTION,
+            language="bm",
+            text=(
+                "Seksyen 16 (Kuasa Penguatkuasaan MyCC - Akta A1801, berkuat kuasa 2026-12-01): Memperkukuh "
+                "kuasa penyiasatan dan penguatkuasaan Akta Suruhanjaya Persaingan 2010 [Akta 713] selaras dengan Akta A1800."
+            ),
+            gazette_date=act_a1800_gazette,
+            valid_from=act_a1800_eff,
+            status=StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+            authority_tier=AuthorityTier.TIER_2_PRINCIPAL_ACT,
+            territorial_scope=[TerritorialScope.ALL_MALAYSIA],
+            gazette_ref="Akta A1801 / Akta 713 s. 16",
+            regime_code="ACT_712",
+            source_spans=[
+                _span(
+                    "SPAN-ACTA1801-S16-BM",
+                    "Act 713",
+                    "SEC-16",
+                    "Akta Suruhanjaya Persaingan (Pindaan) 2026 [Akta A1801] (BM)",
+                    "bm",
+                    "Memperkukuh kuasa penyiasatan dan penguatkuasaan MyCC di bawah Akta 713.",
+                )
+            ],
         ),
     )
 

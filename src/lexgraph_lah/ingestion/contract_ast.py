@@ -1818,6 +1818,20 @@ def _extract_commercial_metrics(
     ):
         metrics["competition_unlawful_tying_exclusivity"] = True
 
+    if re.search(
+        r"\b(?:prohibit\w*|restrict\w*|bar(?:s|red|ring)?|forbid\w*|waiv\w*|"
+        r"shall\s+not\s+(?:report|disclose|cooperate|supply|submit)|"
+        r"melarang|menghalang|tidak\s+boleh\s+(?:melaporkan|mendedahkan|memberikan\s+maklumat))\b"
+        r"[^.;\n]{0,95}\b(?:mycc|competition\s+commission|suruhanjaya\s+persaingan|"
+        r"whistleblow\w*|pemberi\s+maklumat|market\s+review|kajian\s+pasaran|"
+        r"s\.?\s*11a|s\.?\s*64a|act\s*712|act\s*713)\b",
+        low,
+    ) and not re.search(
+        r"\b(?:nothing\s+in\s+this|shall\s+not\s+prohibit|protected\s+whistleblow|does\s+not\s+restrict)\b",
+        low,
+    ):
+        metrics["competition_mycc_gag_or_whistleblower_ban"] = True
+
     # Act 758 Financial Services Act 2013 s. 133 Banking Secrecy & Schedule 14
     fsa_customer_ctx = any(
         kw in low

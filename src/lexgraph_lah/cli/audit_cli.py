@@ -332,6 +332,7 @@ def run_cli_audit(
     baseline_sarif: Path | None = None,
     persona: str = "PRACTITIONER",
     fail_on: Literal["BREACH", "WARNING", "NONE"] = "BREACH",
+    horizon_until: date | None = None,
     store: TemporalGraphStore | None = None,
 ) -> tuple[int, str]:
     """Executes offline contract-as-code scanning and returns `(exit_code, formatted_output)`."""
@@ -398,6 +399,40 @@ def run_cli_audit(
     if persona.strip().upper() == "RAKYAT":
         for f in all_findings:
             f.persona_summary = f"[Plain Language] {f.category}: {f.recommended_redline[:180] or f.message}"
+
+    if horizon_until is not None and horizon_until > as_of_date:
+        from lexgraph_lah.graph.horizon_sweep import sweep_contract_horizon
+
+        for fp in target_files:
+            raw_b = fp.read_bytes()
+            uri = _to_sarif_uri(fp, base_dir)
+            is_bin = fp.suffix.lower() in {".docx", ".pdf"}
+            hs = sweep_contract_horizon(
+                document_id=fp.stem,
+                raw_text=None if is_bin else raw_b.decode("utf-8", errors="replace"),
+                file_bytes=raw_b if is_bin else None,
+                filename=fp.name,
+                start_date=as_of_date,
+                end_date=horizon_until,
+                regimes=regimes,
+                territorial_scope=territorial_scope,
+                store=graph_store,
+            )
+            for bp in hs.breakpoints:
+                all_findings.append(
+                    CLIAuditFinding(
+                        rule_id=f"LEX-HORIZON-{bp.effective_date.isoformat()}",
+                        category=f"Horizon Breakpoint ({bp.effective_date.isoformat()}) {bp.category}",
+                        severity=bp.severity,
+                        artifact_uri=uri,
+                        clause_id=bp.clause_id,
+                        start_line=1,
+                        deontic_modality="PROHIBITION",
+                        statutory_node_ids=list(bp.statutory_trigger_ids),
+                        message=f"[Effective {bp.effective_date.isoformat()} | {bp.regime}] {bp.explanation}",
+                        recommended_redline=f"Remediate {bp.clause_id} prior to {bp.effective_date.isoformat()} cutover.",
+                    )
+                )
 
     suppressed_count = 0
     if baseline_sarif is not None:
@@ -476,6 +511,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Point-in-time Malaysian statutory evaluation date (YYYY-MM-DD).",
     )
     parser.add_argument(
+        "--horizon-until",
+        dest="horizon_until",
+        default=None,
+        help="Optional contract expiry date (YYYY-MM-DD) for stateless multi-year cutover sweep.",
+    )
+    parser.add_argument(
         "--territory",
         default=TerritorialScope.ALL_MALAYSIA.value,
         help="Malaysian territorial scope (e.g., 'All Malaysia', 'Sabah', 'Sarawak').",
@@ -526,6 +567,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     eff_date = date.fromisoformat(args.as_of)
+    horizon_d = date.fromisoformat(args.horizon_until) if args.horizon_until else None
     scope = TerritorialScope(args.territory)
     regimes = normalize_regimes(
         [r.strip() for r in args.regimes.split(",") if r.strip()]
@@ -542,6 +584,7 @@ def main(argv: list[str] | None = None) -> int:
         baseline_sarif=args.baseline_sarif,
         persona=args.persona,
         fail_on=args.fail_on,
+        horizon_until=horizon_d,
     )
     if args.output is None:
         print(rendered)

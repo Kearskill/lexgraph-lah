@@ -55,6 +55,7 @@ from lexgraph_lah.graph.diff_engine import (
     diff_statute_lineage,
     evaluate_contract_delta_impact,
 )
+from lexgraph_lah.graph.horizon_sweep import sweep_contract_horizon
 from lexgraph_lah.graph.portfolio_scanner import (
     IdempotencyConflictError,
     PortfolioJobStateError,
@@ -337,9 +338,10 @@ def _cache_key(
         else TerritorialScope.ALL_MALAYSIA.value
     )
     ref_d = req.as_of_date or req.reference_date or "TODAY"
+    end_d = req.contract_end_date.isoformat() if req.contract_end_date else "NONE"
     regimes_str = ",".join(normalize_regimes(req.regimes)) if req.regimes else "DEFAULT"
     payload = (
-        f"{tenant_id}|{playbook_digest}|{req.raw_text.strip()}|{ref_d}|"
+        f"{tenant_id}|{playbook_digest}|{req.raw_text.strip()}|{ref_d}|{end_d}|"
         f"{req.act_filter or 'ALL'}|{regimes_str}|{scope_val}|{req.persona.value}|{req.language}"
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -543,6 +545,21 @@ def _finalize_audit_response(
         if payload.regimes
         else (deontic_envelope.regimes_evaluated if deontic_envelope else ["ACT_709"])
     )
+    horizon_result = (
+        sweep_contract_horizon(
+            document_id=payload.document_id,
+            raw_text=payload.raw_text,
+            ast_graph=contract_ast,
+            start_date=effective_date,
+            end_date=payload.contract_end_date,
+            regimes=regimes_out,
+            territorial_scope=scope,
+            store=_DEFAULT_TEMPORAL_STORE,
+        )
+        if payload.contract_end_date is not None
+        and payload.contract_end_date > effective_date
+        else None
+    )
 
     return ContractAuditResponse(
         document_id=payload.document_id,
@@ -569,6 +586,7 @@ def _finalize_audit_response(
         security_findings=security_findings,
         security_report=security_report,
         audit_session_id=audit_session_id,
+        horizon_sweep=horizon_result,
         disclaimer=DEFAULT_LEGAL_DISCLAIMER,
     )
 
@@ -601,6 +619,11 @@ async def _execute_compliance_check(
         raw_text=payload.raw_text,
         token_style="vault",
     )
+    horizon_ns = (
+        f"compliance:horizon:{payload.contract_end_date.isoformat()}"
+        if payload.contract_end_date is not None
+        else "compliance"
+    )
     clause_digest = compute_clause_ast_digest(
         ast_graph,
         as_of_date=effective_date,
@@ -612,7 +635,7 @@ async def _execute_compliance_check(
         act_filter=payload.act_filter,
         abstention_threshold=payload.abstention_threshold,
         playbook_digest=playbook_digest,
-        cache_namespace="compliance",
+        cache_namespace=horizon_ns,
     )
 
     if cache_enabled:

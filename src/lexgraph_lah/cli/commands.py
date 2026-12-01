@@ -439,10 +439,107 @@ def run_regulatory_pack_cli(argv: list[str] | None = None) -> int:
     return 0
 
 
+def run_horizon_cli(argv: list[str] | None = None) -> int:
+    """Stateless multi-year contract horizon sweep over discrete statutory cutovers."""
+    import argparse
+
+    from lexgraph_lah.graph.horizon_sweep import sweep_contract_horizon
+
+    parser = argparse.ArgumentParser(
+        prog="lexgraph-lah horizon",
+        description="Sweep contract clauses across discrete future statutory cutover dates ($0.00 USD / 0 tokens).",
+    )
+    src_group = parser.add_mutually_exclusive_group(required=True)
+    src_group.add_argument(
+        "--file", type=Path, help="Contract file (.docx, .pdf, .txt)"
+    )
+    src_group.add_argument("--text", type=str, help="Inline contract clause text")
+    parser.add_argument(
+        "--start-date",
+        dest="start_date",
+        default=date.today().isoformat(),
+        help="Contract baseline date YYYY-MM-DD (default: today).",
+    )
+    parser.add_argument(
+        "--end-date",
+        dest="end_date",
+        required=True,
+        help="Horizon end / contract expiry date YYYY-MM-DD.",
+    )
+    parser.add_argument(
+        "--regimes",
+        default="",
+        help="Comma-separated statutory regime codes (default: all supported regimes).",
+    )
+    parser.add_argument(
+        "--territory",
+        default=TerritorialScope.ALL_MALAYSIA.value,
+        help="Malaysian territorial scope (default: 'All Malaysia').",
+    )
+    parser.add_argument(
+        "--format",
+        dest="output_format",
+        choices=("json", "text"),
+        default="json",
+        help="Output format (json | text).",
+    )
+    parser.add_argument(
+        "--output", type=Path, default=None, help="Optional output file path."
+    )
+    args = parser.parse_args(argv)
+
+    start_d = date.fromisoformat(args.start_date)
+    end_d = date.fromisoformat(args.end_date)
+    reg_list = [r.strip() for r in args.regimes.split(",") if r.strip()] or None
+    scope = TerritorialScope(args.territory)
+
+    raw_bytes: bytes | None = None
+    raw_text: str | None = args.text
+    filename: str | None = None
+    doc_id = "HORIZON-CLI-001"
+    if args.file is not None:
+        raw_bytes = args.file.read_bytes()
+        filename = args.file.name
+        doc_id = args.file.stem
+        if args.file.suffix.lower() not in {".docx", ".pdf"}:
+            raw_text = raw_bytes.decode("utf-8", errors="replace")
+            raw_bytes = None
+
+    result = sweep_contract_horizon(
+        document_id=doc_id,
+        raw_text=raw_text,
+        file_bytes=raw_bytes,
+        filename=filename,
+        start_date=start_d,
+        end_date=end_d,
+        regimes=reg_list,
+        territorial_scope=scope,
+    )
+    if args.output_format == "text":
+        lines = [
+            f"Horizon Sweep [{result.start_date} -> {result.end_date}] | clean={result.is_horizon_clean} | cutovers={len(result.evaluated_cutover_dates)} | latency_ms={result.latency_ms}",
+            *[
+                f"- {bp.effective_date.isoformat()} [{bp.regime}] {bp.clause_id} ({bp.severity.value}): {bp.category}"
+                for bp in result.breakpoints
+            ],
+        ]
+        rendered = "\n".join(lines)
+    else:
+        rendered = result.model_dump_json(indent=2)
+
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered + "\n", encoding="utf-8")
+    else:
+        print(rendered)
+    return 0 if result.is_horizon_clean else 1
+
+
 SUBCOMMAND_HANDLERS: dict[str, Any] = {
     "audit": audit_main,
     "deal-room": run_deal_room_cli,
     "diff-statute": run_diff_statute_cli,
+    "horizon": run_horizon_cli,
     "regulatory-pack": run_regulatory_pack_cli,
 }
 

@@ -492,6 +492,13 @@ class TemporalGraphStore:
     def __init__(self, backend: GraphBackend | None = None) -> None:
         self._nodes: dict[str, StatutoryNode] = {}
         self._edges: list[StatutoryEdge] = []
+        self._edge_keys: set[tuple[str, str, TemporalEdgeType, date, str | None]] = (
+            set()
+        )
+        self._edges_by_source: dict[str, list[StatutoryEdge]] = {}
+        self._repeal_dates_by_node: dict[str, date] = {}
+        self._overrule_edges_by_target: dict[str, list[StatutoryEdge]] = {}
+        self._indexed_edge_count: int = 0
         self._backend: GraphBackend = backend or InMemoryGraphBackend()
 
     @property
@@ -652,9 +659,52 @@ class TemporalGraphStore:
             self._backend.execute_cypher(bundle)
         return bundle
 
+    def _index_edge(self, edge: StatutoryEdge) -> None:
+        self._edge_keys.add(
+            (
+                edge.source_id,
+                edge.target_id,
+                edge.edge_type,
+                edge.effective_date,
+                edge.gazette_ref,
+            )
+        )
+        self._edges_by_source.setdefault(edge.source_id, []).append(edge)
+        if edge.edge_type == TemporalEdgeType.REPEALED_BY:
+            cur = self._repeal_dates_by_node.get(edge.source_id)
+            if cur is None or edge.effective_date < cur:
+                self._repeal_dates_by_node[edge.source_id] = edge.effective_date
+        elif edge.edge_type == TemporalEdgeType.REPEALS:
+            cur = self._repeal_dates_by_node.get(edge.target_id)
+            if cur is None or edge.effective_date < cur:
+                self._repeal_dates_by_node[edge.target_id] = edge.effective_date
+        elif edge.edge_type == TemporalEdgeType.OVERRULES:
+            self._overrule_edges_by_target.setdefault(edge.target_id, []).append(edge)
+
+    def _ensure_edge_indexes(self) -> None:
+        if getattr(self, "_indexed_edge_count", -1) == len(self._edges):
+            return
+        self._edge_keys = set()
+        self._edges_by_source = {}
+        self._repeal_dates_by_node = {}
+        self._overrule_edges_by_target = {}
+        for edge in self._edges:
+            self._index_edge(edge)
+        self._indexed_edge_count = len(self._edges)
+
     def add_edge(self, edge: StatutoryEdge) -> None:
-        if edge not in self._edges:
+        self._ensure_edge_indexes()
+        key = (
+            edge.source_id,
+            edge.target_id,
+            edge.edge_type,
+            edge.effective_date,
+            edge.gazette_ref,
+        )
+        if key not in self._edge_keys:
             self._edges.append(edge)
+            self._index_edge(edge)
+            self._indexed_edge_count = len(self._edges)
             if not isinstance(self._backend, InMemoryGraphBackend):
                 self._backend.execute_cypher(build_upsert_edge_cypher(edge))
 
@@ -805,20 +855,9 @@ class TemporalGraphStore:
         )
 
     def _is_repealed_on_or_before(self, node_id: str, as_of_date: date) -> bool:
-        return any(
-            (
-                (
-                    edge.source_id == node_id
-                    and edge.edge_type == TemporalEdgeType.REPEALED_BY
-                )
-                or (
-                    edge.target_id == node_id
-                    and edge.edge_type == TemporalEdgeType.REPEALS
-                )
-            )
-            and edge.effective_date <= as_of_date
-            for edge in self._edges
-        )
+        self._ensure_edge_indexes()
+        repeal_date = self._repeal_dates_by_node.get(node_id)
+        return repeal_date is not None and repeal_date <= as_of_date
 
     def _is_node_valid_on(self, node: StatutoryNode, as_of_date: date) -> bool:
         return node.is_active_on(as_of_date) and not self._is_repealed_on_or_before(
@@ -826,12 +865,9 @@ class TemporalGraphStore:
         )
 
     def _overruling_case_on(self, node_id: str, as_of_date: date) -> str | None:
-        for edge in self._edges:
-            if (
-                edge.target_id == node_id
-                and edge.edge_type == TemporalEdgeType.OVERRULES
-                and edge.effective_date <= as_of_date
-            ):
+        self._ensure_edge_indexes()
+        for edge in self._overrule_edges_by_target.get(node_id, ()):
+            if edge.effective_date <= as_of_date:
                 return edge.source_id
         return None
 
@@ -897,10 +933,9 @@ class TemporalGraphStore:
             for _ in range(max_hops):
                 next_frontier: set[str] = set()
                 for src_id in frontier:
-                    for edge in self._edges:
+                    for edge in self._edges_by_source.get(src_id, ()):
                         if (
-                            edge.source_id == src_id
-                            and edge.edge_type in allowed_edges
+                            edge.edge_type in allowed_edges
                             and edge.effective_date <= as_of_date
                         ):
                             cited_node = self._nodes.get(edge.target_id)

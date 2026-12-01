@@ -516,15 +516,13 @@ class StatutoryNode(BaseModel):
         return self
 
     def is_active_on(self, as_of_date: date) -> bool:
-        """Deterministic point-in-time validity check (effective_from <= as_of_date <= effective_to)."""
+        """Deterministic point-in-time validity check (eff_from <= as_of_date, inclusive effective_to, exclusive valid_to)."""
         eff_from = self.effective_from or self.valid_from
-        if self.effective_to is not None:
-            if self.valid_to is not None and self.effective_to < self.valid_to:
-                return eff_from <= as_of_date <= self.effective_to
-            return eff_from <= as_of_date <= self.effective_to
-        return eff_from <= as_of_date and (
-            self.valid_to is None or self.valid_to > as_of_date
-        )
+        if as_of_date < eff_from:
+            return False
+        if self.effective_to is not None and as_of_date > self.effective_to:
+            return False
+        return self.valid_to is None or as_of_date < self.valid_to
 
     def is_gazetted_pending_on(self, as_of_date: date) -> bool:
         """True when provision is gazetted as GAZETTED_PENDING_COMMENCEMENT and as_of_date precedes commencement."""
@@ -974,6 +972,43 @@ class ClauseExtractionList(BaseModel):
     clauses: list[ClauseAudit]
 
 
+class HorizonBreakpoint(BaseModel):
+    """Exact statutory cutover date where a compliant clause flips into breach."""
+
+    effective_date: date = Field(..., description="Exact commencement or cutover date")
+    regime: str = Field(..., description="Triggering statutory regime code")
+    clause_id: str = Field(..., description="Contract clause transitioning into breach")
+    clause_excerpt: str = Field(
+        default="", description="Verbatim PII-scrubbed excerpt of affected clause"
+    )
+    severity: RiskSeverity = Field(default=RiskSeverity.HIGH)
+    category: str = Field(..., description="Compliance breach category triggered")
+    statutory_trigger_ids: list[str] = Field(
+        default_factory=list, description="Exact statutory node IDs active on cutover"
+    )
+    statutory_trigger_citations: list[str] = Field(
+        default_factory=list, description="Gazette / section references for triggers"
+    )
+    explanation: str = Field(
+        ..., description="Deterministic statutory explanation of the mid-term flip"
+    )
+
+
+class HorizonSweepResult(BaseModel):
+    """Stateless multi-year contract horizon sweep over discrete statutory cutovers."""
+
+    document_id: str
+    start_date: date
+    end_date: date
+    regimes_evaluated: list[str] = Field(default_factory=list)
+    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
+    evaluated_cutover_dates: list[date] = Field(default_factory=list)
+    breakpoints: list[HorizonBreakpoint] = Field(default_factory=list)
+    is_horizon_clean: bool = True
+    latency_ms: float = 0.0
+    token_count: int = 0
+
+
 class ContractAuditResponse(BaseModel):
     document_id: str
     reference_date: date | None = None
@@ -1001,6 +1036,7 @@ class ContractAuditResponse(BaseModel):
     security_findings: list[DocumentSecurityFinding] = Field(default_factory=list)
     security_report: DocumentSecurityReport | None = None
     audit_session_id: str | None = None
+    horizon_sweep: HorizonSweepResult | None = None
     disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
@@ -1050,6 +1086,10 @@ class ComplianceCheckRequest(BaseModel):
     cache_bypass: bool = Field(
         default=False,
         description="When true, bypasses the deterministic Clause-AST verdict cache.",
+    )
+    contract_end_date: date | None = Field(
+        default=None,
+        description="Optional contract expiry date (YYYY-MM-DD) enabling opt-in stateless mid-term horizon sweep.",
     )
 
 

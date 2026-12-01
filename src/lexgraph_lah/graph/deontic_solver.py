@@ -355,6 +355,18 @@ def normalize_regime_key(raw: str) -> str:
         or cleaned == "fsa"
     ):
         return "ACT_758"
+    if any(
+        k in cleaned
+        for k in (
+            "713",
+            "act a1800",
+            "act a1801",
+            "a1800",
+            "a1801",
+            "competition amendment 2026",
+        )
+    ):
+        return "ACT_712"
     if (
         "599" in cleaned
         or "consumer protection" in cleaned
