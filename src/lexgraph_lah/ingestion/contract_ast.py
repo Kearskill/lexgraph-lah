@@ -1292,7 +1292,293 @@ def _extract_clause_metrics(
     ):
         metrics["insolvency_local_creditor_waiver"] = True
 
+    _extract_commercial_metrics(low, metrics)
     return metrics
+
+
+def _extract_commercial_metrics(
+    low: str,
+    metrics: dict[str, float | str | bool],
+) -> None:
+    """Extracts deterministic bilingual metrics for Acts 877, 694, 712, 758 & 599."""
+    # Act 877 s. 3 natural-person / individual insolvency carve-out
+    if (
+        (
+            metrics.get("insolvency_context_present")
+            or any(
+                kw in low
+                for kw in ("foreign stay", "moratorium", "insolvency", "insolvensi")
+            )
+        )
+        and any(
+            kw in low
+            for kw in (
+                "natural person",
+                "natural-person",
+                "individual debtor",
+                "individual guarantor",
+                "individu",
+                "orang asli",
+            )
+        )
+        and re.search(
+            r"\b(?:automatic(?:ally)?\s+(?:imposes?\s+(?:an?\s+)?)?stay|foreign\s+(?:comi\s+|insolvency\s+)?stay|"
+            r"subject\s+to\s+(?:automatic\s+)?foreign\s+(?:insolvency\s+)?stay|"
+            r"moratorium|penggantungan\s+automatik)\b",
+            low,
+        )
+        and not re.search(
+            r"\b(?:shall\s+not\s+(?:apply|impose)|excluded\s+under|carved\s+out|tidak\s+terpakai|dikecualikan)\b",
+            low,
+        )
+    ):
+        metrics["insolvency_individual_stay_violation"] = True
+
+    # Act 694 MACC Act 2009 s. 17A Corporate Liability & PMD T.R.U.S.T.
+    abac_ctx = any(
+        kw in low
+        for kw in (
+            "anti-bribery",
+            "anti bribery",
+            "anti-corruption",
+            "anti corruption",
+            "bribery",
+            "corruption",
+            "gratification",
+            "act 694",
+            "akta 694",
+            "macc",
+            "sprm",
+            "s. 17a",
+            "section 17a",
+            "t.r.u.s.t",
+            "adequate procedures",
+            "rasuah",
+            "suapan",
+            "tatacara mencukupi",
+        )
+    )
+    if abac_ctx:
+        metrics["abac_context_present"] = True
+        if re.search(
+            r"\b(?:waiv(?:e|es|ing)|exclud(?:e|es|ing)|exempt(?:s|ed)?|disappl(?:y|ies)|no\s+liability)\b"
+            r"[^.]{0,80}\b(?:act\s*694|macc|sprm|s(?:ection)?\.?\s*17a|corporate\s+liability|"
+            r"associated\s+persons?|anti-bribery|anti-corruption|liabiliti\s+korporat)\b",
+            low,
+        ):
+            metrics["macc_s17a_exclusion_or_waiver"] = True
+        if any(
+            kw in low
+            for kw in (
+                "associated person",
+                "associated persons",
+                "orang yang bersekutu",
+                "orang bersekutu",
+                "directors, officers, employees, and agents",
+            )
+        ):
+            metrics["macc_associated_persons_warranty"] = True
+        if any(
+            kw in low
+            for kw in (
+                "t.r.u.s.t",
+                "adequate procedures",
+                "tatacara mencukupi",
+                "compliance certification",
+                "pensijilan pematuhan",
+                "anti-bribery audit",
+                "anti-corruption audit",
+                "audit anti-rasuah",
+                "audit pematuhan",
+            )
+        ):
+            metrics["macc_trust_audit_covenant"] = True
+        if any(
+            kw in low
+            for kw in (
+                "sub-contractor",
+                "subcontractor",
+                "subkontraktor",
+                "flow-down",
+                "flowdown",
+                "aliran terma",
+                "agents and representatives",
+                "ejen dan subkontraktor",
+            )
+        ) and any(
+            kw in low
+            for kw in (
+                "comply",
+                "flow",
+                "bind",
+                "procure",
+                "equivalent",
+                "mematuhi",
+                "mengikat",
+            )
+        ):
+            metrics["macc_subcontractor_flowdown"] = True
+        if any(
+            kw in low
+            for kw in (
+                "immediate termination",
+                "terminate immediately",
+                "terminate forthwith",
+                "penamatan serta-merta",
+                "menamatkan serta-merta",
+            )
+        ):
+            metrics["macc_corruption_termination_trigger"] = True
+
+    # Act 712 Competition Act 2010 (s. 4 Horizontal/RPM & s. 10 Dominance)
+    if re.search(
+        r"\b(?:minimum\s+resale\s+price|fixed\s+resale\s+price|resale\s+price\s+maintenance|"
+        r"shall\s+not\s+(?:resell|sell|discount)\s+below|mandatory\s+minimum\s+(?:retail|resale)\s+price|"
+        r"harga\s+jualan\s+semula\s+minimum|tidak\s+boleh\s+menjual\s+semula\s+di\s+bawah)\b",
+        low,
+    ) and not re.search(
+        r"\b(?:non-binding|recommended\s+only|free\s+to\s+set\s+its\s+own|tidak\s+mengikat)\b",
+        low,
+    ):
+        metrics["competition_rpm_clause"] = True
+
+    if re.search(
+        r"\b(?:market\s+sharing|allocate\s+(?:customers?|markets?|territories)|"
+        r"divide\s+(?:geographic(?:al)?\s+)?(?:markets?|territories|customers?)|"
+        r"no-?poach(?:\s+agreement)?|agree\s+not\s+to\s+(?:solicit|poach|compete)|"
+        r"pembahagian\s+pasaran|agihan\s+pelanggan|larangan\s+memancing\s+(?:pekerja|pelanggan))\b",
+        low,
+    ):
+        metrics["competition_market_sharing_or_non_poach"] = True
+
+    if re.search(
+        r"\b(?:bid\s*-?\s*rigging|cover\s+bidding|coordinate\s+tender\s+bids?|"
+        r"agree\s+(?:on\s+)?(?:tender|bid)\s+prices?\s+prior|rotation\s+of\s+winning\s+bids?|"
+        r"pre-?agreed\s+(?:tender\s+)?bids?|tipuan\s+bida|pakatan\s+(?:harga\s+)?tender)\b",
+        low,
+    ):
+        metrics["competition_bid_rigging_clause"] = True
+
+    if re.search(
+        r"\b(?:obligated\s+to\s+purchase\s+unrelated|conditioned\s+upon\s+(?:purchasing|acquiring)\s+unrelated|"
+        r"mandatory\s+(?:product\s+)?bundling|tied\s+(?:supplementary\s+)?(?:product|service)|"
+        r"exclusive\s+purchase\s+lock-?in\s+prohibiting\s+competing|"
+        r"pengikatan\s+produk\s+(?:tidak\s+berkaitan|paksa)|pembelian\s+terikat)\b",
+        low,
+    ):
+        metrics["competition_unlawful_tying_exclusivity"] = True
+
+    # Act 758 Financial Services Act 2013 s. 133 Banking Secrecy & Schedule 14
+    fsa_customer_ctx = any(
+        kw in low
+        for kw in (
+            "customer account",
+            "customer document",
+            "customer financial record",
+            "banking secrecy",
+            "financial institution customer",
+            "account holder data",
+            "act 758",
+            "fsa s. 133",
+            "rekod akaun pelanggan",
+            "dokumen pelanggan bank",
+            "kerahsiaan perbankan",
+        )
+    )
+    has_sched14_safe = any(
+        kw in low
+        for kw in (
+            "schedule 14",
+            "jadual 14",
+            "written bnm",
+            "written approval of bank negara",
+            "written secrecy undertaking",
+            "aku janji kerahsiaan bertulis",
+            "prior written consent of the customer",
+            "kebenaran bertulis pelanggan",
+        )
+    )
+    if re.search(
+        r"\b(?:overrides?\s+act\s*758|waives?\s+banking\s+secrecy|without\s+schedule\s*14|"
+        r"mengetepikan\s+kerahsiaan\s+perbankan|tanpa\s+jadual\s*14)\b",
+        low,
+    ) or (
+        fsa_customer_ctx
+        and re.search(
+            r"\b(?:may\s+disclose|share|transfer|monetize|use\s+for\s+(?:marketing|ai\s+training))\b"
+            r"[^.]{0,90}\b(?:affiliates?|sub-?processors?|third\s+part(?:y|ies)|vendors?|commercial|pihak\s+ketiga)\b",
+            low,
+        )
+        and not has_sched14_safe
+    ):
+        metrics["fsa_unauthorized_customer_disclosure"] = True
+
+    # Act 599 Consumer Protection Act 1999 Part IIIA Unfair Contract Terms
+    cpa_ctx = any(
+        kw in low
+        for kw in (
+            "standard form",
+            "consumer",
+            "end-user",
+            "end user",
+            "retail subscriber",
+            "micro-sme",
+            "micro sme",
+            "pengguna",
+            "kontrak bentuk standard",
+            "act 599",
+            "part iiia",
+            "akta 599",
+        )
+    )
+    has_exit_right = any(
+        kw in low
+        for kw in (
+            "penalty-free exit",
+            "terminate without penalty",
+            "cancel without penalty",
+            "penamatan tanpa penalti",
+        )
+    )
+    if re.search(
+        r"\b(?:unilaterally\s+(?:vary|amend|increase|modify)|change\s+(?:fees?|prices?|terms?)\s+at\s+any\s+time)\b"
+        r"[^.]{0,90}\b(?:without\s+(?:prior\s+)?(?:notice|consent|exit|right\s+to\s+cancel)|binding\s+immediately|"
+        r"no\s+right\s+to\s+terminate|tanpa\s+(?:notis|hak\s+penamatan))\b",
+        low,
+    ) or (
+        cpa_ctx
+        and re.search(
+            r"\b(?:unilaterally\s+(?:vary|amend|increase|modify)|amend\s+fees?\s+at\s+sole\s+discretion|"
+            r"pindaan\s+harga\s+secara\s+sepihak)\b",
+            low,
+        )
+        and not has_exit_right
+    ):
+        metrics["cpa_unilateral_variation_no_exit"] = True
+
+    if (
+        re.search(
+            r"\b(?:excludes?\s+all\s+liability\s+for\s+negligence|"
+            r"not\s+liable\s+for\s+any\s+negligence\s+or\s+breach\s+of\s+statutory|"
+            r"disclaims?\s+all\s+statutory\s+(?:warranties|guarantees|liability)|"
+            r"mengecualikan\s+(?:segala|semua)\s+liabiliti\s+(?:bagi\s+)?kecuaian)\b",
+            low,
+        )
+        and cpa_ctx
+    ):
+        metrics["cpa_blanket_negligence_exclusion"] = True
+
+    if (
+        re.search(
+            r"\b(?:forfeit\s+(?:all|100%)\s+(?:of\s+)?(?:prepaid|deposits?|fees?)|"
+            r"non-?refundable\s+forfeiture\s+regardless\s+of\s+(?:seller|vendor)\s+breach|"
+            r"disproportionate\s+termination\s+forfeiture|"
+            r"melucuthak\s+kesemua\s+(?:deposit|bayaran))\b",
+            low,
+        )
+        and cpa_ctx
+    ):
+        metrics["cpa_disproportionate_forfeiture"] = True
 
 
 def _detect_narrow_definition_trap(term_name: str, clause_text: str) -> str | None:

@@ -27,6 +27,7 @@ from lexgraph_lah.graph.reranker import (
     filter_by_territorial_scope,
 )
 from lexgraph_lah.schemas.domain import (
+    HierarchyLevel,
     RetrievalExplainCandidate,
     RetrievalExplainResponse,
     StatutoryNode,
@@ -625,6 +626,21 @@ _CONCEPT_CLUSTERS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], str], ...]
             "act 864 s. 17(1)",
         ),
         "government procurement act 882 gazetted pending commencement pre-commencement advisory rent-seeking sub-contracting procurement appeal tribunal act 864",
+    ),
+    (
+        "CONCEPT_BILINGUAL_ACT388",
+        ("ACT-388",),
+        (
+            "act 388",
+            "akta 388",
+            "section 63",
+            "seksyen 63",
+            "national language text",
+            "authoritative text",
+            "teks bahasa kebangsaan",
+            "interpretation acts 1948 and 1967",
+        ),
+        "interpretation acts 1948 and 1967 act 388 section 63 national language bahasa melayu authoritative text prevails",
     ),
 )
 
@@ -1349,6 +1365,8 @@ class HybridStatutoryRetriever:
         regimes: list[str] | None = None,
         candidate_nodes: list[StatutoryNode] | None = None,
         store: TemporalGraphStore | None = None,
+        enable_temporal_filter: bool = True,
+        enable_rrf_dense: bool = True,
     ) -> RetrievalExplainResponse:
         active_store = store or self._get_store()
         eff_date = as_of_date or date.today()
@@ -1359,22 +1377,42 @@ class HybridStatutoryRetriever:
         )
 
         normalized_query, detected_lang, expanded_terms = normalize_and_expand_query(
-            normalize_ocr_text(query)
+            normalize_ocr_text(query) if enable_rrf_dense else query
         )
 
-        # Strict bi-temporal + 5-tier territorial filtering BEFORE scoring
-        if candidate_nodes is not None:
-            valid_nodes = filter_by_territorial_scope(
-                [n for n in candidate_nodes if n.is_active_on(eff_date)],
-                territorial_scope,
-            )
+        # Strict bi-temporal + 5-tier territorial filtering BEFORE scoring (unless ablated)
+        if enable_temporal_filter:
+            if candidate_nodes is not None:
+                valid_nodes = filter_by_territorial_scope(
+                    [n for n in candidate_nodes if n.is_active_on(eff_date)],
+                    territorial_scope,
+                )
+            else:
+                valid_nodes = active_store.query_point_in_time(
+                    as_of_date=eff_date,
+                    include_citations=True,
+                    include_translations=True,
+                    territorial_scope=territorial_scope,
+                )
         else:
-            valid_nodes = active_store.query_point_in_time(
-                as_of_date=eff_date,
-                include_citations=True,
-                include_translations=True,
-                territorial_scope=territorial_scope,
+            excluded_levels = {
+                HierarchyLevel.ACT,
+                HierarchyLevel.PART,
+                HierarchyLevel.CHAPTER,
+                HierarchyLevel.PROVISO,
+                HierarchyLevel.ILLUSTRATION,
+                HierarchyLevel.CASE,
+            }
+            unfiltered = (
+                list(candidate_nodes)
+                if candidate_nodes is not None
+                else [
+                    n
+                    for n in active_store.nodes.values()
+                    if n.hierarchy_level not in excluded_levels
+                ]
             )
+            valid_nodes = filter_by_territorial_scope(unfiltered, territorial_scope)
 
         if regimes:
             norm_regs = {r.strip().upper() for r in regimes if r.strip()}
@@ -1408,19 +1446,23 @@ class HybridStatutoryRetriever:
 
         node_lookup = active_store.nodes
         bm25_index = BM25FIndex(valid_nodes, node_lookup=node_lookup)
-        self._warm_node_vectors(valid_nodes, node_lookup=node_lookup)
-
-        query_concepts = set(_detect_concept_clusters(query))
-        query_for_scoring = " ".join(
-            [
-                query,
-                normalized_query,
-                " ".join(expanded_terms),
-                " ".join(c.lower() for c in query_concepts),
-            ]
-        )
-        query_tokens = tokenize_bilingual(query_for_scoring, include_stems=True)
-        q_vec = self._embedder.embed_query(query_for_scoring)
+        if enable_rrf_dense:
+            self._warm_node_vectors(valid_nodes, node_lookup=node_lookup)
+            query_concepts = set(_detect_concept_clusters(query))
+            query_for_scoring = " ".join(
+                [
+                    query,
+                    normalized_query,
+                    " ".join(expanded_terms),
+                    " ".join(c.lower() for c in query_concepts),
+                ]
+            )
+            query_tokens = tokenize_bilingual(query_for_scoring, include_stems=True)
+            q_vec = self._embedder.embed_query(query_for_scoring)
+        else:
+            query_concepts = set()
+            query_tokens = tokenize_bilingual(query, include_stems=False)
+            q_vec = []
 
         bm25_scores: dict[str, float] = {}
         matched_fields_map: dict[str, list[str]] = {}
@@ -1429,8 +1471,11 @@ class HybridStatutoryRetriever:
             b_score, m_fields = bm25_index.score_node(node.node_id, query_tokens)
             bm25_scores[node.node_id] = b_score
             matched_fields_map[node.node_id] = m_fields
-            n_vec = self._get_node_vector(node, node_lookup=node_lookup)
-            vec_scores[node.node_id] = round(_cosine_similarity(q_vec, n_vec), 4)
+            if enable_rrf_dense:
+                n_vec = self._get_node_vector(node, node_lookup=node_lookup)
+                vec_scores[node.node_id] = round(_cosine_similarity(q_vec, n_vec), 4)
+            else:
+                vec_scores[node.node_id] = 0.0
 
         bm25_positive = [n.node_id for n in valid_nodes if bm25_scores[n.node_id] > 0.0]
         bm25_ranked = sorted(
@@ -1443,7 +1488,11 @@ class HybridStatutoryRetriever:
         )
         bm25_rank_map = {nid: idx for idx, nid in enumerate(bm25_ranked, start=1)}
 
-        vec_positive = [n.node_id for n in valid_nodes if vec_scores[n.node_id] > 0.08]
+        vec_positive = (
+            [n.node_id for n in valid_nodes if vec_scores[n.node_id] > 0.08]
+            if enable_rrf_dense
+            else []
+        )
         vec_ranked = sorted(
             vec_positive,
             key=lambda nid: (
@@ -1484,22 +1533,22 @@ class HybridStatutoryRetriever:
             TemporalEdgeType.AMENDS,
         }
         neighbor_best_seed: dict[str, int] = {}
-        for seed_rank, sid in enumerate(seed_ids, start=1):
-            for edge in active_store.edges:
-                if (
-                    edge.edge_type not in graph_edges_allowed
-                    or edge.effective_date > eff_date
-                ):
-                    continue
-                target: str | None = None
-                if edge.source_id == sid and edge.target_id in valid_ids:
-                    target = edge.target_id
-                elif edge.target_id == sid and edge.source_id in valid_ids:
-                    target = edge.source_id
-                if target is not None and target != sid:
-                    prev = neighbor_best_seed.get(target)
-                    if prev is None or seed_rank < prev:
-                        neighbor_best_seed[target] = seed_rank
+        if enable_rrf_dense:
+            for seed_rank, sid in enumerate(seed_ids, start=1):
+                for edge in active_store.edges:
+                    if edge.edge_type not in graph_edges_allowed or (
+                        enable_temporal_filter and edge.effective_date > eff_date
+                    ):
+                        continue
+                    target: str | None = None
+                    if edge.source_id == sid and edge.target_id in valid_ids:
+                        target = edge.target_id
+                    elif edge.target_id == sid and edge.source_id in valid_ids:
+                        target = edge.source_id
+                    if target is not None and target != sid:
+                        prev = neighbor_best_seed.get(target)
+                        if prev is None or seed_rank < prev:
+                            neighbor_best_seed[target] = seed_rank
 
         foreign_penalty = 0.42 if _has_exclusive_foreign_law_signal(query) else 1.0
         max_possible_rrf = 2.0 / (self._rrf_k + 1.0)
@@ -1531,7 +1580,7 @@ class HybridStatutoryRetriever:
 
             nid_up = nid.upper()
             concept_bonus = 0.0
-            if query_concepts:
+            if enable_rrf_dense and query_concepts:
                 for tag, prefixes, _tr, _syn in _CONCEPT_CLUSTERS:
                     if tag in query_concepts and any(
                         nid_up.startswith(pref) for pref in prefixes
@@ -1540,19 +1589,29 @@ class HybridStatutoryRetriever:
                         break
 
             # Detect pure non-Malaysian-domain low-evidence hits
-            raw_conf = (
-                0.38 * bm25_sat
-                + 0.36 * v_score
-                + 0.18 * rrf_norm
-                + 0.08 * auth_w
-                + concept_bonus
-            ) * foreign_penalty
+            if enable_rrf_dense:
+                raw_conf = (
+                    0.38 * bm25_sat
+                    + 0.36 * v_score
+                    + 0.18 * rrf_norm
+                    + 0.08 * auth_w
+                    + concept_bonus
+                ) * foreign_penalty
+            else:
+                raw_conf = (
+                    0.48 * bm25_sat + 0.16 * rrf_norm + 0.08 * auth_w
+                ) * foreign_penalty
 
             # Dampen generic-only partial hits when neither BM25F nor vector is strong
             if b_score < 2.2 and v_score < 0.35 and concept_bonus == 0.0:
                 raw_conf *= 0.65
 
             calibrated = round(max(0.0, min(0.99, raw_conf)), 4)
+            is_temp_valid = (
+                True
+                if enable_temporal_filter
+                else active_store._is_node_valid_on(node, eff_date)
+            )
             scored_candidates.append(
                 RetrievalExplainCandidate(
                     node_id=nid,
@@ -1565,7 +1624,7 @@ class HybridStatutoryRetriever:
                     graph_boost_score=round(g_boost, 6),
                     rrf_score=total_rrf,
                     calibrated_score=calibrated,
-                    temporal_valid=True,
+                    temporal_valid=is_temp_valid,
                     territorial_tier=resolve_territorial_tier(node),
                     authority_tier=int(node.authority_tier),
                     matched_fields=matched_fields_map[nid],

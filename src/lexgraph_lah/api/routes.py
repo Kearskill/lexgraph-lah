@@ -32,6 +32,7 @@ from lexgraph_lah.compliance.clause_cache import (
     record_cache_otel_event,
 )
 from lexgraph_lah.compliance.deal_room_verifier import (
+    get_fintech_5doc_deal_room_packet,
     get_sample_deal_room_packet,
     verify_deal_room_coherence,
 )
@@ -39,11 +40,17 @@ from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
 from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.compliance.sla_cascade import compile_incident_playbook
 from lexgraph_lah.config import settings
+from lexgraph_lah.deal_room.store import default_deal_room_store
+from lexgraph_lah.drafting.omnibus_addendum import compile_omnibus_addendum
 from lexgraph_lah.graph.bilingual_critic import (
     audit_bilingual_divergence,
     audit_bilingual_pair,
 )
-from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
+from lexgraph_lah.graph.deontic_solver import (
+    DeonticEnvelopeResolver,
+    normalize_regime_key,
+    normalize_regimes,
+)
 from lexgraph_lah.graph.diff_engine import (
     diff_statute_lineage,
     evaluate_contract_delta_impact,
@@ -101,6 +108,8 @@ from lexgraph_lah.schemas.domain import (
     CounterRedlineCompileResult,
     DealRoomCoherenceReport,
     DealRoomDocumentInput,
+    DealRoomPacketListResponse,
+    DealRoomPacketRecord,
     DealRoomVerifyRequest,
     DocumentSecurityFinding,
     DocumentSecurityReport,
@@ -2069,16 +2078,54 @@ async def _parse_deal_room_multipart(
 
 
 @router.get("/api/v1/deal-room/sample-packet", response_model=DealRoomVerifyRequest)
-async def api_v1_deal_room_sample_packet() -> DealRoomVerifyRequest:
-    """Returns the canonical 4-document Malaysian Cloud Deal Packet for interactive UI demos."""
+async def api_v1_deal_room_sample_packet(
+    preset: Annotated[
+        Literal["cloud4", "fintech5"],
+        Query(
+            description="Sample packet preset: 'cloud4' (4 docs) or 'fintech5' (5 docs)"
+        ),
+    ] = "cloud4",
+) -> DealRoomVerifyRequest:
+    """Returns the canonical Malaysian Deal Packet (`cloud4` or `fintech5`) for interactive UI demos."""
+    if preset == "fintech5":
+        return get_fintech_5doc_deal_room_packet()
     return get_sample_deal_room_packet()
+
+
+@router.get("/api/v1/deal-room", response_model=DealRoomPacketListResponse)
+async def api_v1_deal_room_list(
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> DealRoomPacketListResponse:
+    """Returns paginated verified Deal-Room packet summaries isolated to the caller's `tenant_id`."""
+    tenant_id = get_request_tenant_id(request)
+    return default_deal_room_store.list_packets(
+        tenant_id=tenant_id, limit=limit, offset=offset
+    )
+
+
+@router.get("/api/v1/deal-room/{packet_id}", response_model=DealRoomPacketRecord)
+async def api_v1_deal_room_get(
+    packet_id: str, request: Request
+) -> DealRoomPacketRecord:
+    """Retrieves a tenant-scoped persisted Deal-Room packet & coherence report."""
+    tenant_id = get_request_tenant_id(request)
+    rec = default_deal_room_store.get_packet(packet_id, tenant_id=tenant_id)
+    if rec is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Deal-Room packet '{packet_id}' not found for tenant '{tenant_id}'.",
+        )
+    return rec
 
 
 @router.post("/api/v1/deal-room/verify", response_model=DealRoomCoherenceReport)
 async def api_v1_deal_room_verify(request: Request) -> DealRoomCoherenceReport:
     """
     Zero-token Multi-Document Deal-Room Coherence Verifier ($0.00 USD / 0 LLM tokens)
-    accepting JSON or multipart `.docx`/`.pdf`/`.txt` uploads (`2..10` documents).
+    accepting JSON or multipart `.docx`/`.pdf`/`.txt` uploads (`2..15` documents),
+    persisting reports strictly under `tenant_id`.
     """
     tenant_id = get_request_tenant_id(request)
     content_type = request.headers.get("content-type", "").lower()
@@ -2104,15 +2151,17 @@ async def api_v1_deal_room_verify(request: Request) -> DealRoomCoherenceReport:
                             "SLA_SCHEDULE",
                             "SUBPROCESSOR_FLOWDOWN",
                             "SOW_PRICING",
+                            "AMENDMENT_SIDE_LETTER",
+                            "CORPORATE_GUARANTEE",
                             "UNKNOWN",
                         }:
                             d.doc_role = role_str  # type: ignore[assignment]
             except json.JSONDecodeError:
                 pass
-        if len(uploaded_docs) < 2 or len(uploaded_docs) > 10:
+        if len(uploaded_docs) < 2 or len(uploaded_docs) > 15:
             raise HTTPException(
                 status_code=422,
-                detail="Deal-room coherence verification requires between 2 and 10 documents.",
+                detail="Deal-room coherence verification requires between 2 and 15 documents.",
             )
         try:
             req_model = DealRoomVerifyRequest(
@@ -2144,14 +2193,70 @@ async def api_v1_deal_room_verify(request: Request) -> DealRoomCoherenceReport:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     try:
-        return verify_deal_room_coherence(
+        report = verify_deal_room_coherence(
             req_model,
             tenant_id=tenant_id,
             store=_DEFAULT_TEMPORAL_STORE,
             ledger=default_attestation_ledger,
         )
+        default_deal_room_store.save_packet(
+            tenant_id=tenant_id,
+            request=req_model,
+            report=report,
+        )
+        return report
     except (ZipBombError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/api/v1/deal-room/{packet_id}/compile-omnibus-addendum")
+async def api_v1_deal_room_compile_omnibus_addendum(
+    packet_id: str,
+    request: Request,
+    rehydrate_pii: Annotated[
+        bool,
+        Query(
+            description=(
+                "When true, re-hydrates vaulted PII entities strictly scoped to "
+                "caller's tenant_id and packet_id/audit_session_id."
+            )
+        ),
+    ] = False,
+) -> Response:
+    """
+    Compiles a deterministic Bilingual (EN/BM) Statutory Variation & Flow-Down
+    Omnibus Addendum `.docx` for a persisted verified Deal-Room packet ($0.00 USD / 0 tokens).
+    """
+    tenant_id = get_request_tenant_id(request)
+    record = default_deal_room_store.get_packet(packet_id, tenant_id=tenant_id)
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Deal-Room packet '{packet_id}' not found for tenant '{tenant_id}'.",
+        )
+    try:
+        docx_bytes, meta = compile_omnibus_addendum(
+            record,
+            tenant_id=tenant_id,
+            rehydrate_pii=rehydrate_pii,
+            pii_store=default_pii_session_store,
+            ledger=default_attestation_ledger,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f'attachment; filename="{packet_id}-omnibus-addendum.docx"',
+            "X-Lexgraph-Output-Sha256": str(meta["output_sha256"]),
+            "X-Lexgraph-Attestation-Id": str(meta["attestation_manifest_id"]),
+            "X-Lexgraph-Pii-Rehydrated": str(meta["pii_rehydrated_count"]),
+        },
+    )
 
 
 @router.get("/api/v1/attestation/{manifest_id}/bundle")
@@ -2541,7 +2646,7 @@ async def get_health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "lexgraph-lah",
-        "version": "0.1.0",
+        "version": "1.0.0",
         "model_name": settings.model_name,
         "usd_to_myr_rate": settings.usd_to_myr_rate,
         "phoenix_collector_endpoint": settings.phoenix_collector_endpoint,
@@ -2597,6 +2702,172 @@ async def get_word_addin_simulator(
     """Serves the split-screen Word Add-in Browser Simulator harness."""
     html_body = render_simulator_html(visual_test=bool(visual_test))
     return HTMLResponse(content=html_body)
+
+
+_SAFE_HARBOR_CLAUSE_LIBRARY: list[dict[str, str]] = [
+    {
+        "clause_id": "SH-PDPA-S9-S12B",
+        "regime_id": "ACT_709",
+        "citation": "PDPA 2010 [Act 709 / Act A1727] s. 9 & s. 12B",
+        "title": "PDPA Processor Direct Accountability & 72h / 7d Dual Breach Notice",
+        "clause_en": (
+            "The Data Processor shall implement Security Principle safeguards directly under "
+            "PDPA Act 709 Section 9, appoint a DPO under Section 12A, escalate suspected breaches "
+            "within 48 hours to preserve Data User's 72-hour Commissioner notice (7 days for "
+            "affected data subjects), and retain the 2-year Data Breach Register."
+        ),
+        "clause_bm": (
+            "Pemproses Data terikat secara langsung dengan Prinsip Keselamatan Seksyen 9 Akta 709, "
+            "melaporkan insiden dalam 48 jam bagi mengekalkan had 72 jam kepada Pesuruhjaya dan "
+            "7 hari kepada subjek data, serta menyimpan Daftar Kebocoran Data selama 2 tahun."
+        ),
+    },
+    {
+        "clause_id": "SH-CSA-ACT854-NCII",
+        "regime_id": "ACT_854",
+        "citation": "Cyber Security Act 2024 [Act 854] s. 23 & P.U. (A) 220/2024",
+        "title": "NACSA 6-Hour NCII Incident Alert & 14-Day Forensic Report",
+        "clause_en": (
+            "Service Provider shall escalate any cyber security incident affecting NCII systems "
+            "within 4.5 hours (preserving NCII Entity's 6-hour NACSA notice under P.U. (A) 220/2024) "
+            "and deliver root-cause forensic evidence within 10 days to support the 14-day filing."
+        ),
+        "clause_bm": (
+            "Penyedia Perkhidmatan hendaklah melaporkan insiden keselamatan siber NCII dalam 4.5 jam "
+            "bagi memenuhi notis 6 jam NACSA di bawah P.U. (A) 220/2024 dan menyerahkan laporan forensik dalam 10 hari."
+        ),
+    },
+    {
+        "clause_id": "SH-BNM-RMIT-BYOK",
+        "regime_id": "BNM_RMIT",
+        "citation": "BNM RMiT s. 10.32 & BNM Outsourcing Policy",
+        "title": "BNM 1-Hour Critical Alert, BYOK Ownership & Audit Rights",
+        "clause_en": (
+            "Cloud Provider shall notify the Licensed Financial Institution within 45 minutes of any "
+            "critical cyber outage (safeguarding BNM RMiT 1-hour reporting), maintain Customer-controlled "
+            "BYOK encryption keys, and grant unrestricted BNM regulatory examination and exit support."
+        ),
+        "clause_bm": (
+            "Penyedia Awan hendaklah memberi notis dalam 45 minit bagi gangguan kritikal (RMiT 1 jam), "
+            "mengekalkan kawalan kunci penyulitan BYOK oleh Pelanggan, dan membenarkan akses audit BNM."
+        ),
+    },
+    {
+        "clause_id": "SH-ACT877-CARVEOUT",
+        "regime_id": "ACT_877",
+        "citation": "Cross-Border Insolvency Act 2026 [Act 877] s. 3 & s. 21(3) / P.U. (A) 299/2026",
+        "title": "BNM FI & Individual Carve-Out + RM200,000 Local Creditor Floor",
+        "clause_en": (
+            "No foreign COMI insolvency stay or moratorium shall apply to BNM-regulated financial "
+            "institutions or natural-person individuals excluded under Act 877 Section 3, and any "
+            "Malaysian asset entrustment shall uphold the RM200,000 local creditor protection floor."
+        ),
+        "clause_bm": (
+            "Tiada penggantungan insolvensi asing terpakai kepada institusi kewangan BNM atau individu "
+            "di bawah Seksyen 3 Akta 877, dengan pemeliharaan lantai perlindungan pemiutang tempatan RM200,000."
+        ),
+    },
+    {
+        "clause_id": "SH-MACC-S17A-TRUST",
+        "regime_id": "ACT_694",
+        "citation": "MACC Act 2009 [Act 694] s. 17A & PMD T.R.U.S.T. Guidelines",
+        "title": "MACC s. 17A Associated Persons, T.R.U.S.T. Audit, Flow-Down & Termination",
+        "clause_en": (
+            "Vendor warrants neither it nor any associated persons (directors, employees, agents, or "
+            "sub-contractors) engaged in gratification under MACC Act 2009 s. 17A; Vendor maintains "
+            "T.R.U.S.T. adequate procedures with annual compliance certification and audit access, flows "
+            "down identical covenants to sub-contractors, and grants immediate termination on corruption breach."
+        ),
+        "clause_bm": (
+            "Vendor menjamin tiada orang yang bersekutu (termasuk subkontraktor dan ejen) menawarkan suapan "
+            "di bawah s. 17A Akta SPRM 2009, mengekalkan tatacara mencukupi T.R.U.S.T. berserta audit, aliran "
+            "terma subkontraktor dan hak penamatan serta-merta."
+        ),
+    },
+    {
+        "clause_id": "SH-COMP-ACT712",
+        "regime_id": "ACT_712",
+        "citation": "Competition Act 2010 [Act 712] s. 4 & s. 10(2)",
+        "title": "Independent Resale Pricing & Anti-Cartel / Anti-Bid-Rigging Warranty",
+        "clause_en": (
+            "Reseller remains freely entitled to determine independent resale prices (any supplier tariff "
+            "is non-binding recommendation only), and each Party independently warrants zero market sharing, "
+            "no-poaching, unlawful bundling, or procurement tender bid-rigging contrary to Act 712."
+        ),
+        "clause_bm": (
+            "Penjual semula bebas menetapkan harga sendiri secara berasingan dan pihak-pihak menjamin tiada "
+            "pembahagian pasaran, pakatan tidak memancing pekerja/pelanggan, pengikatan paksa, atau tipuan bida."
+        ),
+    },
+    {
+        "clause_id": "SH-FSA-S133-SCH14",
+        "regime_id": "ACT_758",
+        "citation": "Financial Services Act 2013 [Act 758] s. 133, s. 136 & Schedule 14",
+        "title": "FSA s. 133 Banking Secrecy & Schedule 14 Written Undertaking",
+        "clause_en": (
+            "Vendor and sub-processors shall maintain strict banking secrecy under Act 758 s. 133 & s. 136, "
+            "restricting customer account disclosure strictly to Schedule 14 permitted outsourcing with BNM "
+            "approval and executed written statutory secrecy undertakings barring secondary/AI commercial reuse."
+        ),
+        "clause_bm": (
+            "Vendor dan subpemproses terikat dengan kerahsiaan perbankan Akta 758 s. 133 dan hanya boleh "
+            "mengakses rekod pelanggan di bawah Jadual 14 berserta kelulusan BNM serta aku janji bertulis."
+        ),
+    },
+    {
+        "clause_id": "SH-CPA-PARTIIIA",
+        "regime_id": "ACT_599",
+        "citation": "Consumer Protection Act 1999 [Act 599] Part IIIA s. 24C & s. 24D",
+        "title": "CPA Part IIIA 30-Day Variation Exit Right & Statutory Liability Floor",
+        "clause_en": (
+            "Any variation of standard-form fees or material terms requires at least 30 days prior written "
+            "notice with a penalty-free right to terminate; nothing herein excludes liability for negligence "
+            "or implied statutory consumer guarantees under CPA Act 599 Part IIIA."
+        ),
+        "clause_bm": (
+            "Sebarang pindaan harga atau terma standard memerlukan notis bertulis sekurang-kurangnya 30 hari "
+            "dengan hak penamatan tanpa penalti serta mengekalkan liabiliti kecuaian dan jaminan statutori Akta 599."
+        ),
+    },
+    {
+        "clause_id": "SH-FISCAL-378-53",
+        "regime_id": "ACT_378",
+        "citation": "Stamp Act 1949 [Act 378] SDSAS & Income Tax Act 1967 [Act 53] s. 82C",
+        "title": "30-Day SDSAS Stamp Duty Allocation & Individual MyInvois >RM10k Covenant",
+        "clause_en": (
+            "Parties shall file LHDN SDSAS stamp returns within 30 days of execution per Act 378 s. 52 "
+            "(Principal ad valorem vs Subsidiary RM10 under s. 4(3)) and issue individual validated MyInvois "
+            "e-invoices bearing 72-hour UIN for any single or aggregated milestone exceeding RM10,000."
+        ),
+        "clause_bm": (
+            "Pihak-pihak hendaklah menyempurnakan taksiran sendiri duti setem SDSAS dalam tempoh 30 hari dan "
+            "mengeluarkan e-invois MyInvois individu ber-UIN bagi transaksi atau fasa melebihi RM10,000."
+        ),
+    },
+]
+
+
+@router.get("/api/v1/word-addin/safe-harbor-clauses")
+async def get_word_addin_safe_harbor_clauses(
+    regime: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """Returns deterministic bilingual EN/BM Malaysian statutory safe-harbor clauses for Word Studio."""
+    items = list(_SAFE_HARBOR_CLAUSE_LIBRARY)
+    if regime and regime.strip().upper() not in {"", "ALL"}:
+        target_reg = normalize_regime_key(regime)
+        items = [c for c in items if c["regime_id"] == target_reg]
+    if q and q.strip():
+        needle = q.strip().lower()
+        items = [
+            c
+            for c in items
+            if needle in c["title"].lower()
+            or needle in c["citation"].lower()
+            or needle in c["clause_en"].lower()
+            or needle in c["clause_bm"].lower()
+        ]
+    return {"count": len(items), "clauses": items}
 
 
 @router.get("/word-addin/assets/{asset_name}")

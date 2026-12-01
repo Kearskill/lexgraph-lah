@@ -15,7 +15,11 @@ from datetime import date
 
 import pytest
 
-from lexgraph_lah.db.bootstrap import bootstrap_neo4j_schema, bootstrap_postgres_schema
+from lexgraph_lah.db.bootstrap import (
+    NEO4J_BOOTSTRAP_STATEMENTS,
+    bootstrap_neo4j_schema,
+    bootstrap_postgres_schema,
+)
 from lexgraph_lah.graph.portfolio_scanner import PostgresPortfolioJobStore
 from lexgraph_lah.graph.temporal_store import (
     InMemoryGraphBackend,
@@ -143,8 +147,8 @@ def test_live_neo4j_bootstrap_and_temporal_query_parity() -> None:
         assert backend.health_check() is True
         boot1 = bootstrap_neo4j_schema(backend, sync_seed_graph=False)
         boot2 = bootstrap_neo4j_schema(backend, sync_seed_graph=False)
-        assert boot1["statements_executed"] == 4
-        assert boot2["statements_executed"] == 4
+        assert boot1["statements_executed"] == len(NEO4J_BOOTSTRAP_STATEMENTS)
+        assert boot2["statements_executed"] == len(NEO4J_BOOTSTRAP_STATEMENTS)
 
         mem_store = _seed_default_corpus(
             TemporalGraphStore(backend=InMemoryGraphBackend())

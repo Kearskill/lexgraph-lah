@@ -2047,7 +2047,7 @@ class PlaybookListResponse(BaseModel):
 
 
 # ==============================================================================
-# Phase 8: Multi-Document Deal-Room Coherence & Zero-Token Regulator Filing Pack
+# Phase 8 / v1.0: Multi-Document Deal-Room Coherence & Zero-Token Regulator Pack
 # ==============================================================================
 
 DealRoomDocRole = Literal[
@@ -2056,6 +2056,8 @@ DealRoomDocRole = Literal[
     "SLA_SCHEDULE",
     "SUBPROCESSOR_FLOWDOWN",
     "SOW_PRICING",
+    "AMENDMENT_SIDE_LETTER",
+    "CORPORATE_GUARANTEE",
     "UNKNOWN",
 ]
 
@@ -2064,7 +2066,56 @@ DealRoomConflictType = Literal[
     "CROSS_CONTRACT_FLOWDOWN_GAP",
     "DEFINED_TERM_DRIFT",
     "SPLIT_CONSIDERATION_FISCAL_TRAP",
+    "TERRITORIAL_JURISDICTION_SPLIT",
 ]
+
+DealRoomEdgeRelation = Literal[
+    "TAKES_PRECEDENCE_OVER",
+    "AMENDS_SUPERSEDES",
+    "GUARANTEES",
+    "FLOWS_DOWN_TO",
+    "SCHEDULES_CONSIDERATION_FOR",
+    "SHARES_DEFINITION_WITH",
+    "TERRITORIAL_CONFLICT_WITH",
+]
+
+
+class DefinedTermEntry(BaseModel):
+    """Structured EN/BM glossary definition extracted from a Deal-Room instrument."""
+
+    term: str
+    normalized_term: str
+    definition_text: str
+    language: Literal["en", "ms"] = "en"
+    doc_id: str
+    doc_role: DealRoomDocRole = "UNKNOWN"
+    clause_id: str = "SEC-1.0"
+    span_id: str | None = None
+    exclusions: list[str] = Field(default_factory=list)
+
+
+class ConflictWitnessStep(BaseModel):
+    """Single hop in a minimal multi-hop conflict witness path."""
+
+    step_index: int
+    doc_id: str
+    doc_role: DealRoomDocRole
+    clause_id: str = "SEC-1.0"
+    span_id: str | None = None
+    excerpt: str = ""
+    relation_to_next: str | None = None
+
+
+class ConflictWitness(BaseModel):
+    """Minimal unsatisfiable conflict witness path across linked deal documents."""
+
+    witness_id: str
+    conflict_type: DealRoomConflictType
+    violated_invariant: str
+    statutory_node_ids: list[str] = Field(default_factory=list)
+    minimal_unsat_core_doc_ids: list[str] = Field(default_factory=list)
+    hop_count: int = 1
+    steps: list[ConflictWitnessStep] = Field(default_factory=list)
 
 
 class DealRoomDocumentInput(BaseModel):
@@ -2085,8 +2136,10 @@ class DealRoomDocumentSummary(BaseModel):
     clause_count: int = 0
     extracted_notice_hours: float | None = None
     territorial_hints: list[str] = Field(default_factory=list)
+    foreign_seats: list[str] = Field(default_factory=list)
     liability_cap_myr: float | None = None
     table_amounts_myr: list[float] = Field(default_factory=list)
+    defined_terms_count: int = 0
     pii_redactions: int = 0
     security_findings_count: int = 0
 
@@ -2096,14 +2149,10 @@ class DealRoomPrecedenceEdge(BaseModel):
     source_role: DealRoomDocRole
     target_doc_id: str
     target_role: DealRoomDocRole
-    relation: Literal[
-        "TAKES_PRECEDENCE_OVER",
-        "FLOWS_DOWN_TO",
-        "SCHEDULES_CONSIDERATION_FOR",
-        "SHARES_DEFINITION_WITH",
-    ]
+    relation: DealRoomEdgeRelation
     is_conflict: bool = False
     summary: str
+    source_clause_ref: str = ""
 
 
 class DealRoomConflict(BaseModel):
@@ -2114,16 +2163,18 @@ class DealRoomConflict(BaseModel):
     target_doc_id: str
     source_clause_ref: str = ""
     target_clause_ref: str = ""
+    document_chain: list[str] = Field(default_factory=list)
     statutory_node_ids: list[str] = Field(default_factory=list)
     source_span_ids: list[str] = Field(default_factory=list)
     description: str
     remediation_en: str
     remediation_bm: str
+    witness: ConflictWitness | None = None
 
 
 class DealRoomVerifyRequest(BaseModel):
     packet_id: str = Field(default="DEAL-ROOM-001", min_length=1)
-    documents: list[DealRoomDocumentInput] = Field(..., min_length=2, max_length=10)
+    documents: list[DealRoomDocumentInput] = Field(..., min_length=2, max_length=15)
     as_of_date: date | None = None
     regimes: list[str] | None = None
     territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
@@ -2138,8 +2189,11 @@ class DealRoomCoherenceReport(BaseModel):
     overall_risk: RiskSeverity
     is_coherent: bool
     documents: list[DealRoomDocumentSummary] = Field(default_factory=list)
+    precedence_order: list[str] = Field(default_factory=list)
     precedence_edges: list[DealRoomPrecedenceEdge] = Field(default_factory=list)
+    defined_terms_index: list[DefinedTermEntry] = Field(default_factory=list)
     conflicts: list[DealRoomConflict] = Field(default_factory=list)
+    conflict_witnesses: list[ConflictWitness] = Field(default_factory=list)
     remediation_en: str
     remediation_bm: str
     pii_scrub_summary: PIIScrubSummary
@@ -2149,6 +2203,49 @@ class DealRoomCoherenceReport(BaseModel):
     attestation_record: AttestationLedgerRecord
     telemetry: TelemetrySummary
     disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
+
+
+class DealRoomPacketRecord(BaseModel):
+    """Persisted Deal-Room packet verification snapshot scoped by tenant_id."""
+
+    packet_id: str
+    tenant_id: str
+    audit_session_id: str
+    as_of_date: date
+    territorial_scope: TerritorialScope
+    regimes_evaluated: list[str] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+    document_count: int
+    conflict_count: int
+    overall_risk: RiskSeverity
+    is_coherent: bool
+    documents: list[DealRoomDocumentInput] = Field(default_factory=list)
+    report: DealRoomCoherenceReport
+
+
+class DealRoomPacketSummary(BaseModel):
+    """Lightweight summary returned by paginated tenant Deal-Room list endpoints."""
+
+    packet_id: str
+    tenant_id: str
+    audit_session_id: str
+    as_of_date: date
+    overall_risk: RiskSeverity
+    is_coherent: bool
+    document_count: int
+    conflict_count: int
+    updated_at: str
+
+
+class DealRoomPacketListResponse(BaseModel):
+    """Paginated list of verified Deal-Room packets for a single tenant."""
+
+    tenant_id: str
+    total: int = 0
+    limit: int = 20
+    offset: int = 0
+    items: list[DealRoomPacketSummary] = Field(default_factory=list)
 
 
 class RegulatoryPackRequest(BaseModel):

@@ -1,6 +1,6 @@
 [project]
 name = "lexgraph-lah"
-version = "0.1.0"
+version = "1.0.0"
 description = "Deterministic Multi-Agent Legal Compliance Engine with Point-in-Time Graph-RAG, Arize Phoenix OpenTelemetry, and FinOps MYR/USD Cost Tracking"
 readme = "README.md"
 authors = [
@@ -13,6 +13,7 @@ dependencies = [
     "langchain-core>=1.7.6",
     "langchain-google-genai>=4.4.3",
     "langgraph>=1.2.20",
+    "lxml>=6.2.0",
     "openinference-instrumentation-langchain>=0.1.82",
     "pydantic>=2.14.3",
     "pydantic-settings>=2.16.2",
@@ -29,10 +30,15 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
+    "hypothesis>=6.170.24",
+    "lxml-stubs>=0.5.1",
     "mypy>=2.4.1",
+    "pillow>=13.0.0",
+    "playwright>=1.65.2",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
     "ruff>=0.17.4",
+    "types-pyyaml>=6.0.12.20261122",
 ]
 
 [tool.pytest.ini_options]
@@ -42,3 +48,19 @@ markers = [
     "live: marks integration tests requiring a live GEMINI_API_KEY or external collector",
     "integration: marks integration tests requiring live PostgreSQL 16 and Neo4j 5 services",
 ]
+
+[tool.mypy]
+python_version = "3.12"
+warn_return_any = false
+warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+module = [
+    "psycopg",
+    "psycopg.*",
+    "neo4j",
+    "neo4j.*",
+    "redis",
+    "redis.*",
+]
+ignore_missing_imports = true

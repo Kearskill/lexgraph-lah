@@ -113,6 +113,11 @@ class Settings(BaseSettings):
     finops_postgres_dsn: str = ""
     hitl_postgres_dsn: str = ""
 
+    # v1.0.0: Multi-Document Deal-Room Store
+    deal_room_store_backend: str = "memory"
+    deal_room_db_path: str = ":memory:"
+    deal_room_postgres_dsn: str = ""
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

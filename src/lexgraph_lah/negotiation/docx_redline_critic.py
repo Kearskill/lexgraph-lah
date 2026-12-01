@@ -738,10 +738,17 @@ def analyze_counterparty_docx_redlines(
                     if sec_report.findings
                     else "Archive failed ZIP safety validation."
                 )
-            working_docx, _ = sanitize_docx_bytes(docx_bytes, document_id=document_id)
-            parsed_paras, parsed_comments, replies_by_root = _parse_docx_revisions(
-                working_docx
-            )
+            try:
+                working_docx, _ = sanitize_docx_bytes(
+                    docx_bytes, document_id=document_id
+                )
+                parsed_paras, parsed_comments, replies_by_root = _parse_docx_revisions(
+                    working_docx
+                )
+            except (zipfile.BadZipFile, ET.ParseError, ValueError, KeyError) as exc:
+                raise ZipBombError(
+                    f"Corrupt or quarantined OOXML archive: {exc}"
+                ) from exc
             input_digest = hashlib.sha256(docx_bytes).hexdigest()
         else:
             raw_joined = "\n".join(

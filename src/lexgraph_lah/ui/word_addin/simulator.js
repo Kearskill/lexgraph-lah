@@ -70,9 +70,12 @@
     container.innerHTML = clauses
       .map(c => {
         const isSel = c.clauseId === selectedClauseId;
-        const bodyHtml = c.trackedEdit
-          ? `<del class="word-del">${esc(c.trackedEdit.originalText)}</del> <ins class="word-ins">${esc(c.trackedEdit.replacementText)}</ins>
-             <div class="word-redline-meta mono">Tracked Revision &middot; ${esc(c.trackedEdit.author)} &middot; ${esc(c.trackedEdit.timestamp)} &middot; ${esc(c.trackedEdit.statutoryCite)}</div>`
+      const bodyHtml = c.trackedEdit
+          ? c.trackedEdit.originalText
+            ? `<del class="word-del">${esc(c.trackedEdit.originalText)}</del> <ins class="word-ins">${esc(c.trackedEdit.replacementText)}</ins>
+               <div class="word-redline-meta mono">Tracked Revision &middot; ${esc(c.trackedEdit.author)} &middot; ${esc(c.trackedEdit.timestamp)} &middot; ${esc(c.trackedEdit.statutoryCite)}</div>`
+            : `<ins class="word-ins sim-tracked-ins" data-safe-harbor-id="${esc(c.clauseId)}">${esc(c.trackedEdit.replacementText)}</ins>
+               <div class="word-redline-meta mono">Safe-Harbor Tracked Insertion &middot; ${esc(c.trackedEdit.author)} &middot; ${esc(c.trackedEdit.timestamp)} &middot; ${esc(c.trackedEdit.statutoryCite)}</div>`
           : esc(c.text);
 
         return `
@@ -209,6 +212,45 @@
       });
       renderComments();
       reply({ inserted: true, method: 'simulator_margin_comment', mode: 'simulator_host' });
+      return;
+    }
+
+    if (type === 'LEXGRAPH_INSERT_SAFE_HARBOR') {
+      const shId = (payload && payload.clauseId) || 'SH-01';
+      const shTitle = (payload && payload.title) || 'Statutory Safe-Harbor Clause';
+      const shText = (payload && payload.text) || '';
+      const shCite = (payload && payload.statutoryCite) || 'Malaysian Statutory Baseline';
+      const ts = IS_VISUAL_TEST ? '2026-03-15 09:00 MYT' : new Date().toISOString().slice(0, 16) + ' UTC';
+      const existingIdx = clauses.findIndex(c => c.clauseId === shId);
+      const insertedBlock = {
+        clauseId: shId,
+        heading: `${shId} — ${shTitle}`,
+        regimeTag: shCite,
+        text: shText,
+        trackedEdit: {
+          originalText: '',
+          replacementText: shText,
+          author: (payload && payload.author) || 'LexGraph Safe-Harbor Studio',
+          statutoryCite: shCite,
+          timestamp: ts
+        }
+      };
+      if (existingIdx >= 0) {
+        clauses[existingIdx] = insertedBlock;
+      } else {
+        clauses.push(insertedBlock);
+      }
+      selectedClauseId = shId;
+      comments.unshift({
+        clauseId: shId,
+        citation: shCite,
+        deonticBound: 'Safe-Harbor Compliant Clause',
+        authoritySummary: shTitle,
+        attestationShortHash: 'ED25519:SAFE-HARBOR'
+      });
+      renderClauses();
+      renderComments();
+      reply({ inserted: true, trackedChangesEnabled: true, mode: 'simulator_host', clauseId: shId });
     }
   });
 

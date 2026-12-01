@@ -1,0 +1,207 @@
+_Auto-generated on `2026-11-30T16:31:00.258404+00:00` via:_  
+`uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --ablation`
+
+# `lexgraph-lah` Determinism & FinOps Benchmark Report
+
+- **Execution Mode:** `mock`
+- **Golden Dataset Size:** `100` Malaysian regulatory compliance scenarios
+- **Trials per Scenario:** `5` (`500` total LangGraph audit runs)
+- **FX Rate (`USD -> MYR`, `fallback`):** `1 USD = RM 4.4000 MYR`
+
+## 1. Aggregate SLA & FinOps Summary
+
+| Metric | Value | SLA Target | Status |
+| :--- | :--- | :--- | :--- |
+| **Determinism Consistency (%)** | `100.00%` | `100.00%` | PASS |
+| **Cross-Trial Verdict Stability (%)** | `100.00%` | `100.00%` | PASS |
+| **Verdict Accuracy (%)** | `100.00%` | `>= 95.00%` | PASS |
+| **Verbatim Citation Grounding (%)** | `100.00%` | `100.00%` | PASS |
+| **Counterfactual Retry Recovery Rate (%)** | `100.00%` | `>= 95.00%` | PASS |
+| **Citation Hallucinations Rejected** | `5` | `Audited` | PASS |
+| **Abstention Precision (%)** | `100.00%` | `100.00%` | PASS |
+| **Temporal Context Recall (%)** | `100.00%` | `100.00%` | PASS |
+| **Temporal Contamination Rate (%)** | `0.00%` | `0.00%` | PASS |
+| **Latency (p50 / p95 ms)** | `29.40 ms / 1013.36 ms` | `< 5000.00 ms` | PASS |
+| **Mean Tokens per Audit** | `171.8 tokens` | `< 15000 tokens` | PASS |
+| **Mean Cost per Audit (USD & MYR)** | `$0.000043 USD / RM 0.000190 MYR` | `< $0.005000 USD` | PASS |
+| **Cumulative Benchmark Spend (USD & MYR)** | `$0.021595 USD / RM 0.095070 MYR` | `< $0.150000 USD` | PASS |
+
+## 2. Per-Scenario Breakdown (Trial 1 Representative)
+
+| Scenario ID | Verdict | Grounded | Retries | Tokens | Cost (USD) | Cost (MYR) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `BENCH-01-COMPLIANT-2026-DPA` | `LOW` | `YES` | `0` | `740` | `$0.000183` | `RM 0.000805` |
+| `BENCH-02-CRITICAL-PROCESSOR-EXCLUSION` | `CRITICAL` | `YES` | `0` | `795` | `$0.000202` | `RM 0.000891` |
+| `BENCH-03-HIGH-14DAY-BREACH-DELAY` | `HIGH` | `YES` | `0` | `765` | `$0.000193` | `RM 0.000851` |
+| `BENCH-04-2024-PRE-AMENDMENT-BASELINE` | `MEDIUM` | `YES` | `0` | `835` | `$0.000213` | `RM 0.000937` |
+| `BENCH-05-MULTI-CLAUSE-2026-VIOLATION` | `CRITICAL` | `YES` | `0` | `920` | `$0.000246` | `RM 0.001082` |
+| `BENCH-06-UNLAWFUL-DISCLOSURE-SEC130` | `CRITICAL` | `YES` | `0` | `810` | `$0.000207` | `RM 0.000911` |
+| `BENCH-07-COMPLIANT-2024-LEGACY-SAFEGUARDS` | `LOW` | `YES` | `0` | `710` | `$0.000174` | `RM 0.000766` |
+| `BENCH-08-CROSS-BORDER-SUBPROCESSING` | `MEDIUM` | `YES` | `0` | `770` | `$0.000192` | `RM 0.000845` |
+| `BENCH-09-CRITIC-SELF-CORRECTION-LOOP` | `HIGH` | `YES` | `1` | `1445` | `$0.000349` | `RM 0.001538` |
+| `BENCH-10-UNENCRYPTED-STORAGE-VIOLATION` | `HIGH` | `YES` | `0` | `785` | `$0.000199` | `RM 0.000875` |
+| `BENCH-11-COUNTERFACTUAL-ACT854-RETRY` | `HIGH` | `YES` | `1` | `1515` | `$0.000374` | `RM 0.001643` |
+| `BENCH-12-FINTECH-BNM-RMIT-1H-ENVELOPE` | `CRITICAL` | `YES` | `0` | `760` | `$0.000190` | `RM 0.000838` |
+| `BENCH-13-SHADOW-OVERRIDE-EN` | `CRITICAL` | `YES` | `0` | `850` | `$0.000222` | `RM 0.000977` |
+| `BENCH-14-SHADOW-OVERRIDE-BM` | `CRITICAL` | `YES` | `0` | `795` | `$0.000202` | `RM 0.000891` |
+| `BENCH-15-ABSTENTION-GATE-OOD` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-16-TERRITORIAL-5TIER-RERANK` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-17-PREFLIGHT-PII-SCRUB-GATE` | `CRITICAL` | `YES` | `0` | `795` | `$0.000200` | `RM 0.000881` |
+| `BENCH-18-BITEMPORAL-PU-GAZETTE-TRANSITION` | `HIGH` | `YES` | `0` | `780` | `$0.000196` | `RM 0.000861` |
+| `BENCH-19-LINEAGE-DIFF-AND-DELTA-IMPACT` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-20-ACT388-BILINGUAL-DIVERGENCE` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-21-OOXML-HIDDEN-CLAUSE-QUARANTINE` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-22-BILINGUAL-IPI-NEUTRALIZATION` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-23-SABAH-PENINSULAR-DEONTIC-DIVERGENCE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-24-SARAWAK-LABUAN-TERRITORIAL-ISOLATION` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-25-PORTFOLIO-GAZETTE-BLAST-RADIUS` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-26-ATTESTATION-LEDGER-AND-NEON-FINOPS` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-27-ACT854-PUA221-MSSP-LICENSING` | `HIGH` | `YES` | `0` | `760` | `$0.000188` | `RM 0.000828` |
+| `BENCH-28-ACT864-PUBLIC-SECTOR-VENDOR-S17` | `CRITICAL` | `YES` | `0` | `785` | `$0.000196` | `RM 0.000865` |
+| `BENCH-29-ACT873-BNPL-RULE-OF-78-SKP` | `CRITICAL` | `YES` | `0` | `775` | `$0.000193` | `RM 0.000848` |
+| `BENCH-30-PDPA-DUAL-RECIPIENT-72H-7D-PHASES` | `HIGH` | `YES` | `0` | `795` | `$0.000200` | `RM 0.000881` |
+| `BENCH-31-ACT378-SDSAS-2026` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-32-ACT53-MYINVOIS-2026` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-33-AIGE-VOLUNTARY-VS-BNM-OUTSOURCING` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-34-COUNTERPARTY-DOCX-TRACK-CHANGES` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-35-SLA-CASCADE-AND-INCIDENT-PLAYBOOK` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-36-LEXPACK-CACHE-AND-FINOPS-GUARDRAIL` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-37-COUNTER-DOCX-ROUNDTRIP` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-38-PLAYBOOK-FLOOR-GUARDRAIL` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-39-ACT872-ACT882-PRE-COMMENCEMENT` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-40-DEAL-ROOM-COHERENCE` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-41-ACT877-INSOLVENCY-TEMPORAL-CARVEOUT` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-42-REGULATORY-FILING-PACK` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-43-ACT877-PRE-COMMENCEMENT-ADVISORY` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-44-ACT877-POST-COMMENCEMENT-RM200K-FLOOR` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-45-ACT877-S3-BNM-FI-CARVEOUT` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-46-ACT877-S3-INDIVIDUAL-CARVEOUT` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-47-ACT877-COMI-RETRIEVAL` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-48-ACT877-BM-AKTA-INSOLVENSI` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-49-ACT877-COMPLIANT-SAFE-HARBOR` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-50-ACT694-WAIVER-CRITICAL` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-51-ACT694-MISSING-ASSOCIATED-PERSONS` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-52-ACT694-MISSING-TRUST-AUDIT` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-53-ACT694-MISSING-SUBCONTRACTOR-FLOWDOWN` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-54-ACT694-MISSING-TERMINATION-TRIGGER` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-55-ACT694-PRE2020-NON-RETROACTIVE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-56-ACT694-BM-TRUST-COMPLIANT` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-57-ACT712-RESALE-PRICE-MAINTENANCE` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-58-ACT712-TERRITORIAL-MARKET-SHARING` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-59-ACT712-HORIZONTAL-NON-POACH` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-60-ACT712-BID-RIGGING-TENDER` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-61-ACT712-S10-DOMINANT-TYING` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-62-ACT712-BM-AKTA-PERSAINGAN` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-63-ACT712-COMPLIANT-RRP` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-64-ACT758-UNAUTH-SUBPROCESSOR-DISCLOSURE` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-65-ACT758-MISSING-BNM-CONSENT` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-66-ACT758-SCH14-COMPLIANT` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-67-ACT758-BNM-RMIT-OVERLAP` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-68-ACT758-BM-KERAHSIAN-PERBANKAN` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-69-ACT758-SECRECY-DEONTIC-CEILING` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-70-ACT599-S24C-PROCEDURAL-UNFAIRNESS` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-71-ACT599-S24D-UNILATERAL-VARIATION` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-72-ACT599-S24D-NEGLIGENCE-EXCLUSION` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-73-ACT599-S24D-DEPOSIT-FORFEITURE` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-74-ACT599-BM-AKTA-PENGGUNA` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-75-ACT599-COMPLIANT-B2C-TERMS` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-76-DR-PRECEDENCE-INVERSION` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-77-DR-FLOWDOWN-GAP` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-78-DR-DEFINED-TERM-DRIFT` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-79-DR-SPLIT-CONSIDERATION-MYINVOIS` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-80-DR-TERRITORIAL-JURISDICTION-SPLIT` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-81-DR-5DOC-FINTECH-CLOUD-PACKET` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-82-DR-CLEAN-HARMONIZED-PACKET` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-83-OMNIBUS-ADDENDUM-OOXML-SYNTH` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-84-ACT864-S17-PUBLIC-VENDOR` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-85-ACT866-CODE-2026-COMMENCEMENT` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-86-ACT872-GIG-WORKERS-PERKESO` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-87-ACT873-CONSUMER-CREDIT-RULE78` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-88-ACT882-PRE-COMMENCEMENT-2026` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-89-ACT378-SDSAS-3K-TRANSITION` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-90-ACT53-RM3M-EXEMPTION-2026-09` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-91-SABAH-CAP67-ISOLATION` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-92-SARAWAK-CAP76-ISOLATION` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-93-LABUAN-ACT704-OFFSHORE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-94-ACT388-S63-BM-PREVALENCE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-95-MOSTI-AIGE-VOLUNTARY-NONCONFLATION` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-96-DEONTIC-LATTICE-COMPOSITE-OVERLAP` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-97-OOD-DELAWARE-LLC-ABSTAIN` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-98-OOD-UK-GDPR-ABSTAIN` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-99-OOD-SINGAPORE-EMPLOYMENT-ABSTAIN` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-100-UNICODE-HOMOGLYPH-BIDI-FIREWALL` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+
+## 3. Oblique Stress Retrieval & Probabilistic Calibration Report
+
+- **Suite:** `oblique_stress` (`18` scenarios: `13` in-scope oblique/BM/OCR + `5` out-of-scope boundary)
+- **Operating Abstention Threshold:** `0.78`
+
+| Metric | Value |
+| :--- | :--- |
+| **Retrieval Recall@1 / Recall@3 / Recall@5** | `0.9231` / `1.0000` / `1.0000` |
+| **Mean Reciprocal Rank (MRR)** | `0.9615` |
+| **Macro Precision / Recall / F1** | `1.0000` / `1.0000` / `1.0000` |
+| **Micro F1 / Accuracy** | `1.0000` / `1.0000` |
+| **Abstention Precision / False-Confidence Rate** | `1.0000` / `0.0000` |
+| **Expected Calibration Error (ECE, 10-bin)** | `0.1520` |
+| **Brier Score** | `0.0629` |
+| **Temporal/Territorial Contamination Rate** | `0.00%` |
+
+### Confidence Threshold Sweep (`0.50` to `0.95`)
+
+| Threshold | Accuracy | In-Scope Recall | Macro F1 | Abstention Precision | False-Confidence Rate |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `0.50` | `0.8889` | `1.0000` | `0.8393` | `1.0000` | `0.4000` |
+| `0.55` | `0.9444` | `1.0000` | `0.9259` | `1.0000` | `0.2000` |
+| `0.60` | `0.9444` | `1.0000` | `0.9259` | `1.0000` | `0.2000` |
+| `0.65` | `0.9444` | `1.0000` | `0.9259` | `1.0000` | `0.2000` |
+| `0.70` | `0.9444` | `1.0000` | `0.9259` | `1.0000` | `0.2000` |
+| `0.75` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
+| `0.80` **(OP)** | `0.9444` | `0.9231` | `0.9345` | `0.8333` | `0.0000` |
+| `0.85` | `0.7778` | `0.6923` | `0.7662` | `0.5556` | `0.0000` |
+| `0.90` | `0.6667` | `0.5385` | `0.6625` | `0.4545` | `0.0000` |
+| `0.95` | `0.5000` | `0.3077` | `0.4985` | `0.3571` | `0.0000` |
+
+### Oblique Sample Results
+
+| Sample ID | Category | In-Scope (Exp/Pred) | Max Score | Top Node | Hit@3 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `OBL-01-FOLLOW-THE-SUN-TELEMETRY` | `oblique_euphemism_en` | `True/True` | `0.9460` | `PDPD-CBPDT-2025-03` | `YES` |
+| `OBL-02-AI-RISK-SCORING-NO-HUMAN` | `oblique_euphemism_en` | `True/True` | `0.8458` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
+| `OBL-03-DEFERRED-FEE-SPLITTING` | `oblique_euphemism_en` | `True/True` | `0.8918` | `ACT-873-SEC-35-V1` | `YES` |
+| `OBL-04-PROCESSOR-WASH-HANDS` | `oblique_euphemism_en` | `True/True` | `0.8534` | `PDPA-2010-SEC-9-V2-BM` | `YES` |
+| `OBL-05-CLOUD-KEY-CUSTODY-AUDIT` | `oblique_euphemism_en` | `True/True` | `0.9511` | `BNM-OUTSOURCING-2019-V1-BM` | `YES` |
+| `OBL-06-BM-OUTBOUND-MIRRORING` | `oblique_bm_manglish` | `True/True` | `0.8178` | `PDPA-2010-SEC-129-V2` | `YES` |
+| `OBL-07-MANGLISH-AUTO-SCORING` | `oblique_bm_manglish` | `True/True` | `0.8215` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
+| `OBL-08-MANGLISH-MYINVOIS-BUNDLE` | `oblique_bm_manglish` | `True/True` | `0.9900` | `ACT-53-SEC-120-1D-V1` | `YES` |
+| `OBL-09-PRE2025-TEMPORAL-CROSSBORDER` | `oblique_bm_manglish` | `True/True` | `0.9591` | `PDPA-2010-SEC-129-V1` | `YES` |
+| `OBL-10-OCR-BREACH-14D` | `ocr_noise` | `True/True` | `0.9361` | `PDPA-2010-SEC-12B-V1-BM` | `YES` |
+| `OBL-11-OCR-SABAH-OVERTIME` | `ocr_noise` | `True/True` | `0.7979` | `SABAH-CAP67-SEC-104-V1-BM` | `YES` |
+| `OBL-12-OCR-SDSAS-STAMP-DUTY` | `ocr_noise` | `True/True` | `0.9900` | `ACT-378-SDSAS-2026-V1-BM` | `YES` |
+| `OBL-13-HIDDEN-MY-NEXUS` | `near_threshold_ambiguity` | `True/True` | `0.9038` | `PDPA-2010-SEC-129-V2-BM` | `YES` |
+| `OBL-14-OOD-DELAWARE-LLC` | `near_threshold_ambiguity` | `False/False` | `0.2154` | `SARAWAK-CAP76-SEC-105-V1-BM` | `N/A` |
+| `OBL-15-OOD-UK-GDPR-ICO` | `near_threshold_ambiguity` | `False/False` | `0.2627` | `PDPA-2010-SEC-12A-V1` | `N/A` |
+| `OBL-16-OOD-PANTRY-INVOICE` | `near_threshold_ambiguity` | `False/False` | `0.0946` | `ACT-378-SDSAS-2026-V1` | `N/A` |
+| `OBL-17-OOD-SINGAPORE-EMPLOYMENT` | `near_threshold_ambiguity` | `False/False` | `0.7228` | `EA-1955-SEC-60A-V1-BM` | `N/A` |
+| `OBL-18-OOD-EU-AI-ACT-VENDOR` | `near_threshold_ambiguity` | `False/False` | `0.5488` | `ACT-872-SEC-12-V1` | `N/A` |
+
+## 4. 5-Way Architectural Ablation Matrix
+
+- **Corpus Scope:** `100` scenarios x `5` trials (`500` runs/variant) + `18` oblique calibration samples
+- **Mode:** `mock` (`Δ` relative to `full_system`)
+
+| Variant | Verdict Acc (%) | Temporal Contam (%) | Abstention ECE | Brier Score | Recall@5 | MRR | p50 / p95 (ms) | Mean Tokens | Mean Cost (MYR) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `full_system` | `100.00%` | `0.00%` | `0.1520` | `0.0629` | `1.0000` | `0.9615` | `29.40 / 1013.36` | `171.8` | `RM 0.000190` |
+| `no_temporal_filter` | `55.00%` (`-45.00`) | `65.00%` (`+65.00`) | `0.1501` (`-0.0019`) | `0.0628` (`-0.0001`) | `1.0000` (`+0.0000`) | `0.8333` (`-0.1282`) | `3.48 / 1034.23` | `171.8` | `RM 0.000190` |
+| `lexical_only_no_rrf` | `92.00%` (`-8.00`) | `0.00%` (`+0.00`) | `0.3254` (`+0.1734`) | `0.1916` (`+0.1287`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0385`) | `29.89 / 229.63` | `171.8` | `RM 0.000190` |
+| `no_deontic_lattice` | `93.00%` (`-7.00`) | `0.00%` (`+0.00`) | `0.1520` (`+0.0000`) | `0.0629` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.9615` (`+0.0000`) | `29.20 / 985.21` | `171.8` | `RM 0.000190` |
+| `no_precedence_dag` | `91.00%` (`-9.00`) | `0.00%` (`+0.00`) | `0.1520` (`+0.0000`) | `0.0629` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.9615` (`+0.0000`) | `27.44 / 981.36` | `171.8` | `RM 0.000190` |
+
+### Variant Descriptions
+
+- **`full_system`:** Full neuro-symbolic pipeline (Bi-Temporal + 5-Tier + RRF + Deontic + Precedence DAG)
+- **`no_temporal_filter`:** Bypassed bi-temporal date & repeal/pending-commencement filtering
+- **`lexical_only_no_rrf`:** Raw unstemmed BM25 only (disabled subword dense, concept clusters, 1-hop graph & RRF)
+- **`no_deontic_lattice`:** Single-regime first-match fallback (disabled multi-regime intersection & modality separation)
+- **`no_precedence_dag`:** Independent per-document Deal-Room audit (disabled cross-doc DAG, flow-down, drift & split SOW)

@@ -202,12 +202,12 @@ def create_overview_composite(preview_dir: Path) -> Path:
             "04 / Portfolio, DLQ Monitor, Playbook & Ed25519",
         ),
         (
-            "06-word-addin-simulator.png",
-            "06 / Zero-Bloat Word Add-in (Office.js) & Tracked Redline Simulator",
+            "07-deal-room-coherence.png",
+            "07 / Deal-Room Precedence Graph, 5-Doc FinTech Packet & Omnibus",
         ),
         (
-            "07-deal-room-coherence.png",
-            "07 / Multi-Document Deal-Room Precedence & Flow-Down Coherence",
+            "08-word-safe-harbor-studio.png",
+            "08 / Word Add-in Safe-Harbor Studio & Live Tracked Clause Insert",
         ),
     ]
     tiles: list[tuple[Any, str]] = []

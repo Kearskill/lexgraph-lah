@@ -14,15 +14,19 @@ Recursively scans single contracts, directories, or multi-document Deal-Room pac
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 from datetime import date
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, Field
-
+from lexgraph_lah.cli.junit import build_junit_xml
+from lexgraph_lah.cli.sarif import (
+    CLIAuditFinding,
+    build_sarif_210_log,
+    filter_baseline_findings,
+    load_baseline_fingerprints,
+)
 from lexgraph_lah.compliance.deal_room_verifier import verify_deal_room_coherence
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.graph.deontic_solver import (
@@ -49,22 +53,7 @@ from lexgraph_lah.security.doc_firewall import scan_document_security
 
 _SUPPORTED_EXTS: frozenset[str] = frozenset({".docx", ".pdf", ".txt"})
 _FAIL_ON_CHOICES: tuple[str, ...] = ("BREACH", "WARNING", "NONE")
-_FORMAT_CHOICES: tuple[str, ...] = ("table", "json", "markdown", "sarif")
-
-
-class CLIAuditFinding(BaseModel):
-    rule_id: str
-    category: str
-    severity: RiskSeverity
-    artifact_uri: str
-    clause_id: str = "SEC-1.0"
-    start_line: int = 1
-    deontic_modality: str = "OBLIGATION"
-    is_voluntary_guideline: bool = False
-    is_pre_commencement_advisory: bool = False
-    statutory_node_ids: list[str] = Field(default_factory=list)
-    message: str
-    recommended_redline: str = ""
+_FORMAT_CHOICES: tuple[str, ...] = ("table", "json", "markdown", "sarif", "junit")
 
 
 def _discover_target_files(raw_paths: list[str]) -> list[Path]:
@@ -105,20 +94,6 @@ def _estimate_start_line(text: str, quote: str) -> int:
     if idx == -1:
         return 1
     return text[:idx].count("\n") + 1
-
-
-def _severity_to_sarif_level(
-    finding: CLIAuditFinding,
-) -> Literal["error", "warning", "note"]:
-    if finding.is_voluntary_guideline:
-        return "note"
-    if finding.is_pre_commencement_advisory:
-        return "warning"
-    if finding.severity in {RiskSeverity.CRITICAL, RiskSeverity.HIGH}:
-        return "error"
-    if finding.severity == RiskSeverity.MEDIUM:
-        return "warning"
-    return "note"
 
 
 def _make_rule_id(statutory_nodes: list[str], fallback_label: str) -> str:
@@ -283,96 +258,6 @@ def _scan_single_file(
     return findings, scrubbed.masked_text
 
 
-def build_sarif_210_log(
-    *,
-    findings: list[CLIAuditFinding],
-    as_of_date: date,
-    territorial_scope: TerritorialScope,
-    regimes: list[str],
-) -> dict[str, Any]:
-    """Emits an OASIS SARIF 2.1.0 JSON structure suitable for GitHub Code Scanning."""
-    rules_by_id: dict[str, dict[str, Any]] = {}
-    results: list[dict[str, Any]] = []
-
-    for f in findings:
-        level = _severity_to_sarif_level(f)
-        if f.rule_id not in rules_by_id:
-            rules_by_id[f.rule_id] = {
-                "id": f.rule_id,
-                "name": f.category,
-                "shortDescription": {"text": f.category},
-                "fullDescription": {"text": f.message},
-                "defaultConfiguration": {"level": level},
-                "properties": {
-                    "tags": ["legal-compliance", "malaysia", *f.statutory_node_ids[:3]],
-                    "statutory_node_ids": f.statutory_node_ids,
-                },
-            }
-
-        results.append(
-            {
-                "ruleId": f.rule_id,
-                "level": level,
-                "message": {"text": f"[{f.clause_id}] {f.message}"},
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": {
-                                "uri": f.artifact_uri,
-                                "uriBaseId": "%SRCROOT%",
-                            },
-                            "region": {"startLine": max(1, f.start_line)},
-                        }
-                    }
-                ],
-                "partialFingerprints": {
-                    "primaryLocationLineHash": hashlib.sha256(
-                        f"{f.artifact_uri}|{f.rule_id}|{f.clause_id}".encode()
-                    ).hexdigest()[:16]
-                },
-                "properties": {
-                    "severity": f.severity.value,
-                    "clause_id": f.clause_id,
-                    "as_of_date": as_of_date.isoformat(),
-                    "territorial_scope": territorial_scope.value,
-                    "deontic_modality": f.deontic_modality,
-                    "statutory_node_ids": f.statutory_node_ids,
-                    "recommended_redline": f.recommended_redline,
-                },
-            }
-        )
-
-    return {
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "version": "2.1.0",
-        "runs": [
-            {
-                "tool": {
-                    "driver": {
-                        "name": "lexgraph-lah",
-                        "informationUri": "https://github.com/Kearskill/lexgraph-lah",
-                        "semanticVersion": "0.2.0",
-                        "rules": [rules_by_id[k] for k in sorted(rules_by_id)],
-                    }
-                },
-                "invocations": [
-                    {
-                        "executionSuccessful": True,
-                        "properties": {
-                            "as_of_date": as_of_date.isoformat(),
-                            "territorial_scope": territorial_scope.value,
-                            "regimes": regimes,
-                            "llm_tokens_used": 0,
-                            "cost_usd": 0.0,
-                        },
-                    }
-                ],
-                "results": results,
-            }
-        ],
-    }
-
-
 def _evaluate_exit_code(
     findings: list[CLIAuditFinding],
     *,
@@ -442,8 +327,10 @@ def run_cli_audit(
     territorial_scope: TerritorialScope,
     regimes: list[str],
     deal_room: bool = False,
-    output_format: Literal["table", "json", "markdown", "sarif"] = "table",
+    output_format: Literal["table", "json", "markdown", "sarif", "junit"] = "table",
     output_path: Path | None = None,
+    baseline_sarif: Path | None = None,
+    persona: str = "PRACTITIONER",
     fail_on: Literal["BREACH", "WARNING", "NONE"] = "BREACH",
     store: TemporalGraphStore | None = None,
 ) -> tuple[int, str]:
@@ -479,7 +366,7 @@ def run_cli_audit(
             )
 
     if deal_room and len(deal_room_inputs) >= 2:
-        packet = deal_room_inputs[:10]
+        packet = deal_room_inputs[:15]
         dr_report = verify_deal_room_coherence(
             DealRoomVerifyRequest(
                 packet_id="CLI-DEAL-ROOM",
@@ -508,6 +395,17 @@ def run_cli_audit(
                 )
             )
 
+    if persona.strip().upper() == "RAKYAT":
+        for f in all_findings:
+            f.persona_summary = f"[Plain Language] {f.category}: {f.recommended_redline[:180] or f.message}"
+
+    suppressed_count = 0
+    if baseline_sarif is not None:
+        base_fps = load_baseline_fingerprints(baseline_sarif)
+        all_findings, suppressed_count = filter_baseline_findings(
+            all_findings, base_fps
+        )
+
     exit_code = _evaluate_exit_code(all_findings, fail_on=fail_on)
 
     if output_format == "sarif":
@@ -517,8 +415,15 @@ def run_cli_audit(
                 as_of_date=as_of_date,
                 territorial_scope=territorial_scope,
                 regimes=regimes,
+                suppressed_count=suppressed_count,
             ),
             indent=2,
+        )
+    elif output_format == "junit":
+        rendered = build_junit_xml(
+            all_findings,
+            file_count=len(target_files),
+            as_of_date=as_of_date,
         )
     elif output_format == "json":
         rendered = json.dumps(
@@ -527,6 +432,8 @@ def run_cli_audit(
                 "as_of_date": as_of_date.isoformat(),
                 "territorial_scope": territorial_scope.value,
                 "regimes": regimes,
+                "persona": persona.strip().upper(),
+                "baseline_suppressed_count": suppressed_count,
                 "fail_on": fail_on,
                 "exit_code": exit_code,
                 "llm_tokens": 0,
@@ -555,7 +462,7 @@ def run_cli_audit(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="lexgraph-lah audit",
-        description="Zero-server Contract-as-Code compliance scanner with OASIS SARIF 2.1.0 output ($0.00 USD).",
+        description="Zero-server Contract-as-Code compliance scanner with OASIS SARIF 2.1.0 & JUnit output ($0.00 USD).",
     )
     parser.add_argument(
         "paths",
@@ -584,11 +491,24 @@ def main(argv: list[str] | None = None) -> int:
         help="Also run cross-document Deal-Room Precedence & Flow-Down Coherence checks across scanned files.",
     )
     parser.add_argument(
+        "--baseline-sarif",
+        dest="baseline_sarif",
+        type=Path,
+        default=None,
+        help="Optional prior SARIF 2.1.0 baseline file to suppress pre-existing findings.",
+    )
+    parser.add_argument(
+        "--persona",
+        choices=("practitioner", "rakyat"),
+        default="practitioner",
+        help="Explanation voice persona (practitioner | rakyat).",
+    )
+    parser.add_argument(
         "--format",
         dest="output_format",
         choices=_FORMAT_CHOICES,
         default="table",
-        help="Output format (table | json | markdown | sarif).",
+        help="Output format (table | json | markdown | sarif | junit).",
     )
     parser.add_argument(
         "--output",
@@ -619,6 +539,8 @@ def main(argv: list[str] | None = None) -> int:
         deal_room=bool(args.deal_room),
         output_format=args.output_format,
         output_path=args.output,
+        baseline_sarif=args.baseline_sarif,
+        persona=args.persona,
         fail_on=args.fail_on,
     )
     if args.output is None:

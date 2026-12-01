@@ -112,6 +112,7 @@ def test_deal_room_verifier_catches_all_4_conflicts_with_pii_vault_zero_tokens()
         "CROSS_CONTRACT_FLOWDOWN_GAP",
         "DEFINED_TERM_DRIFT",
         "SPLIT_CONSIDERATION_FISCAL_TRAP",
+        "TERRITORIAL_JURISDICTION_SPLIT",
     }
     assert any(c.remediation_en and c.remediation_bm for c in report.conflicts)
     assert len(report.precedence_edges) >= 3
@@ -191,6 +192,7 @@ async def test_deal_room_rest_json_multipart_and_mcp_tool_16(
             "CROSS_CONTRACT_FLOWDOWN_GAP",
             "DEFINED_TERM_DRIFT",
             "SPLIT_CONSIDERATION_FISCAL_TRAP",
+            "TERRITORIAL_JURISDICTION_SPLIT",
         }
 
         # 4. Multipart `.docx` + `.txt` upload via auditor
@@ -254,7 +256,7 @@ async def test_deal_room_rest_json_multipart_and_mcp_tool_16(
         )
         assert r_single.status_code == 422
 
-        # 6. MCP tools/list returns 16 tools including verify_deal_room_coherence
+        # 6. MCP tools/list returns 18 tools including verify_deal_room_coherence
         r_list = await client.post(
             "/mcp",
             headers={"X-API-Key": auditor_key},
@@ -262,7 +264,7 @@ async def test_deal_room_rest_json_multipart_and_mcp_tool_16(
         )
         assert r_list.status_code == 200
         tools = r_list.json()["result"]["tools"]
-        assert len(tools) == 16
+        assert len(tools) == 18
         assert "verify_deal_room_coherence" in {t["name"] for t in tools}
 
         # 7. MCP tools/call executes verify_deal_room_coherence cleanly at 0 tokens
@@ -287,7 +289,7 @@ async def test_deal_room_rest_json_multipart_and_mcp_tool_16(
         mcp_out = r_call.json()["result"]["structuredContent"]
         assert mcp_out["is_coherent"] is False
         assert mcp_out["telemetry"]["total_tokens"] == 0
-        assert len(mcp_out["conflicts"]) == 4
+        assert len(mcp_out["conflicts"]) == 5
 
 
 def test_act877_cross_border_insolvency_bitemporal_and_cypher() -> None:

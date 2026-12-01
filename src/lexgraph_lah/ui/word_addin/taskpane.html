@@ -98,6 +98,11 @@
         <span class="tp-tele-pill mono">FinOps: <strong id="tpFinOpsMyr">RM 0.0000</strong></span>
         <span class="tp-tele-pill mono">Sig: <strong id="tpAttestationHash">PENDING</strong></span>
       </div>
+
+      <div class="tp-mode-tabs" role="tablist" aria-label="Taskpane Mode Tabs">
+        <button id="tpTabFindingsBtn" type="button" class="tp-mode-tab is-active" role="tab" aria-selected="true" onclick="tpSwitchTab('findings')">Audit Findings</button>
+        <button id="tpTabSafeHarborBtn" type="button" class="tp-mode-tab" role="tab" aria-selected="false" onclick="tpSwitchTab('safeharbor')">Safe-Harbor Studio</button>
+      </div>
     </section>
 
     <main id="tpFindingsList" class="tp-findings" aria-live="polite">
@@ -106,6 +111,28 @@
         <div class="tp-empty-sub">Audits execute point-in-time Malaysian statutes, Act 388 s. 63 BM/EN crosswalks, and AES-256-GCM PII scrubbing.</div>
       </div>
     </main>
+
+    <section id="tpSafeHarborPanel" class="tp-findings hidden" aria-label="Malaysian Statutory Safe-Harbor Studio">
+      <div class="tp-sh-filter-row">
+        <label class="tp-label" for="tpSafeHarborRegimeFilter">Regime</label>
+        <select id="tpSafeHarborRegimeFilter" class="tp-select" onchange="tpRenderSafeHarborClauses()">
+          <option value="ALL">All Malaysian Regimes</option>
+          <option value="ACT_709">PDPA Act 709 / s. 129</option>
+          <option value="ACT_854">CSA Act 854 / NACSA</option>
+          <option value="BNM_RMIT">BNM RMiT / Outsourcing</option>
+          <option value="ACT_877">Insolvency Act 877</option>
+          <option value="ACT_694">MACC Act 694 s. 17A</option>
+          <option value="ACT_712">Competition Act 712</option>
+          <option value="ACT_758">FSA Act 758 s. 133</option>
+          <option value="ACT_599">CPA Act 599 Part IIIA</option>
+          <option value="ACT_378">Stamp Act 378 / SDSAS</option>
+          <option value="ACT_53">MyInvois Act 53 s. 82C</option>
+        </select>
+      </div>
+      <div id="tpSafeHarborList" class="tp-sh-list">
+        <div class="tp-empty-state"><div class="tp-empty-sub">Loading safe-harbor clauses...</div></div>
+      </div>
+    </section>
 
     <div id="tpToast" class="tp-toast hidden mono" role="status"></div>
   </div>

@@ -51,6 +51,7 @@ PUBLIC_EXEMPT_GET_PATHS: set[str] = {
     "/word-addin/manifest.xml",
     "/word-addin/taskpane",
     "/word-addin/simulator",
+    "/api/v1/word-addin/safe-harbor-clauses",
 }
 
 PUBLIC_EXEMPT_GET_PREFIXES: tuple[str, ...] = ("/word-addin/assets/",)

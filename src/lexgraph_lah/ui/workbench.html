@@ -31,7 +31,7 @@
           </svg>
         </span>
         <span class="brand-wordmark">lexgraph-lah</span>
-        <span class="brand-env">v0.2.0 &middot; MY</span>
+        <span class="brand-env">v1.0.0 &middot; MY</span>
       </div>
 
       <div class="topbar-controls">
@@ -106,6 +106,12 @@
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" />
               </svg>
               <span>Contract &amp; Redline Audit</span>
+            </button>
+            <button type="button" class="nav-item" data-view="dealroom" onclick="switchView('dealroom')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="8" rx="1.5" /><rect x="8" y="13" width="8" height="8" rx="1.5" /><line x1="7" y1="11" x2="12" y2="13" /><line x1="17" y1="11" x2="12" y2="13" />
+              </svg>
+              <span>Deal-Room Coherence</span>
             </button>
             <button type="button" class="nav-item" data-view="graph" onclick="switchView('graph')">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -253,7 +259,7 @@
             <div class="segmented-control" role="tablist" aria-label="Contract Audit Submode">
               <button id="subTabAuditBtn" type="button" class="seg-btn is-active" role="tab" aria-selected="true" onclick="switchAuditSubTab('audit')">Compliance Audit</button>
               <button id="subTabNegotiationBtn" type="button" class="seg-btn" role="tab" aria-selected="false" onclick="switchAuditSubTab('negotiation')">Counterparty .docx Critic</button>
-              <button id="subTabDealRoomBtn" type="button" class="seg-btn" role="tab" aria-selected="false" onclick="switchAuditSubTab('dealroom')">Deal-Room Packet Verifier</button>
+              <button id="subTabDealRoomBtn" type="button" class="seg-btn" role="tab" aria-selected="false" onclick="switchView('dealroom')">Deal-Room Packet Verifier</button>
             </div>
           </div>
 
@@ -609,28 +615,26 @@
               </div>
             </div>
           </div>
+        </section>
 
-          <!-- Sub-panel C: Multi-Document Deal-Room Coherence Engine -->
-          <div id="dealRoomSubPanel" class="hidden" style="flex-direction:column;gap:var(--space-4);">
-            <div class="panel">
-              <div class="panel-header">
-                <div>
-                  <h2 class="panel-title">Multi-Document Deal-Room Precedence &amp; Flow-Down Coherence</h2>
-                  <p class="panel-sub">Zero-token cross-document verification across MSA, DPA, SLA Schedule, Sub-Processor Flow-Down &amp; SOW Pricing ($0.00 USD / 0 tokens).</p>
-                </div>
-                <div class="btn-toolbar">
-                  <button id="loadSampleDealRoomBtn" type="button" class="btn btn-secondary btn-sm" onclick="loadSampleDealRoomPacket()">Load Sample 4-Doc Malaysian Cloud Deal Packet</button>
-                  <button id="runDealRoomVerifyBtn" type="button" class="btn btn-primary btn-sm" onclick="runDealRoomVerification()">Verify Deal-Room Coherence</button>
-                </div>
-              </div>
-
-              <div class="field">
-                <label for="dealRoomJsonInput" class="field-label">Deal-Room Packet Documents (JSON Array or Sample 4-Doc Packet)</label>
-                <textarea id="dealRoomJsonInput" rows="5" class="textarea mono" style="font-size:var(--text-xs);"></textarea>
-              </div>
-              <div id="dealRoomReceiptBox" class="subpanel hidden mono caption-text"></div>
+        <!-- ================================================================
+             WORKSPACE 1B: MULTI-DOCUMENT DEAL-ROOM COHERENCE & OMNIBUS
+             ================================================================ -->
+        <section id="view-dealroom" class="workspace-view" aria-labelledby="wsDealRoomHeading">
+          <div class="workspace-header">
+            <div>
+              <h1 id="wsDealRoomHeading" class="workspace-title">Multi-Document Deal-Room Coherence &amp; Omnibus</h1>
+              <p class="workspace-subtitle">Zero-token cross-document precedence DAG, Minimal Unsatisfiable Conflict Core witnesses, and Bilingual OOXML Omnibus Addendum synthesis ($0.00 USD / 0 tokens).</p>
             </div>
+            <div class="btn-toolbar">
+              <button id="loadSampleDealRoomBtn" type="button" class="btn btn-secondary btn-sm" onclick="loadSampleDealRoomPacket('cloud4')">Load 4-Doc Cloud Packet</button>
+              <button id="loadFintech5DealRoomBtn" type="button" class="btn btn-secondary btn-sm" onclick="loadSampleDealRoomPacket('fintech5')">Load 5-Doc FinTech Packet</button>
+              <button id="runDealRoomVerifyBtn" type="button" class="btn btn-primary btn-sm" onclick="runDealRoomVerification()">Verify Deal-Room Coherence</button>
+              <button id="compileOmnibusAddendumBtn" type="button" class="btn btn-secondary btn-sm" onclick="compileOmnibusAddendum()" disabled>Compile Bilingual Omnibus .docx</button>
+            </div>
+          </div>
 
+          <div id="dealRoomSubPanel" style="display:flex;flex-direction:column;gap:var(--space-4);">
             <div class="grid-4" id="dealRoomKpis">
               <div class="kpi-card"><div class="kpi-label">Documents Verified</div><div id="drDocCount" class="kpi-value">0</div></div>
               <div class="kpi-card"><div class="kpi-label">Precedence / Flow-Down</div><div id="drEdgeCount" class="kpi-value">0</div></div>
@@ -638,10 +642,22 @@
               <div class="kpi-card"><div class="kpi-label">Packet Overall Risk</div><div id="drOverallRisk" class="kpi-value">READY</div></div>
             </div>
 
+            <div class="panel" id="dealRoomGraphPanel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Deal-Room Precedence &amp; Conflict Graph</h2>
+                  <p class="panel-sub">Interactive Cytoscape DAG showing document hierarchy, amendment supersession, flow-down links, and MUS conflict edges.</p>
+                </div>
+                <span id="drCoherentBadge" class="status-badge status-neutral">READY</span>
+              </div>
+              <div id="dealRoomGraphCanvas" style="height:260px;width:100%;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background-color:var(--surface-elevated);"></div>
+              <div id="dealRoomReceiptBox" class="subpanel hidden mono caption-text" style="margin-top:var(--space-2);"></div>
+            </div>
+
             <div class="panel">
               <div class="panel-header">
                 <h2 class="panel-title">Cross-Document Precedence &amp; Flow-Down DAG Matrix</h2>
-                <span id="drCoherentBadge" class="status-badge status-neutral">READY</span>
+                <span class="mono caption-text">AMENDS_SUPERSEDES &middot; FLOWS_DOWN_TO &middot; TAKES_PRECEDENCE_OVER</span>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
@@ -655,7 +671,7 @@
                     </tr>
                   </thead>
                   <tbody id="dealRoomMatrixBody">
-                    <tr><td colspan="5" class="muted-text">Load the 4-document Malaysian Cloud Deal Packet or paste packet JSON and click Verify Deal-Room Coherence.</td></tr>
+                    <tr><td colspan="5" class="muted-text">Load the 4-Doc Cloud or 5-Doc FinTech Deal Packet and click Verify Deal-Room Coherence.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -663,11 +679,18 @@
 
             <div class="panel">
               <div class="panel-header">
-                <h2 class="panel-title">Detected Deal-Room Coherence Conflicts &amp; Bilingual Remediations</h2>
-                <span class="caption-text">PRECEDENCE_INVERSION &middot; CROSS_CONTRACT_FLOWDOWN_GAP &middot; DEFINED_TERM_DRIFT &middot; SPLIT_CONSIDERATION_FISCAL_TRAP</span>
+                <h2 class="panel-title">Minimal Unsatisfiable Conflict Witnesses &amp; Bilingual Remediations</h2>
+                <span class="caption-text">PRECEDENCE_INVERSION &middot; CROSS_CONTRACT_FLOWDOWN_GAP &middot; DEFINED_TERM_DRIFT &middot; SPLIT_CONSIDERATION_FISCAL_TRAP &middot; TERRITORIAL_JURISDICTION_SPLIT</span>
               </div>
               <div id="dealRoomConflictsContainer" style="display:flex;flex-direction:column;gap:var(--space-3);">
                 <div class="muted-text">No conflicts evaluated yet.</div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="field">
+                <label for="dealRoomJsonInput" class="field-label">Deal-Room Packet JSON Payload (2&ndash;15 Linked Instruments)</label>
+                <textarea id="dealRoomJsonInput" rows="5" class="textarea mono" style="font-size:var(--text-xs);"></textarea>
               </div>
             </div>
           </div>

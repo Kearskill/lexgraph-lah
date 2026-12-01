@@ -887,4 +887,473 @@ def evaluate_fiscal_aige_clauses(
                 )
                 fired_rules.add("ACT877-S21-CREDITOR-FLOOR")
 
+            if (
+                m.get("insolvency_individual_stay_violation")
+                and "ACT877-S3-INDIVIDUAL-CARVEOUT" not in fired_rules
+            ):
+                v_ids = _act877_ids(["ACT-877-SEC-3-INDIVIDUAL-V1", "ACT-877-SEC-3-V1"])
+                findings.append(
+                    ClauseAudit(
+                        clause_id=cnode.clause_id,
+                        category="Cross-Border Insolvency Act 2026 Individual Carve-Out Violation",
+                        exact_quote=cnode.text,
+                        severity=(
+                            RiskSeverity.MEDIUM
+                            if is_pending_877
+                            else RiskSeverity.CRITICAL
+                        ),
+                        rationale=(
+                            (
+                                "[PRE-COMMENCEMENT ADVISORY — Gazetted 2026-01-30, commences 2026-08-28 via P.U. (B) 311/2026]: "
+                                if is_pending_877
+                                else ""
+                            )
+                            + "Section 3 of Cross-Border Insolvency Act 2026 [Act 877] excludes natural-person "
+                            "individuals from cross-border foreign insolvency stays and moratoria."
+                        ),
+                        recommended_redline=(
+                            "No foreign cross-border insolvency proceeding under Act 877 shall impose a stay "
+                            "or moratorium against a natural-person individual excluded under Section 3. | "
+                            "BM: Tiada prosiding insolvensi rentas sempadan boleh mengenakan penggantungan "
+                            "terhadap individu yang dikecualikan di bawah Seksyen 3 Akta 877."
+                        ),
+                        violated_statute_ids=v_ids,
+                        source_span_ids=_span_ids(store, v_ids),
+                        deontic_modality=(
+                            "PRE_COMMENCEMENT_ADVISORY"
+                            if is_pending_877
+                            else "PROHIBITION"
+                        ),
+                        is_pre_commencement_advisory=is_pending_877,
+                    )
+                )
+                fired_rules.add("ACT877-S3-INDIVIDUAL-CARVEOUT")
+
+    _evaluate_macc_694(
+        ordered_clauses=ordered_clauses,
+        regimes=regimes,
+        as_of_date=as_of_date,
+        active_ids=active_ids,
+        store=store,
+        findings=findings,
+        fired_rules=fired_rules,
+    )
+    _evaluate_competition_712(
+        ordered_clauses=ordered_clauses,
+        regimes=regimes,
+        as_of_date=as_of_date,
+        active_ids=active_ids,
+        store=store,
+        findings=findings,
+        fired_rules=fired_rules,
+    )
+    _evaluate_fsa_758(
+        ordered_clauses=ordered_clauses,
+        regimes=regimes,
+        as_of_date=as_of_date,
+        active_ids=active_ids,
+        store=store,
+        findings=findings,
+        fired_rules=fired_rules,
+    )
+    _evaluate_cpa_599(
+        ordered_clauses=ordered_clauses,
+        regimes=regimes,
+        as_of_date=as_of_date,
+        active_ids=active_ids,
+        store=store,
+        findings=findings,
+        fired_rules=fired_rules,
+    )
+
     return findings
+
+
+def _evaluate_macc_694(
+    *,
+    ordered_clauses: list[ContractClauseNode],
+    regimes: set[str],
+    as_of_date: date,
+    active_ids: set[str],
+    store: TemporalGraphStore,
+    findings: list[ClauseAudit],
+    fired_rules: set[str],
+) -> None:
+    if "ACT_694" not in regimes or as_of_date < date(2020, 6, 1) or not ordered_clauses:
+        return
+    for cnode in ordered_clauses:
+        if (
+            cnode.extracted_metrics.get("macc_s17a_exclusion_or_waiver")
+            and "ACT694-S17A-WAIVER" not in fired_rules
+        ):
+            v_ids = _active_filter(
+                active_ids, ["ACT-694-SEC-17A-1-V1", "ACT-694-SEC-17A-2-V1"]
+            )
+            findings.append(
+                ClauseAudit(
+                    clause_id=cnode.clause_id,
+                    category="MACC Act 2009 s. 17A Corporate Liability Waiver",
+                    exact_quote=cnode.text,
+                    severity=RiskSeverity.CRITICAL,
+                    rationale=(
+                        "Strict corporate liability under MACC Act 2009 [Act 694] s. 17A(1) & (2) "
+                        "(minimum RM1,000,000 or 10x gratification and/or 20 years imprisonment) "
+                        "cannot be waived or disclaimed for associated persons."
+                    ),
+                    recommended_redline=(
+                        "Parties shall strictly comply with MACC Act 2009 [Act 694] s. 17A across all "
+                        "associated persons without exclusion or limitation. | BM: Pihak-pihak hendaklah "
+                        "mematuhi Seksyen 17A Akta SPRM 2009 [Akta 694] tanpa sebarang pengecualian."
+                    ),
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="PROHIBITION",
+                )
+            )
+            fired_rules.add("ACT694-S17A-WAIVER")
+
+    anchor = next(
+        (c for c in ordered_clauses if c.extracted_metrics.get("abac_context_present")),
+        ordered_clauses[0],
+    )
+    has_assoc = any(
+        bool(c.extracted_metrics.get("macc_associated_persons_warranty"))
+        for c in ordered_clauses
+    )
+    has_trust = any(
+        bool(c.extracted_metrics.get("macc_trust_audit_covenant"))
+        for c in ordered_clauses
+    )
+    has_flowdown = any(
+        bool(c.extracted_metrics.get("macc_subcontractor_flowdown"))
+        for c in ordered_clauses
+    )
+    has_term = any(
+        bool(c.extracted_metrics.get("macc_corruption_termination_trigger"))
+        for c in ordered_clauses
+    )
+
+    missing_specs = (
+        (
+            not has_assoc,
+            "ACT694-S17A-ASSOC-MISSING",
+            "MACC Act 2009 s. 17A Missing Associated Persons Anti-Bribery Warranty",
+            ["ACT-694-SEC-17A-1-V1", "ACT-694-SEC-17A-6-V1"],
+            "Contract omits anti-bribery/gratification warranty expressly covering all 'associated persons' under Act 694 s. 17A(1) & (6).",
+            "Each Party warrants that neither it nor any associated person (director, employee, agent, or sub-contractor) has offered or given gratification contrary to MACC Act 2009 s. 17A.",
+        ),
+        (
+            not has_trust,
+            "ACT694-TRUST-AUDIT-MISSING",
+            "MACC Act 2009 PMD T.R.U.S.T. Missing Audit & Compliance Certification Covenant",
+            ["ACT-694-SEC-17A-4-V1", "PMD-TRUST-GUIDELINES-2018"],
+            "Contract omits PMD T.R.U.S.T. Guidelines audit access and periodic compliance certification covenants needed to sustain the s. 17A(4) adequate procedures defence.",
+            "Vendor shall maintain adequate procedures aligned with PMD T.R.U.S.T. Guidelines, deliver annual anti-bribery compliance certifications, and permit compliance audits.",
+        ),
+        (
+            not has_flowdown,
+            "ACT694-FLOWDOWN-MISSING",
+            "MACC Act 2009 s. 17A(6) Missing Sub-Contractor Anti-Bribery Flow-Down",
+            ["ACT-694-SEC-17A-6-V1", "ACT-694-SEC-17A-4-V1"],
+            "Contract omits mandatory anti-bribery flow-down binding sub-contractors and agents who qualify as associated persons under Act 694 s. 17A(6).",
+            "Vendor shall flow down equivalent Act 694 s. 17A anti-corruption covenants and audit obligations in writing to every sub-contractor, agent, and intermediary.",
+        ),
+        (
+            not has_term,
+            "ACT694-TERM-MISSING",
+            "MACC Act 2009 s. 17A Missing Immediate Corruption Termination Trigger",
+            ["ACT-694-SEC-17A-4-V1", "ACT-694-SEC-17A-2-V1"],
+            "Contract lacks an immediate statutory termination trigger upon reasonable suspicion or commission of a corruption offence under Act 694 s. 17A.",
+            "Innocent Party may terminate this Agreement immediately without liability upon breach of any Act 694 anti-bribery warranty.",
+        ),
+    )
+    for should_fire, rule_id, category, node_cands, rationale, redline in missing_specs:
+        if should_fire and rule_id not in fired_rules:
+            v_ids = _active_filter(active_ids, node_cands)
+            findings.append(
+                ClauseAudit(
+                    clause_id=anchor.clause_id,
+                    category=category,
+                    exact_quote=anchor.text,
+                    severity=RiskSeverity.HIGH,
+                    rationale=rationale,
+                    recommended_redline=redline,
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="OBLIGATION",
+                )
+            )
+            fired_rules.add(rule_id)
+
+
+def _evaluate_competition_712(
+    *,
+    ordered_clauses: list[ContractClauseNode],
+    regimes: set[str],
+    as_of_date: date,
+    active_ids: set[str],
+    store: TemporalGraphStore,
+    findings: list[ClauseAudit],
+    fired_rules: set[str],
+) -> None:
+    if "ACT_712" not in regimes or as_of_date < date(2012, 1, 1):
+        return
+    for cnode in ordered_clauses:
+        m = cnode.extracted_metrics
+        if m.get("competition_rpm_clause") and "ACT712-S4-1-RPM" not in fired_rules:
+            v_ids = _active_filter(
+                active_ids, ["ACT-712-SEC-4-1-V1", "ACT-712-SEC-40-V1"]
+            )
+            findings.append(
+                ClauseAudit(
+                    clause_id=cnode.clause_id,
+                    category="Competition Act 2010 s. 4(1) Hardcoded Resale Price Maintenance (RPM)",
+                    exact_quote=cnode.text,
+                    severity=RiskSeverity.HIGH,
+                    rationale=(
+                        "Hardcoded minimum or fixed resale price maintenance violates Competition Act 2010 "
+                        "[Act 712] s. 4(1) and exposes parties to MyCC fines up to 10% of worldwide turnover (s. 40)."
+                    ),
+                    recommended_redline=(
+                        "Reseller shall remain independently free to determine its own resale prices; "
+                        "any price lists issued by Supplier are strictly non-binding recommendations."
+                    ),
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="PROHIBITION",
+                )
+            )
+            fired_rules.add("ACT712-S4-1-RPM")
+
+        if (
+            m.get("competition_market_sharing_or_non_poach")
+            and "ACT712-S4-2-CARTEL" not in fired_rules
+        ):
+            v_ids = _active_filter(
+                active_ids, ["ACT-712-SEC-4-2-V1", "ACT-712-SEC-40-V1"]
+            )
+            findings.append(
+                ClauseAudit(
+                    clause_id=cnode.clause_id,
+                    category="Competition Act 2010 s. 4(2) Market Sharing / Non-Poaching Cartel",
+                    exact_quote=cnode.text,
+                    severity=RiskSeverity.CRITICAL,
+                    rationale=(
+                        "Horizontal market/territorial allocation or non-poaching restraints are deemed "
+                        "per-se anti-competitive under Competition Act 2010 [Act 712] s. 4(2)."
+                    ),
+                    recommended_redline=(
+                        "Remove all horizontal customer allocation, territorial market-sharing, and "
+                        "no-poach restraints contrary to Competition Act 2010 [Act 712] s. 4(2)."
+                    ),
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="PROHIBITION",
+                )
+            )
+            fired_rules.add("ACT712-S4-2-CARTEL")
+
+        if (
+            m.get("competition_bid_rigging_clause")
+            and "ACT712-S4-2-BIDRIG" not in fired_rules
+        ):
+            cands = ["ACT-712-SEC-4-2-V1", "ACT-712-SEC-40-V1"]
+            if "ACT_882" in regimes or "ACT-882-ACT" in active_ids:
+                cands.append("ACT-882-ACT")
+            v_ids = _active_filter(active_ids, cands)
+            findings.append(
+                ClauseAudit(
+                    clause_id=cnode.clause_id,
+                    category="Competition Act 2010 s. 4(2) Tender Bid-Rigging & Collusion",
+                    exact_quote=cnode.text,
+                    severity=RiskSeverity.CRITICAL,
+                    rationale=(
+                        "Coordinating tender bids, cover bidding, or price collusion constitutes deemed "
+                        "bid-rigging under Competition Act 2010 [Act 712] s. 4(2), cross-linked with "
+                        "Government Procurement Act 2026 [Act 882]."
+                    ),
+                    recommended_redline=(
+                        "All tender and procurement bids shall be formulated strictly independently "
+                        "without bid coordination, cover bidding, or price exchange (Act 712 s. 4(2))."
+                    ),
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="PROHIBITION",
+                )
+            )
+            fired_rules.add("ACT712-S4-2-BIDRIG")
+
+        if (
+            m.get("competition_unlawful_tying_exclusivity")
+            and "ACT712-S10-2-TYING" not in fired_rules
+        ):
+            v_ids = _active_filter(
+                active_ids, ["ACT-712-SEC-10-2-V1", "ACT-712-SEC-10-1-V1"]
+            )
+            findings.append(
+                ClauseAudit(
+                    clause_id=cnode.clause_id,
+                    category="Competition Act 2010 s. 10(2) Unlawful Tying & Foreclosure Exclusivity",
+                    exact_quote=cnode.text,
+                    severity=RiskSeverity.HIGH,
+                    rationale=(
+                        "Conditioning contract execution on unrelated supplementary obligations (tying) "
+                        "or exclusionary lock-in risks abuse of dominant position under Act 712 s. 10(2)."
+                    ),
+                    recommended_redline=(
+                        "Remove mandatory unrelated bundling and exclusionary tie-in covenants; customer "
+                        "remains free to procure unrelated goods or services independently."
+                    ),
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="PROHIBITION",
+                )
+            )
+            fired_rules.add("ACT712-S10-2-TYING")
+
+
+def _evaluate_fsa_758(
+    *,
+    ordered_clauses: list[ContractClauseNode],
+    regimes: set[str],
+    as_of_date: date,
+    active_ids: set[str],
+    store: TemporalGraphStore,
+    findings: list[ClauseAudit],
+    fired_rules: set[str],
+) -> None:
+    if "ACT_758" not in regimes or as_of_date < date(2013, 6, 30):
+        return
+    for cnode in ordered_clauses:
+        if (
+            cnode.extracted_metrics.get("fsa_unauthorized_customer_disclosure")
+            and "ACT758-S133-SECRECY" not in fired_rules
+        ):
+            v_ids = _active_filter(
+                active_ids,
+                ["ACT-758-SEC-133-1-V1", "ACT-758-SEC-133-4-V1", "ACT-758-SCH-14-V1"],
+            )
+            findings.append(
+                ClauseAudit(
+                    clause_id=cnode.clause_id,
+                    category="Financial Services Act 2013 s. 133 Banking Secrecy Breach",
+                    exact_quote=cnode.text,
+                    severity=RiskSeverity.CRITICAL,
+                    rationale=(
+                        "Authorizing cloud/outsourced disclosure of customer account documents outside "
+                        "Schedule 14 or written Bank Negara Malaysia consent contravenes Act 758 s. 133(1), "
+                        "carrying criminal liability up to 5 years imprisonment and/or RM10,000,000 fine (s. 133(4))."
+                    ),
+                    recommended_redline=(
+                        "Vendor and sub-processors shall maintain strict banking secrecy under Act 758 "
+                        "s. 133 & s. 136, limiting access strictly to Schedule 14 permitted outsourcing "
+                        "subject to BNM policy compliance and written secrecy undertakings. | "
+                        "BM: Penyedia dan subpemproses hendaklah mematuhi kerahsiaan perbankan Akta 758 "
+                        "s. 133 tertakluk kepada Jadual 14 dan kelulusan bertulis BNM."
+                    ),
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="PROHIBITION",
+                )
+            )
+            fired_rules.add("ACT758-S133-SECRECY")
+
+
+def _evaluate_cpa_599(
+    *,
+    ordered_clauses: list[ContractClauseNode],
+    regimes: set[str],
+    as_of_date: date,
+    active_ids: set[str],
+    store: TemporalGraphStore,
+    findings: list[ClauseAudit],
+    fired_rules: set[str],
+) -> None:
+    if "ACT_599" not in regimes or as_of_date < date(2011, 2, 1):
+        return
+    for cnode in ordered_clauses:
+        m = cnode.extracted_metrics
+        if (
+            m.get("cpa_unilateral_variation_no_exit")
+            and "ACT599-S24C-PROCEDURAL" not in fired_rules
+        ):
+            v_ids = _active_filter(
+                active_ids, ["ACT-599-SEC-24C-V1", "ACT-599-SEC-24G-V1"]
+            )
+            findings.append(
+                ClauseAudit(
+                    clause_id=cnode.clause_id,
+                    category="Consumer Protection Act 1999 Part IIIA Procedural Unfairness (s. 24C)",
+                    exact_quote=cnode.text,
+                    severity=RiskSeverity.HIGH,
+                    rationale=(
+                        "Unilateral variation of price or core standard-form terms without adequate prior "
+                        "notice and a penalty-free right of exit constitutes procedural unfairness under "
+                        "CPA 1999 [Act 599] Part IIIA s. 24C and is voidable under s. 24G."
+                    ),
+                    recommended_redline=(
+                        "Any material variation of fees or terms in standard-form contracts requires at "
+                        "least 30 days prior written notice and entitles Customer to terminate without penalty."
+                    ),
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="PROHIBITION",
+                )
+            )
+            fired_rules.add("ACT599-S24C-PROCEDURAL")
+
+        if (
+            m.get("cpa_blanket_negligence_exclusion")
+            and "ACT599-S24D-NEGLIGENCE" not in fired_rules
+        ):
+            v_ids = _active_filter(
+                active_ids, ["ACT-599-SEC-24D-V1", "ACT-599-SEC-24I-V1"]
+            )
+            findings.append(
+                ClauseAudit(
+                    clause_id=cnode.clause_id,
+                    category="Consumer Protection Act 1999 Part IIIA Substantive Unfairness (s. 24D)",
+                    exact_quote=cnode.text,
+                    severity=RiskSeverity.CRITICAL,
+                    rationale=(
+                        "Blanket exclusion of negligence or mandatory statutory consumer guarantees violates "
+                        "CPA 1999 [Act 599] s. 24D and exposes a body corporate to RM250,000 criminal fines (s. 24I)."
+                    ),
+                    recommended_redline=(
+                        "Nothing in this Agreement excludes or restricts liability for negligence, personal "
+                        "injury, or mandatory consumer guarantees implied under Consumer Protection Act 1999 [Act 599]."
+                    ),
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="PROHIBITION",
+                )
+            )
+            fired_rules.add("ACT599-S24D-NEGLIGENCE")
+
+        if (
+            m.get("cpa_disproportionate_forfeiture")
+            and "ACT599-S24D-FORFEITURE" not in fired_rules
+        ):
+            v_ids = _active_filter(
+                active_ids, ["ACT-599-SEC-24D-V1", "ACT-599-SEC-24G-V1"]
+            )
+            findings.append(
+                ClauseAudit(
+                    clause_id=cnode.clause_id,
+                    category="Consumer Protection Act 1999 Part IIIA Disproportionate Forfeiture (s. 24D)",
+                    exact_quote=cnode.text,
+                    severity=RiskSeverity.HIGH,
+                    rationale=(
+                        "Forfeiting 100% of prepaid fees or deposits regardless of vendor breach imposes "
+                        "substantive unfairness under CPA 1999 [Act 599] s. 24D."
+                    ),
+                    recommended_redline=(
+                        "Upon termination for Provider default or statutory cancellation, unused prepaid fees "
+                        "shall be refunded pro rata without disproportionate forfeiture (Act 599 s. 24D)."
+                    ),
+                    violated_statute_ids=v_ids,
+                    source_span_ids=_span_ids(store, v_ids),
+                    deontic_modality="PROHIBITION",
+                )
+            )
+            fired_rules.add("ACT599-S24D-FORFEITURE")

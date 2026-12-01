@@ -456,6 +456,7 @@ class Neo4jGraphBackend:
             "CREATE INDEX statutory_node_temporal_idx IF NOT EXISTS FOR (n:StatutoryNode) ON (n.valid_from, n.valid_to)",
             "CREATE INDEX statutory_node_act_status_idx IF NOT EXISTS FOR (n:StatutoryNode) ON (n.act_name, n.status)",
             "CREATE INDEX statutory_node_gazette_idx IF NOT EXISTS FOR (n:StatutoryNode) ON (n.gazette_date)",
+            "CREATE INDEX statutory_node_regime_idx IF NOT EXISTS FOR (n:StatutoryNode) ON (n.regime_code, n.language)",
         )
         for stmt in statements:
             self.execute_cypher(CypherQueryBundle(query=stmt, params={}))
@@ -6775,5 +6776,9 @@ def _seed_default_corpus(store: TemporalGraphStore) -> TemporalGraphStore:
         effective_date=date(2026, 8, 28),
         gazette_ref="P.U. (B) 311/2026",
     )
+
+    from lexgraph_lah.graph.commercial_statutes import seed_commercial_statutes
+
+    seed_commercial_statutes(store)
 
     return store

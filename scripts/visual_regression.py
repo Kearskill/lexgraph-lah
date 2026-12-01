@@ -52,7 +52,8 @@ CAPTURE_FILENAMES: tuple[str, ...] = (
     "05-mobile-responsive.png",
     "06-word-addin-simulator.png",
     "07-deal-room-coherence.png",
-    "08-counter-redline-retrieval-explain.png",
+    "08-word-safe-harbor-studio.png",
+    "09-counter-redline-retrieval-explain.png",
 )
 
 
@@ -303,6 +304,28 @@ def _capture_simulator_proof(
         )
         wait_for_settled_fonts(sim_page)
         sim_page.screenshot(path=str(out_dir / "06-word-addin-simulator.png"))
+
+        # Switch Word Task Pane to Safe-Harbor Studio tab & insert tracked safe-harbor clause
+        tp_frame.click("#tpTabSafeHarborBtn")
+        tp_frame.wait_for_selector("#tpSafeHarborList .tp-sh-card", timeout=10000)
+        tp_frame.click('.tp-insert-sh-btn[data-sh-id="SH-MACC-S17A-TRUST"]')
+        sim_page.wait_for_selector(
+            '.sim-tracked-ins[data-safe-harbor-id="SH-MACC-S17A-TRUST"]',
+            timeout=10000,
+        )
+        tp_frame.evaluate(
+            "() => { const t = document.getElementById('tpToast'); if (t) t.classList.add('hidden'); }"
+        )
+        wait_for_settled_fonts(sim_page)
+        layer_a_failures.extend(
+            _run_layer_a_audit(
+                sim_page,
+                label="word-safe-harbor-studio-1440x900",
+                console_errors=con_errs,
+                page_errors=pg_errs,
+            )
+        )
+        sim_page.screenshot(path=str(out_dir / "08-word-safe-harbor-studio.png"))
     finally:
         sim_ctx.close()
 
@@ -359,20 +382,30 @@ def run_capture_suite(
             )
             page.screenshot(path=str(out_dir / "01-contract-redline-workbench.png"))
 
-            # 07: Multi-Document Deal-Room Precedence & Flow-Down Coherence (4-doc packet)
-            page.click("#subTabDealRoomBtn")
-            page.click("#loadSampleDealRoomBtn")
+            # 07: Multi-Document Deal-Room Coherence (5-Doc FinTech packet + Cytoscape DAG + Omnibus)
+            page.click('.nav-item[data-view="dealroom"]')
+            page.click("#loadFintech5DealRoomBtn")
             page.wait_for_selector("#dealRoomMatrixBody tr", timeout=15000)
             page.wait_for_selector(
                 "#dealRoomConflictsContainer .finding-card", timeout=15000
+            )
+            page.wait_for_function(
+                "() => window.__LEXGRAPH_DR_CY_READY__ === true", timeout=15000
+            )
+            page.click("#compileOmnibusAddendumBtn")
+            page.wait_for_function(
+                """() => {
+                    const rb = document.getElementById('dealRoomReceiptBox');
+                    return rb && !rb.classList.contains('hidden') && rb.innerText.includes('Omnibus .docx Ready');
+                }""",
+                timeout=15000,
             )
             page.evaluate(
                 """() => {
                     const toast = document.getElementById('workbenchToast');
                     if (toast) toast.classList.add('hidden');
-                    const kpis = document.getElementById('dealRoomKpis');
                     const ws = document.getElementById('worksurface');
-                    if (kpis && ws) ws.scrollTop = Math.max(0, kpis.offsetTop - 92);
+                    if (ws) ws.scrollTop = 0;
                 }"""
             )
             wait_for_settled_fonts(page)
@@ -386,7 +419,8 @@ def run_capture_suite(
             )
             page.screenshot(path=str(out_dir / "07-deal-room-coherence.png"))
 
-            # 08: Counterparty Track-Changes & Retrieval Explainability
+            # 09: Counterparty Track-Changes & Retrieval Explainability
+            page.click('.nav-item[data-view="audit"]')
             page.click("#subTabNegotiationBtn")
             page.click("#loadCounterpartySampleBtn")
             page.wait_for_selector("#negDeltasContainer .finding-card", timeout=15000)
@@ -416,7 +450,7 @@ def run_capture_suite(
             )
             wait_for_settled_fonts(page)
             page.screenshot(
-                path=str(out_dir / "08-counter-redline-retrieval-explain.png")
+                path=str(out_dir / "09-counter-redline-retrieval-explain.png")
             )
             page.evaluate(
                 """() => {

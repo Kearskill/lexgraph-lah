@@ -128,7 +128,7 @@ def create_app() -> FastAPI:
             "Point-in-Time Legal Graph-RAG, Automated Entity/Citation Verification, "
             "and FinOps-Instrumented Compliance Engine"
         ),
-        version="0.1.0",
+        version="1.0.0",
         lifespan=lifespan,
     )
     app.add_middleware(PIIScrubberMiddleware)
@@ -143,10 +143,15 @@ app = create_app()
 
 def main(argv: list[str] | None = None) -> None:
     cli_args = list(sys.argv[1:] if argv is None else argv)
-    if cli_args and cli_args[0] == "audit":
-        from lexgraph_lah.cli.audit_cli import main as audit_cli_main
+    if cli_args and cli_args[0] in {
+        "audit",
+        "deal-room",
+        "diff-statute",
+        "regulatory-pack",
+    }:
+        from lexgraph_lah.cli.commands import dispatch_cli_subcommand
 
-        raise SystemExit(audit_cli_main(cli_args[1:]))
+        raise SystemExit(dispatch_cli_subcommand(cli_args[0], cli_args[1:]))
 
     telemetry_registry.init_otel(endpoint=settings.phoenix_collector_endpoint)
     uvicorn.run(

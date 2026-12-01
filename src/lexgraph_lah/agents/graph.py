@@ -789,6 +789,11 @@ def _offline_deterministic_assess(
                     "BNM Outsourcing",
                     "Gig Workers Act",
                     "Government Procurement Act",
+                    "Cross-Border Insolvency Act",
+                    "MACC Act 2009",
+                    "Competition Act 2010",
+                    "Financial Services Act 2013",
+                    "Consumer Protection Act 1999",
                 )
             ):
                 clauses.append(fg)

@@ -39,6 +39,10 @@ ALL_SUPPORTED_REGIMES: tuple[str, ...] = (
     "ACT_378",
     "ACT_53",
     "MOSTI_AIGE",
+    "ACT_694",
+    "ACT_712",
+    "ACT_758",
+    "ACT_599",
 )
 
 _REGIME_ALIASES: dict[str, str] = {
@@ -209,6 +213,47 @@ _REGIME_ALIASES: dict[str, str] = {
     "p.u. (a) 299/2026": "ACT_877",
     "p.u.(a) 299/2026": "ACT_877",
     "comi": "ACT_877",
+    "act_694": "ACT_694",
+    "act 694": "ACT_694",
+    "act694": "ACT_694",
+    "akta 694": "ACT_694",
+    "macc": "ACT_694",
+    "sprm": "ACT_694",
+    "s. 17a": "ACT_694",
+    "section 17a": "ACT_694",
+    "t.r.u.s.t.": "ACT_694",
+    "adequate procedures": "ACT_694",
+    "p.u. (b) 247/2020": "ACT_694",
+    "act_712": "ACT_712",
+    "act 712": "ACT_712",
+    "act712": "ACT_712",
+    "akta 712": "ACT_712",
+    "competition act": "ACT_712",
+    "competition act 2010": "ACT_712",
+    "akta persaingan 2010": "ACT_712",
+    "mycc": "ACT_712",
+    "act_758": "ACT_758",
+    "act 758": "ACT_758",
+    "act758": "ACT_758",
+    "akta 758": "ACT_758",
+    "fsa": "ACT_758",
+    "fsa 2013": "ACT_758",
+    "financial services act": "ACT_758",
+    "financial services act 2013": "ACT_758",
+    "akta perkhidmatan kewangan 2013": "ACT_758",
+    "banking secrecy": "ACT_758",
+    "schedule 14": "ACT_758",
+    "act_599": "ACT_599",
+    "act 599": "ACT_599",
+    "act599": "ACT_599",
+    "akta 599": "ACT_599",
+    "cpa": "ACT_599",
+    "cpa 1999": "ACT_599",
+    "consumer protection act": "ACT_599",
+    "consumer protection act 1999": "ACT_599",
+    "akta perlindungan pengguna 1999": "ACT_599",
+    "part iiia": "ACT_599",
+    "unfair contract terms": "ACT_599",
 }
 
 
@@ -276,6 +321,51 @@ def normalize_regime_key(raw: str) -> str:
         return "MOSTI_AIGE"
     if "872" in cleaned or "gig worker" in cleaned or "pekerja gig" in cleaned:
         return "ACT_872"
+    if (
+        "694" in cleaned
+        or "macc" in cleaned
+        or "sprm" in cleaned
+        or "17a" in cleaned
+        or "rasuah" in cleaned
+        or "corruption" in cleaned
+        or "bribery" in cleaned
+        or "t.r.u.s.t" in cleaned
+        or "247/2020" in cleaned
+    ):
+        return "ACT_694"
+    if (
+        "712" in cleaned
+        or "competition" in cleaned
+        or "persaingan" in cleaned
+        or "mycc" in cleaned
+        or "bid rigging" in cleaned
+        or "bid-rigging" in cleaned
+        or "384/2010" in cleaned
+    ):
+        return "ACT_712"
+    if (
+        "758" in cleaned
+        or "financial services act" in cleaned
+        or "perkhidmatan kewangan" in cleaned
+        or "banking secrecy" in cleaned
+        or "kerahsiaan perbankan" in cleaned
+        or "schedule 14" in cleaned
+        or "jadual 14" in cleaned
+        or "276/2013" in cleaned
+        or cleaned == "fsa"
+    ):
+        return "ACT_758"
+    if (
+        "599" in cleaned
+        or "consumer protection" in cleaned
+        or "perlindungan pengguna" in cleaned
+        or "part iiia" in cleaned
+        or "bahagian iiia" in cleaned
+        or "unfair contract" in cleaned
+        or "terma tidak adil" in cleaned
+        or "32/2011" in cleaned
+    ):
+        return "ACT_599"
     if (
         "877" in cleaned
         or "insolvency" in cleaned
@@ -665,7 +755,7 @@ class DeonticEnvelopeResolver:
             {
                 "as_of_date": as_of_date.isoformat(),
                 "territorial_scope": scope_enum.value,
-                "regimes": target_regimes,
+                "regimes": sorted(target_regimes),
                 "bounds": {
                     k: {
                         "val": v.strictest_value,
@@ -682,7 +772,7 @@ class DeonticEnvelopeResolver:
                     }
                     for k, v in recipient_obligations.items()
                 },
-                "pending_commencement_node_ids": pending_node_ids,
+                "pending_commencement_node_ids": sorted(pending_node_ids),
                 "pre_commencement_advisories": {
                     k: {
                         "val": v.strictest_value,
@@ -700,8 +790,8 @@ class DeonticEnvelopeResolver:
             as_of_date=as_of_date,
             territorial_scope=scope_enum,
             regimes_evaluated=target_regimes,
-            active_node_ids=[n.node_id for n in active_nodes],
-            pending_commencement_node_ids=pending_node_ids,
+            active_node_ids=sorted({n.node_id for n in active_nodes}),
+            pending_commencement_node_ids=sorted(pending_node_ids),
             resolved_bounds=resolved_bounds,
             pre_commencement_advisories=pre_commencement_advisories,
             recipient_obligations=recipient_obligations,

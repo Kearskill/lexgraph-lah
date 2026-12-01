@@ -40,8 +40,11 @@ let ACTIVE_CLAUSE_CONTEXT = null;
 let DUAL_LAYER_MODE = false;
 let LAST_USE_DATE = true;
 let LAST_CY_INSTANCE = null;
+let LAST_DR_CY_INSTANCE = null;
+let LAST_DEAL_ROOM_PACKET_ID = null;
 
 const WORKSPACE_LOADED = {
+  dealroom: false,
   graph: false,
   deontic: false,
   portfolio: false
@@ -291,7 +294,7 @@ function closeMobileNav() {
 }
 
 function switchView(viewName) {
-  const allowed = ['audit', 'graph', 'deontic', 'portfolio'];
+  const allowed = ['audit', 'dealroom', 'graph', 'deontic', 'portfolio'];
   const target = allowed.includes(viewName) ? viewName : 'audit';
   CURRENT_VIEW = target;
 
@@ -313,7 +316,20 @@ function switchView(viewName) {
     openInspector();
   }
 
-  if (target === 'graph') {
+  if (target === 'dealroom') {
+    if (!WORKSPACE_LOADED.dealroom) {
+      WORKSPACE_LOADED.dealroom = true;
+      const box = document.getElementById('dealRoomJsonInput');
+      if (box && !box.value.trim()) {
+        loadSampleDealRoomPacket('fintech5');
+      }
+    } else if (LAST_DR_CY_INSTANCE) {
+      requestAnimationFrame(() => {
+        LAST_DR_CY_INSTANCE.resize();
+        LAST_DR_CY_INSTANCE.fit(undefined, 24);
+      });
+    }
+  } else if (target === 'graph') {
     if (!WORKSPACE_LOADED.graph) {
       WORKSPACE_LOADED.graph = true;
       refreshAll(LAST_USE_DATE).then(() => {
@@ -1588,18 +1604,117 @@ function inspectNegDelta(idx, statuteId) {
    Multi-Document Deal-Room Precedence & Flow-Down Coherence Verifier
    ========================================================================== */
 
-async function loadSampleDealRoomPacket() {
+async function loadSampleDealRoomPacket(preset = 'cloud4') {
   const box = document.getElementById('dealRoomJsonInput');
   try {
-    const res = await apiFetch('/api/v1/deal-room/sample-packet');
+    const res = await apiFetch(`/api/v1/deal-room/sample-packet?preset=${encodeURIComponent(preset)}`);
     const data = await res.json();
     if (box) {
       box.value = JSON.stringify(data, null, 2);
     }
+    WORKSPACE_LOADED.dealroom = true;
     await runDealRoomVerification();
   } catch (err) {
     showWorkbenchToast('Deal-Room Load Error', String(err), 'breach');
   }
+}
+
+function renderDealRoomGraph(rep) {
+  const canvas = document.getElementById('dealRoomGraphCanvas');
+  if (!canvas || typeof cytoscape !== 'function') return;
+  const docs = rep.documents || [];
+  const edges = rep.precedence_edges || [];
+
+  const nodes = docs.map((d, idx) => ({
+    data: {
+      id: d.doc_id,
+      label: `${d.doc_id}\n(${d.detected_role})`
+    },
+    position: {
+      x: 110 + (idx % 3) * 260,
+      y: 72 + Math.floor(idx / 3) * 120
+    }
+  }));
+
+  const cyEdges = edges.map((e, idx) => ({
+    data: {
+      id: `dr-edge-${idx}`,
+      source: e.source_doc_id,
+      target: e.target_doc_id,
+      label: e.relation,
+      edgeKind: e.is_conflict ? 'CONFLICT' : e.relation === 'FLOWS_DOWN_TO' ? 'FLOWDOWN' : 'PRECEDENCE'
+    }
+  }));
+
+  if (LAST_DR_CY_INSTANCE) {
+    try { LAST_DR_CY_INSTANCE.destroy(); } catch (_) {}
+    LAST_DR_CY_INSTANCE = null;
+  }
+
+  LAST_DR_CY_INSTANCE = cytoscape({
+    container: canvas,
+    elements: [...nodes, ...cyEdges],
+    style: [
+      {
+        selector: 'node',
+        style: {
+          'background-color': '#0F4C81',
+          'color': '#FFFFFF',
+          'label': 'data(label)',
+          'text-valign': 'center',
+          'text-halign': 'center',
+          'font-size': '10px',
+          'font-family': 'IBM Plex Mono, monospace',
+          'shape': 'round-rectangle',
+          'width': '164px',
+          'height': '46px',
+          'text-wrap': 'wrap',
+          'text-max-width': '152px',
+          'border-width': '1px',
+          'border-color': '#CBD5E1'
+        }
+      },
+      {
+        selector: 'edge',
+        style: {
+          'width': 2,
+          'line-color': '#0F4C81',
+          'target-arrow-color': '#0F4C81',
+          'target-arrow-shape': 'triangle',
+          'curve-style': 'bezier',
+          'label': 'data(label)',
+          'font-size': '9px',
+          'color': '#334155',
+          'text-background-color': '#FFFFFF',
+          'text-background-opacity': 0.9,
+          'text-background-padding': '2px'
+        }
+      },
+      {
+        selector: 'edge[edgeKind = "CONFLICT"]',
+        style: {
+          'line-color': '#991B1B',
+          'target-arrow-color': '#991B1B',
+          'line-style': 'dashed',
+          'width': 2.5
+        }
+      },
+      {
+        selector: 'edge[edgeKind = "FLOWDOWN"]',
+        style: {
+          'line-color': '#166534',
+          'target-arrow-color': '#166534'
+        }
+      }
+    ],
+    layout: window.__LEXGRAPH_VISUAL_TEST__
+      ? { name: 'preset', fit: true, padding: 20 }
+      : { name: 'preset', fit: true, padding: 24 },
+    userZoomingEnabled: true,
+    userPanningEnabled: true
+  });
+  window.LAST_DR_CY_INSTANCE = LAST_DR_CY_INSTANCE;
+  window.__LEXGRAPH_DR_CY_READY__ = true;
 }
 
 async function runDealRoomVerification() {
@@ -1608,13 +1723,14 @@ async function runDealRoomVerification() {
   const matrixBody = document.getElementById('dealRoomMatrixBody');
   const conflictsEl = document.getElementById('dealRoomConflictsContainer');
   const receiptBox = document.getElementById('dealRoomReceiptBox');
+  const omnbBtn = document.getElementById('compileOmnibusAddendumBtn');
   setButtonLoading(btn, true, 'Verifying Packet...');
   try {
     let reqObj;
     if (box && box.value.trim()) {
       reqObj = JSON.parse(box.value);
     } else {
-      const sampleRes = await apiFetch('/api/v1/deal-room/sample-packet');
+      const sampleRes = await apiFetch('/api/v1/deal-room/sample-packet?preset=fintech5');
       reqObj = await sampleRes.json();
       if (box) box.value = JSON.stringify(reqObj, null, 2);
     }
@@ -1628,6 +1744,9 @@ async function runDealRoomVerification() {
       if (conflictsEl) conflictsEl.innerHTML = `<div class="trap-alert">${escapeHtml(String(rep.detail || res.status))}</div>`;
       return;
     }
+
+    LAST_DEAL_ROOM_PACKET_ID = rep.packet_id;
+    if (omnbBtn) omnbBtn.disabled = false;
 
     document.getElementById('drDocCount').textContent = String((rep.documents || []).length);
     document.getElementById('drEdgeCount').textContent = String((rep.precedence_edges || []).length);
@@ -1646,6 +1765,8 @@ async function runDealRoomVerification() {
       receiptBox.innerHTML = `Packet: <strong>${escapeHtml(rep.packet_id)}</strong> &middot; PII Scrubbed: <strong>${piiCount}</strong> &middot; Cost: <strong>$0.000000 (0 tokens)</strong> &middot; Manifest: <strong>${escapeHtml(manId)}</strong>`;
     }
 
+    renderDealRoomGraph(rep);
+
     if (matrixBody) {
       matrixBody.innerHTML = (rep.precedence_edges || []).map(e => `
         <tr>
@@ -1659,12 +1780,17 @@ async function runDealRoomVerification() {
     }
 
     if (conflictsEl) {
-      conflictsEl.innerHTML = (rep.conflicts || []).map(c => `
+      conflictsEl.innerHTML = (rep.conflicts || []).map(c => {
+        const witnessChain = c.witness && c.witness.minimal_unsat_core_doc_ids
+          ? c.witness.minimal_unsat_core_doc_ids.join(' -> ')
+          : (c.document_chain || []).join(' -> ');
+        return `
         <div class="finding-card">
           <div class="finding-head">
             <div style="display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;">
               <span class="mono" style="font-size:var(--text-sm);font-weight:var(--weight-semibold);">${escapeHtml(c.conflict_id)}</span>
               <span class="status-badge status-neutral">${escapeHtml(c.conflict_type)}</span>
+              ${witnessChain ? `<span class="status-badge status-accent mono">MUS: ${escapeHtml(witnessChain)}</span>` : ''}
             </div>
             <div class="btn-toolbar">
               ${(c.statutory_node_ids || []).slice(0, 2).map(sid => `<button type="button" class="btn btn-secondary btn-sm mono" onclick="openBilingualDrawer('${escapeHtml(sid)}')">${escapeHtml(sid)}</button>`).join('')}
@@ -1677,10 +1803,52 @@ async function runDealRoomVerification() {
             <div class="redline-prose" style="margin-top:var(--space-1);"><strong>BM:</strong> ${escapeHtml(c.remediation_bm)}</div>
           </div>
         </div>
-      `).join('') || '<div class="muted-text">Zero cross-document coherence conflicts detected.</div>';
+      `;
+      }).join('') || '<div class="muted-text">Zero cross-document coherence conflicts detected.</div>';
     }
   } catch (err) {
     if (conflictsEl) conflictsEl.innerHTML = `<div class="trap-alert">${escapeHtml(String(err))}</div>`;
+  } finally {
+    setButtonLoading(btn, false);
+  }
+}
+
+async function compileOmnibusAddendum() {
+  if (!LAST_DEAL_ROOM_PACKET_ID) return;
+  const btn = document.getElementById('compileOmnibusAddendumBtn');
+  const receiptBox = document.getElementById('dealRoomReceiptBox');
+  setButtonLoading(btn, true, 'Compiling Omnibus .docx...');
+  try {
+    const res = await apiFetch(
+      `/api/v1/deal-room/${encodeURIComponent(LAST_DEAL_ROOM_PACKET_ID)}/compile-omnibus-addendum`,
+      { method: 'POST' }
+    );
+    if (!res.ok) {
+      const errData = await res.json();
+      showWorkbenchToast('Omnibus Compile Error', String(errData.detail || res.status), 'breach');
+      return;
+    }
+    const blob = await res.blob();
+    const outSha = detVisualVal(res.headers.get('X-Lexgraph-Output-Sha256') || '-', '9b42d6e0f3f7a812').slice(0, 16);
+    const attId = detVisualVal(res.headers.get('X-Lexgraph-Attestation-Id') || '-', 'ATT-DET-OMNB-0001');
+    const byteLabel = detVisualVal(String(blob.size), '14820');
+    if (!window.__LEXGRAPH_VISUAL_TEST__) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${LAST_DEAL_ROOM_PACKET_ID}-omnibus-addendum.docx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+    if (receiptBox) {
+      receiptBox.classList.remove('hidden');
+      receiptBox.innerHTML = `Omnibus .docx Ready: <strong>${escapeHtml(LAST_DEAL_ROOM_PACKET_ID)}-omnibus-addendum.docx</strong> (${escapeHtml(byteLabel)} bytes) &middot; SHA-256: <strong>${escapeHtml(outSha)}</strong> &middot; Attestation: <strong>${escapeHtml(attId)}</strong> &middot; Cost: <strong>$0.00 (0 tokens)</strong>`;
+    }
+    showWorkbenchToast('Compiled Bilingual Omnibus Addendum', `${LAST_DEAL_ROOM_PACKET_ID}-omnibus-addendum.docx ready ($0.00).`, 'compliant');
+  } catch (err) {
+    showWorkbenchToast('Omnibus Compile Error', String(err), 'breach');
   } finally {
     setButtonLoading(btn, false);
   }
@@ -3290,5 +3458,12 @@ async function initWorkbench() {
   await runComplianceAudit();
   await loadTenantUsage();
 }
+
+document.addEventListener('keydown', evt => {
+  if (evt.key === 'Escape') {
+    closeBilingualDrawer();
+    closeTenantModal();
+  }
+});
 
 initWorkbench();

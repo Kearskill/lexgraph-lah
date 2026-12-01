@@ -14,20 +14,18 @@ Ed25519-signed regulatory filing & closing packs across:
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import time
 import uuid
-import zipfile
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from xml.sax.saxutils import escape
 
 from lexgraph_lah.attestation.bundle import build_lexpack_bundle
 from lexgraph_lah.compliance.sla_cascade import (
     _parse_discovery_timestamp,
     compile_incident_playbook,
 )
+from lexgraph_lah.drafting.regulatory_dossier import build_regulatory_dossier_docx
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.middleware.pii_scrubber import (
     default_pii_session_store,
@@ -57,22 +55,6 @@ from lexgraph_lah.telemetry.tracer import (
 
 if TYPE_CHECKING:
     from lexgraph_lah.graph.temporal_store import TemporalGraphStore
-
-_FIXED_ZIP_DT = (2026, 1, 1, 0, 0, 0)
-
-_CONTENT_TYPES_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-</Types>
-"""
-
-_ROOT_RELS_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
-</Relationships>
-"""
 
 
 def _apply_act_388_s54_days(base_date: date, days: int) -> tuple[date, dict[str, Any]]:
@@ -130,87 +112,8 @@ def _rehydrate_text_with_count(
 
 
 def _build_pack_docx_bytes(pack: RegulatoryPackResponse) -> bytes:
-    """Renders structured RegulatoryPackResponse sections into valid zero-dependency OOXML .docx."""
-    lines: list[tuple[str, bool]] = [
-        ("LEXGRAPH-LAH — MALAYSIAN REGULATOR FILING & CLOSING READINESS PACK", True),
-        (
-            f"Pack ID: {pack.pack_id} | Document: {pack.document_id} | As-Of: {pack.as_of_date.isoformat()}",
-            True,
-        ),
-        (
-            f"Discovery UTC: {pack.discovery_timestamp_utc} | MYT: {pack.discovery_timestamp_myt}",
-            False,
-        ),
-        (
-            f"Ed25519 Manifest: {pack.attestation_manifest.manifest_id} | Key: {pack.attestation_manifest.signing_key_id} | Cost: $0.00 USD (0 tokens)",
-            False,
-        ),
-        ("PART 1 — PDPD GUIDELINE NO. 02/2025 BREACH & 2-YEAR REGISTER PACK", True),
-    ]
-    for sec in pack.pdpd_pack:
-        lines.append((f"[{sec.artifact_id}] {sec.title_en} / {sec.title_bm}", True))
-        lines.append(
-            (
-                f"Statutory Basis: {sec.statutory_basis} | MYT Deadline: {sec.deadline_myt or '-'}",
-                False,
-            )
-        )
-        lines.append((f"EN: {sec.body_en}", False))
-        lines.append((f"BM: {sec.body_bm}", False))
-
-    lines.append(("PART 2 — NACSA P.U. (A) 220/2024 & BNM RMiT INCIDENT FILINGS", True))
-    for sec in pack.nacsa_bnm_pack:
-        lines.append((f"[{sec.artifact_id}] {sec.title_en} / {sec.title_bm}", True))
-        lines.append(
-            (
-                f"Statutory Basis: {sec.statutory_basis} | MYT Deadline: {sec.deadline_myt or '-'}",
-                False,
-            )
-        )
-        lines.append((f"EN: {sec.body_en}", False))
-        lines.append((f"BM: {sec.body_bm}", False))
-
-    lines.append(
-        (
-            "PART 3 — CLOSING STAMP DUTY (ACT 378 SDSAS) & TAX (ACT 53 MYINVOIS) SHEET",
-            True,
-        )
-    )
-    for sec in pack.closing_tax_stamp_sheet:
-        lines.append((f"[{sec.artifact_id}] {sec.title_en} / {sec.title_bm}", True))
-        lines.append(
-            (
-                f"Statutory Basis: {sec.statutory_basis} | MYT Deadline: {sec.deadline_myt or '-'}",
-                False,
-            )
-        )
-        lines.append((f"EN: {sec.body_en}", False))
-        lines.append((f"BM: {sec.body_bm}", False))
-
-    paragraphs_xml = []
-    for txt, is_bold in lines:
-        rpr = "<w:rPr><w:b/></w:rPr>" if is_bold else ""
-        paragraphs_xml.append(
-            f'<w:p><w:r>{rpr}<w:t xml:space="preserve">{escape(txt)}</w:t></w:r></w:p>'
-        )
-
-    doc_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        f"<w:body>{''.join(paragraphs_xml)}<w:sectPr/></w:body></w:document>"
-    )
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for name, content in (
-            ("[Content_Types].xml", _CONTENT_TYPES_XML),
-            ("_rels/.rels", _ROOT_RELS_XML),
-            ("word/document.xml", doc_xml),
-        ):
-            zi = zipfile.ZipInfo(filename=name, date_time=_FIXED_ZIP_DT)
-            zi.compress_type = zipfile.ZIP_DEFLATED
-            zf.writestr(zi, content.encode("utf-8"))
-    return buf.getvalue()
+    """Renders structured RegulatoryPackResponse sections via deterministic OOXML assembler."""
+    return build_regulatory_dossier_docx(pack)
 
 
 def compile_regulatory_pack(

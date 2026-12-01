@@ -7,7 +7,10 @@ from typing import Any
 from lexgraph_lah.agents.graph import build_compliance_graph
 from lexgraph_lah.compliance.deal_room_verifier import verify_deal_room_coherence
 from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
+from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.compliance.sla_cascade import compile_incident_playbook
+from lexgraph_lah.deal_room.store import default_deal_room_store
+from lexgraph_lah.drafting.omnibus_addendum import compile_omnibus_addendum
 from lexgraph_lah.graph.bilingual_critic import audit_bilingual_divergence
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.diff_engine import (
@@ -18,7 +21,10 @@ from lexgraph_lah.graph.portfolio_scanner import scan_portfolio_blast_radius
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.hitl.review_store import default_hitl_review_ledger
 from lexgraph_lah.ingestion.contract_ast import build_contract_ast
-from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
+from lexgraph_lah.middleware.pii_scrubber import (
+    default_pii_session_store,
+    scrub_malaysian_pii,
+)
 from lexgraph_lah.negotiation.counter_docx_compiler import (
     compile_counter_redline_docx,
 )
@@ -38,6 +44,7 @@ from lexgraph_lah.schemas.domain import (
     PortfolioBlastRadiusRequest,
     PortfolioContractInput,
     RedlineRevisionInput,
+    RegulatoryPackRequest,
     RiskSeverity,
     TerritorialScope,
 )
@@ -471,16 +478,22 @@ MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "name": "verify_deal_room_coherence",
         "description": (
             "Zero-token Multi-Document Deal-Room Coherence Verifier ($0.00 USD / 0 LLM tokens). "
-            "Analyzes 2..10 linked transaction documents (MSA, DPA, SLA_SCHEDULE, "
-            "SUBPROCESSOR_FLOWDOWN, SOW_PRICING) after firewall scanning and tenant PII vaulting "
-            "to detect PRECEDENCE_INVERSION, CROSS_CONTRACT_FLOWDOWN_GAP, DEFINED_TERM_DRIFT, "
-            "and SPLIT_CONSIDERATION_FISCAL_TRAP with Ed25519 attestation."
+            "Analyzes 2..15 linked transaction documents (MSA, DPA, SLA_SCHEDULE, "
+            "SUBPROCESSOR_FLOWDOWN, SOW_PRICING, AMENDMENT_SIDE_LETTER, CORPORATE_GUARANTEE) "
+            "after firewall scanning and shared tenant PII vaulting to detect PRECEDENCE_INVERSION, "
+            "CROSS_CONTRACT_FLOWDOWN_GAP, DEFINED_TERM_DRIFT, SPLIT_CONSIDERATION_FISCAL_TRAP, "
+            "and TERRITORIAL_JURISDICTION_SPLIT with minimal conflict witnesses and Ed25519 attestation."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "packet_id": {"type": "string"},
-                "documents": {"type": "array", "items": {"type": "object"}},
+                "documents": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 15,
+                    "items": {"type": "object"},
+                },
                 "as_of_date": {"type": "string", "format": "date"},
                 "regimes": {"type": "array", "items": {"type": "string"}},
                 "territorial_scope": {
@@ -491,6 +504,63 @@ MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "tenant_id": {"type": "string"},
             },
             "required": ["documents"],
+        },
+    },
+    {
+        "name": "compile_deal_room_omnibus_addendum",
+        "description": (
+            "Zero-token deterministic Bilingual (EN/BM) OOXML Omnibus Statutory Variation "
+            "& Flow-Down Addendum .docx generator for a verified Deal-Room packet ($0.00 USD)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "packet_id": {"type": "string"},
+                "tenant_id": {"type": "string", "default": "default-tenant"},
+                "rehydrate_pii": {"type": "boolean", "default": False},
+                "documents": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 15,
+                    "description": "Optional inline packet documents if packet_id is not yet saved.",
+                    "items": {"type": "object"},
+                },
+                "as_of_date": {"type": "string", "format": "date"},
+                "regimes": {"type": "array", "items": {"type": "string"}},
+                "territorial_scope": {"type": "string"},
+            },
+            "required": ["packet_id"],
+        },
+    },
+    {
+        "name": "compile_regulatory_filing_pack",
+        "description": (
+            "Zero-token Malaysian Regulatory Filing & Closing Dossier compiler across "
+            "PDPD 02/2025 (72h/7d/2-year register), NACSA P.U. (A) 220/2024 (6h/14d), "
+            "BNM RMiT (1h), Act 378 SDSAS (30d), and Act 53 MyInvois ($0.00 USD)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "document_id": {"type": "string"},
+                "discovery_timestamp": {"type": "string"},
+                "execution_date": {"type": "string", "format": "date"},
+                "party_role": {"type": "string"},
+                "triggered_regimes": {"type": "array", "items": {"type": "string"}},
+                "territorial_scope": {"type": "string"},
+                "as_of_date": {"type": "string", "format": "date"},
+                "incident_summary": {"type": "string"},
+                "transaction_value_myr": {"type": "number"},
+                "audit_session_id": {"type": "string"},
+                "rehydrate_pii": {"type": "boolean", "default": False},
+                "format": {
+                    "type": "string",
+                    "enum": ["json", "docx", "lexpack"],
+                    "default": "json",
+                },
+                "tenant_id": {"type": "string", "default": "default-tenant"},
+            },
+            "required": ["discovery_timestamp"],
         },
     },
 ]
@@ -813,9 +883,67 @@ def _dispatch_sync_only(
         }
         deal_req = DealRoomVerifyRequest.model_validate(req_dict)
         tenant = str(arguments.get("tenant_id") or "default-tenant")
-        return verify_deal_room_coherence(deal_req, tenant_id=tenant).model_dump(
-            mode="json"
+        coherence_report = verify_deal_room_coherence(deal_req, tenant_id=tenant)
+        default_deal_room_store.save_packet(
+            tenant_id=tenant, request=deal_req, report=coherence_report
         )
+        return coherence_report.model_dump(mode="json")
+
+    if tool_name == "compile_deal_room_omnibus_addendum":
+        packet_id = str(arguments["packet_id"])
+        tenant = str(arguments.get("tenant_id") or "default-tenant")
+        rehydrate = bool(arguments.get("rehydrate_pii", False))
+        record = default_deal_room_store.get_packet(packet_id, tenant_id=tenant)
+        if record is None and arguments.get("documents"):
+            req_dict = {
+                k: v
+                for k, v in arguments.items()
+                if k not in {"tenant_id", "rehydrate_pii"} and v is not None
+            }
+            deal_req = DealRoomVerifyRequest.model_validate(req_dict)
+            rep = verify_deal_room_coherence(deal_req, tenant_id=tenant)
+            record = default_deal_room_store.save_packet(
+                tenant_id=tenant, request=deal_req, report=rep
+            )
+        if record is None:
+            raise ValueError(
+                f"Deal-Room packet '{packet_id}' not found for tenant '{tenant}'."
+            )
+        docx_bytes, meta = compile_omnibus_addendum(
+            record,
+            tenant_id=tenant,
+            rehydrate_pii=rehydrate,
+            pii_store=default_pii_session_store,
+            ledger=default_attestation_ledger,
+        )
+        return {
+            "packet_id": packet_id,
+            "filename": f"{packet_id}-omnibus-addendum.docx",
+            "docx_base64": base64.b64encode(docx_bytes).decode("ascii"),
+            "metadata": meta,
+            "telemetry": {
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
+                "estimated_cost_myr": 0.0,
+            },
+        }
+
+    if tool_name == "compile_regulatory_filing_pack":
+        tenant = str(arguments.get("tenant_id") or "default-tenant")
+        req_dict = {
+            k: v for k, v in arguments.items() if k != "tenant_id" and v is not None
+        }
+        pack_req = RegulatoryPackRequest.model_validate(req_dict)
+        pack_resp, artifact = compile_regulatory_pack(
+            pack_req,
+            tenant_id=tenant,
+            store=get_default_temporal_store(),
+            ledger=default_attestation_ledger,
+        )
+        payload = pack_resp.model_dump(mode="json")
+        if artifact is not None:
+            payload["artifact_base64"] = base64.b64encode(artifact).decode("ascii")
+        return payload
 
     return None
 

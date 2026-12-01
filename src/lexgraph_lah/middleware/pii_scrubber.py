@@ -18,38 +18,48 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from lexgraph_lah.config import settings
 from lexgraph_lah.schemas.domain import PIIScrubSummary
 
-# Pre-compiled Malaysian PII regexes (<2ms execution overhead on typical documents)
+# Pre-compiled Malaysian PII regexes (re.ASCII eliminates Unicode table lookups for <20ms 50-page SLA)
 _NRIC_PATTERN = re.compile(
-    r"\b\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-\d{2}-\d{4}\b"
+    r"(?<![A-Za-z0-9_])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-\d{2}-\d{4}\b",
+    re.ASCII,
 )
-_PASSPORT_PATTERN = re.compile(r"\b[AHK]\d{8}\b")
+_PASSPORT_PATTERN = re.compile(r"(?<![A-Za-z0-9_])[AHK]\d{8}\b", re.ASCII)
 _PHONE_PATTERN = re.compile(
-    r"(?:\+?60|0)(?:1\d[-\s]?\d{3,4}[-\s]?\d{4}|[3-9][-\s]?\d{3,4}[-\s]?\d{4})\b"
+    r"(?:\+?60|0)(?:1\d[-\s]?\d{3,4}[-\s]?\d{4}|[3-9][-\s]?\d{3,4}[-\s]?\d{4})\b",
+    re.ASCII,
 )
-_EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_EMAIL_PATTERN = re.compile(
+    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+    re.ASCII,
+)
 # Malaysian SSM (12-digit new reg e.g. 202001012345 (1358123-K) or standalone legacy 6-7 digits + check letter)
 _SSM_NEW_PATTERN = re.compile(
-    r"\b(?:19|20)\d{2}0[1-6]\d{6}(?:\s*\(\d{5,7}-[A-HJ-NP-Z]\))?\b"
+    r"(?<![A-Za-z0-9_])(?:19|20)\d{2}0[1-6]\d{6}(?:\s*\(\d{5,7}-[A-HJ-NP-Z]\))?\b",
+    re.ASCII,
 )
-_SSM_LEGACY_PATTERN = re.compile(r"(?<![A-Za-z0-9-])\b\d{6,7}-[A-HJ-NP-Z]\b")
+_SSM_LEGACY_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_-])\d{6,7}-[A-HJ-NP-Z]\b",
+    re.ASCII,
+)
 # LHDN Tax Identification Number (TIN) e.g. IG12345678900, C25845632000, CS12345678900, D1234567890
 _TIN_PATTERN = re.compile(
-    r"\b(?:(?:IG|CS|SG|OG|TC|TP|TA|TF|TN|TR|PT|LE)[ -]?\d{9,12}|[CDEFJ](?:\d{9,12}|[ -]\d{9,12}))\b"
+    r"(?<![A-Za-z0-9_])(?:(?:IG|CS|SG|OG|TC|TP|TA|TF|TN|TR|PT|LE)[ -]?\d{9,12}|[CDEFJ](?:\d{9,12}|[ -]\d{9,12}))\b",
+    re.ASCII,
 )
 # KWSP / EPF member or employer numbers (group 1 = context prefix, group 2 = PII number)
 _KWSP_PATTERN = re.compile(
-    r"(\b(?:KWSP|EPF)(?:\s+(?:No\.?|Number|Nombor|Account|Acc\.?|Akaun|Member|Ahli|ID|Ref(?:erence)?)){0,3}\s*[:#-]?\s*)(\d{7,9}(?:-\d{1,2})?)\b",
-    re.IGNORECASE,
+    r"((?<![A-Za-z0-9_])(?:KWSP|EPF)(?:\s+(?:No\.?|Number|Nombor|Account|Acc\.?|Akaun|Member|Ahli|ID|Ref(?:erence)?)){0,3}\s*[:#-]?\s*)(\d{7,9}(?:-\d{1,2})?)\b",
+    re.IGNORECASE | re.ASCII,
 )
 # PERKESO / SOCSO numbers (group 1 = context prefix, group 2 = PII identifier)
 _PERKESO_PATTERN = re.compile(
-    r"(\b(?:PERKESO|SOCSO)(?:\s+(?:No\.?|Number|Nombor|Account|Acc\.?|Akaun|Employer|Employee|Majikan|ID|Ref(?:erence)?)){0,3}\s*[:#-]?\s*)([A-Z]?\d{8,12}[A-Z]?)\b",
-    re.IGNORECASE,
+    r"((?<![A-Za-z0-9_])(?:PERKESO|SOCSO)(?:\s+(?:No\.?|Number|Nombor|Account|Acc\.?|Akaun|Employer|Employee|Majikan|ID|Ref(?:erence)?)){0,3}\s*[:#-]?\s*)([A-Z]?\d{8,12}[A-Z]?)\b",
+    re.IGNORECASE | re.ASCII,
 )
 # Malaysian Bank Account / DuitNow identifiers (group 1 = context prefix, group 2 = account number)
 _BANK_PATTERN = re.compile(
-    r"(\b(?:Maybank|CIMB|Public\s+Bank|RHB|Hong\s+Leong(?:\s+Bank)?|AmBank|Bank\s+Islam|Bank\s+Rakyat|BSN|Affin\s+Bank|Alliance\s+Bank|OCBC|UOB|HSBC|Standard\s+Chartered|DuitNow|Bank\s+Account|Account|No\.?\s+Akaun|Akaun\s+Bank)(?:\s+(?:Account|Acc\.?|Akaun|No\.?|Number|Nombor|ID|Ref(?:erence)?)){0,3}\s*[:#-]?\s*)(\d(?:[ -]?\d){8,16})\b",
-    re.IGNORECASE,
+    r"((?<![A-Za-z0-9_])(?:Maybank|CIMB|Public\s+Bank|RHB|Hong\s+Leong(?:\s+Bank)?|AmBank|Bank\s+Islam|Bank\s+Rakyat|BSN|Affin\s+Bank|Alliance\s+Bank|OCBC|UOB|HSBC|Standard\s+Chartered|DuitNow|Bank\s+Account|Account|No\.?\s+Akaun|Akaun\s+Bank)(?:\s+(?:Account|Acc\.?|Akaun|No\.?|Number|Nombor|ID|Ref(?:erence)?)){0,3}\s*[:#-]?\s*)(\d(?:[ -]?\d){8,16})\b",
+    re.IGNORECASE | re.ASCII,
 )
 
 _PATTERN_SPECS: list[tuple[str, re.Pattern[str]]] = [

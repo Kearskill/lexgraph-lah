@@ -15,6 +15,8 @@
   let activeClauseId = 'Clause 5.1';
   let activeSelectionText = '';
   let lastAuditData = null;
+  let safeHarborClauses = [];
+  let activeTab = 'findings';
 
   function esc(val) {
     return String(val == null ? '' : val)
@@ -48,6 +50,7 @@
     if (lastAuditData) {
       renderAuditResult(lastAuditData);
     }
+    window.tpRenderSafeHarborClauses();
   };
 
   window.tpSetPersona = function tpSetPersona(persona) {
@@ -63,6 +66,7 @@
     if (lastAuditData) {
       renderAuditResult(lastAuditData);
     }
+    window.tpRenderSafeHarborClauses();
   };
 
   function updateSelectionDisplay(sel) {
@@ -384,6 +388,88 @@
     }
   };
 
+  window.tpSwitchTab = async function tpSwitchTab(tabName) {
+    activeTab = tabName === 'safeharbor' ? 'safeharbor' : 'findings';
+    const findingsEl = document.getElementById('tpFindingsList');
+    const shEl = document.getElementById('tpSafeHarborPanel');
+    const fBtn = document.getElementById('tpTabFindingsBtn');
+    const sBtn = document.getElementById('tpTabSafeHarborBtn');
+    if (findingsEl) findingsEl.classList.toggle('hidden', activeTab !== 'findings');
+    if (shEl) shEl.classList.toggle('hidden', activeTab !== 'safeharbor');
+    if (fBtn) {
+      fBtn.classList.toggle('is-active', activeTab === 'findings');
+      fBtn.setAttribute('aria-selected', String(activeTab === 'findings'));
+    }
+    if (sBtn) {
+      sBtn.classList.toggle('is-active', activeTab === 'safeharbor');
+      sBtn.setAttribute('aria-selected', String(activeTab === 'safeharbor'));
+    }
+    if (activeTab === 'safeharbor' && safeHarborClauses.length === 0) {
+      await loadSafeHarborClauses();
+    }
+  };
+
+  async function loadSafeHarborClauses() {
+    try {
+      const resp = await fetch('/api/v1/word-addin/safe-harbor-clauses');
+      if (resp.ok) {
+        const data = await resp.json();
+        safeHarborClauses = Array.isArray(data.clauses) ? data.clauses : [];
+        window.tpRenderSafeHarborClauses();
+      }
+    } catch (err) {
+      showToast(`Safe-Harbor load failed: ${err.message || err}`);
+    }
+  }
+
+  window.tpRenderSafeHarborClauses = function tpRenderSafeHarborClauses() {
+    const listEl = document.getElementById('tpSafeHarborList');
+    const filterEl = document.getElementById('tpSafeHarborRegimeFilter');
+    if (!listEl) return;
+    const regimeVal = filterEl ? filterEl.value : 'ALL';
+    const visible = safeHarborClauses.filter(
+      c => regimeVal === 'ALL' || c.regime_id === regimeVal
+    );
+    if (visible.length === 0) {
+      listEl.innerHTML = '<div class="tp-empty-state"><div class="tp-empty-sub">No clauses match selected regime filter.</div></div>';
+      return;
+    }
+    listEl.innerHTML = visible
+      .map(c => {
+        const clauseBody = currentLang === 'bm' ? c.clause_bm : c.clause_en;
+        return `
+          <article class="tp-sh-card" data-sh-id="${esc(c.clause_id)}">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+              <span class="tp-badge tp-badge-accent mono">${esc(c.regime_id)}</span>
+              <span class="tp-caption mono">${esc(c.citation)}</span>
+            </div>
+            <div class="tp-sh-title">${esc(c.title)}</div>
+            <div class="tp-sh-text">${esc(clauseBody)}</div>
+            <button type="button" class="tp-btn tp-btn-primary tp-insert-sh-btn" data-sh-id="${esc(c.clause_id)}" onclick="tpInsertSafeHarbor('${esc(c.clause_id)}')">
+              <span>Insert Tracked Clause</span>
+            </button>
+          </article>
+        `;
+      })
+      .join('');
+  };
+
+  window.tpInsertSafeHarbor = async function tpInsertSafeHarbor(clauseId) {
+    const item = safeHarborClauses.find(c => c.clause_id === clauseId);
+    if (!item) return;
+    const textToInsert = currentLang === 'bm' ? item.clause_bm : `${item.clause_en}\n[BM]: ${item.clause_bm}`;
+    const res = await window.LexGraphWordBridge.insertSafeHarborClause({
+      clauseId: item.clause_id,
+      title: item.title,
+      text: textToInsert,
+      statutoryCite: item.citation
+    });
+    if (res && res.inserted) {
+      showToast(`Inserted ${item.clause_id} with Tracked Changes.`);
+      window.__LEXGRAPH_TP_SH_INSERTED__ = item.clause_id;
+    }
+  };
+
   window.addEventListener('DOMContentLoaded', async () => {
     const info = await window.LexGraphWordBridge.init(sel => updateSelectionDisplay(sel));
     const badge = document.getElementById('tpHostBadge');
@@ -392,6 +478,7 @@
       badge.className = info.mode === 'office_js' ? 'tp-badge tp-badge-compliant mono' : 'tp-badge tp-badge-accent mono';
     }
     await window.tpSyncSelection();
+    await loadSafeHarborClauses();
     window.__LEXGRAPH_TP_READY__ = true;
   });
 })();

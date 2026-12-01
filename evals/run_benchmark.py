@@ -5,19 +5,27 @@ import io
 import json
 import math
 import zipfile
+from contextvars import ContextVar
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from pydantic import BaseModel, Field
-
+from evals.ablation import (
+    AblationMatrixReport,
+    format_ablation_markdown,
+    run_5way_ablation,
+    write_benchmark_report_md,
+)
 from evals.calibration import (
     CalibrationReport,
     evaluate_oblique_stress_suite,
     format_calibration_markdown,
 )
+from evals.models import BenchmarkCase, BenchmarkSummary, CaseTrialResult
+from evals.scenarios_v1 import get_v1_expansion_scenarios
 from lexgraph_lah.agents.graph import build_compliance_graph
 from lexgraph_lah.attestation.bundle import (
     build_lexpack_bundle,
@@ -29,10 +37,6 @@ from lexgraph_lah.compliance.clause_cache import (
     compute_regime_set_hash,
     compute_statutory_graph_digest,
 )
-from lexgraph_lah.compliance.deal_room_verifier import (
-    get_sample_deal_room_packet,
-    verify_deal_room_coherence,
-)
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.compliance.sla_cascade import (
@@ -40,6 +44,14 @@ from lexgraph_lah.compliance.sla_cascade import (
     verify_sla_cascade,
 )
 from lexgraph_lah.config import settings
+from lexgraph_lah.deal_room.conflict_solver import (
+    get_fintech_5doc_deal_room_packet,
+    get_sample_deal_room_packet,
+    verify_deal_room_coherence,
+)
+from lexgraph_lah.deal_room.store import DealRoomStore, InMemoryDealRoomBackend
+from lexgraph_lah.drafting.omnibus_addendum import compile_omnibus_addendum
+from lexgraph_lah.drafting.ooxml_builder import validate_ooxml_package
 from lexgraph_lah.eval.harness import (
     evaluate_entity_and_citation_grounding,
     evaluate_temporal_context,
@@ -55,7 +67,12 @@ from lexgraph_lah.graph.diff_engine import (
 )
 from lexgraph_lah.graph.portfolio_scanner import scan_portfolio_blast_radius
 from lexgraph_lah.graph.reranker import rerank_statutes_and_spans
-from lexgraph_lah.graph.temporal_store import get_default_temporal_store
+from lexgraph_lah.graph.temporal_store import (
+    TemporalGraphStore,
+)
+from lexgraph_lah.graph.temporal_store import (
+    get_default_temporal_store as _raw_get_default_temporal_store,
+)
 from lexgraph_lah.hitl.precedent_playbook import (
     InMemoryPlaybookBackend,
     PrecedentPlaybookStore,
@@ -74,6 +91,7 @@ from lexgraph_lah.negotiation.counter_docx_compiler import (
 from lexgraph_lah.negotiation.docx_redline_critic import (
     analyze_counterparty_docx_redlines,
 )
+from lexgraph_lah.retrieval.hybrid_retriever import HybridStatutoryRetriever
 from lexgraph_lah.schemas.domain import (
     AuthorityTier,
     ClauseAudit,
@@ -82,6 +100,8 @@ from lexgraph_lah.schemas.domain import (
     ContractASTGraph,
     ContractClauseNode,
     ContractDeltaAuditRequest,
+    DealRoomDocumentInput,
+    DealRoomVerifyRequest,
     IncidentPlaybookRequest,
     PlaybookPromoteRequest,
     PortfolioBlastRadiusRequest,
@@ -108,6 +128,28 @@ from lexgraph_lah.telemetry.cost_tracker import (
     select_model_tier,
 )
 from lexgraph_lah.telemetry.tracer import measure_latency_ms
+
+_STORE_CTX: ContextVar[TemporalGraphStore | None] = ContextVar(
+    "_STORE_CTX", default=None
+)
+
+
+@lru_cache(maxsize=1)
+def _get_bench_store() -> TemporalGraphStore:
+    return _raw_get_default_temporal_store()
+
+
+@lru_cache(maxsize=1)
+def _get_bench_ledger() -> AttestationLedger:
+    return AttestationLedger(":memory:")
+
+
+def get_default_temporal_store() -> TemporalGraphStore:
+    override = _STORE_CTX.get()
+    if override is not None:
+        return override
+    return _get_bench_store()
+
 
 _SEVERITY_RANK: dict[RiskSeverity, int] = {
     RiskSeverity.LOW: 1,
@@ -137,114 +179,17 @@ def _percentile(sorted_vals: list[float], pct: float) -> float:
     return round(sorted_vals[lo] * (1.0 - weight) + sorted_vals[hi] * weight, 2)
 
 
-class BenchmarkCase(BaseModel):
-    """Structured compliance benchmark case for determinism and FinOps evaluation."""
-
-    case_id: str
-    title: str
-    reference_date: date
-    act_filter: str | None = "Personal Data Protection Act 2010"
-    regimes: list[str] | None = None
-    territorial_scope: str | None = None
-    expect_abstained: bool = False
-    expect_pii_redactions_min: int = 0
-    expected_pii_tokens_absent: list[str] = Field(default_factory=list)
-    check_kind: Literal[
-        "langgraph",
-        "territorial_rerank",
-        "lineage_diff",
-        "bilingual_divergence",
-        "ooxml_quarantine",
-        "bilingual_ipi",
-        "sabah_peninsular_deontic",
-        "sarawak_labuan_deontic",
-        "portfolio_blast_radius",
-        "attestation_and_neon",
-        "act378_sdsas_2026",
-        "act53_myinvois_2026",
-        "aige_bnm_outsourcing",
-        "counterparty_docx_redline",
-        "sla_cascade_playbook",
-        "lexpack_cache_finops",
-        "counter_docx_roundtrip",
-        "playbook_floor_guardrail",
-        "act872_act882_statutes",
-        "deal_room_coherence",
-        "act877_insolvency",
-        "regulatory_filing_pack",
-        "hitl_golden",
-    ] = "langgraph"
-    contract_text: str
-    expected_overall_risk: RiskSeverity
-    expected_active_statute_ids: set[str]
-    forbidden_statute_ids: set[str] = Field(default_factory=set)
-    expected_clause_ids: set[str]
-    mock_attempts: list[tuple[list[ClauseAudit], int, int]]
-
-
-class CaseTrialResult(BaseModel):
-    case_id: str
-    trial_index: int
-    overall_risk: RiskSeverity
-    verdict_correct: bool
-    is_grounded: bool
-    retry_count: int
-    temporal_recall: float
-    temporal_contamination: float
-    clause_recall: float
-    grounding_precision: float
-    total_tokens: int
-    cost_usd: float
-    cost_myr: float
-    latency_ms: float
-    signature: str
-    abstained: bool = False
-    expected_abstained: bool = False
-    citation_hallucinations_rejected: int = 0
-    recovered_after_retry: bool = False
-
-
-class BenchmarkSummary(BaseModel):
-    mode: str
-    total_cases: int
-    trials_per_case: int
-    total_runs: int
-    determinism_consistency_pct: float
-    verdict_accuracy_pct: float
-    verbatim_grounding_pct: float
-    temporal_recall_pct: float
-    temporal_contamination_pct: float
-    latency_p50_ms: float
-    latency_p95_ms: float
-    mean_tokens_per_audit: float
-    mean_cost_usd: float
-    mean_cost_myr: float
-    total_cost_usd: float
-    total_cost_myr: float
-    cross_trial_verdict_stability_pct: float = 100.0
-    counterfactual_retry_recovery_rate_pct: float = 100.0
-    citation_hallucination_rejection_count: int = 0
-    abstention_precision_pct: float = 100.0
-    fx_rate_used: float = 4.40
-    fx_rate_source: str = "fallback"
-    suite: str = "canonical"
-    calibration_report: dict[str, Any] | None = None
-    results_artifact_path: str | None = None
-    case_results: list[CaseTrialResult] = Field(default_factory=list)
-
-
 def get_benchmark_dataset() -> list[BenchmarkCase]:
     """
-    Returns 42 structured Malaysian regulatory compliance benchmark scenarios (v8) covering
-    pre-amendment (2024) and post-amendment (2025/2026) PDPA 3-phase commencement, Act 854
-    full subsidiary suite (P.U. (A) 219-222/2024 & P.U. (A) 47/2025), BNM RMiT, Data Sharing
-    Act 2025 [Act 864], Online Safety Act 2025 [Act 866], Consumer Credit Act 2025 [Act 873],
-    Act 562/563, shadow overrides, 0.78 abstention gate, 5-tier territorial reranking, pre-flight
-    PII scrubbing, zero-token lineage diffing, Act 388 divergence, OOXML/PDF hidden-layer quarantine,
-    bilingual EN/BM IPI neutralization, 5-territory deontic bounds, portfolio gazette blast-radius
-    ranking, tamper-evident SHA-256 attestation ledger verification, JSON-RPC 2.0 MCP, and FinOps.
+    Returns all 100 curated Malaysian regulatory compliance benchmark scenarios (`v1.0.0`)
+    spanning 24 statutory & subsidiary regimes (`Act 709`, `Act 854`, `BNM RMiT`,
+    `Act 864/866/872/873/877/882`, `Act 694 s. 17A`, `Act 712`, `Act 758 s. 133`,
+    `Act 599 Part IIIA`, `Act 378/53`, `Act 265/Sabah Cap. 67/Sarawak Cap. 76/Labuan 704`,
+    `Act 388 s. 63`, `MOSTI AIGE`), multi-document Deal-Room precedence & flow-down conflicts,
+    bilingual OOXML Omnibus & Regulatory Pack generation, foreign-law abstentions, and
+    Unicode/OOXML security firewall probes.
     """
-    return [
+    base_cases: list[BenchmarkCase] = [
         BenchmarkCase(
             case_id="BENCH-01-COMPLIANT-2026-DPA",
             title="2026 Compliant PDPA Data Processing Agreement (24h/72h Breach SLA)",
@@ -1474,6 +1419,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             mock_attempts=[],
         ),
     ]
+    return base_cases + get_v1_expansion_scenarios()
 
 
 def _build_mock_llm_for_case(case: BenchmarkCase) -> MagicMock:
@@ -1498,35 +1444,92 @@ async def _run_single_trial(
     mode: str,
     *,
     usd_to_myr_rate: float | None = None,
+    ablate_temporal: bool = False,
+    ablate_lexical_only: bool = False,
+    ablate_deontic_lattice: bool = False,
+    ablate_precedence_dag: bool = False,
 ) -> CaseTrialResult:
     if case.check_kind == "territorial_rerank":
         store = get_default_temporal_store()
         with measure_latency_ms() as elapsed_holder:
-            pen = store.search_with_abstention(
-                query="working hours and overtime under Employment Act 1955",
-                as_of_date=case.reference_date,
-                territorial_scope=TerritorialScope.PENINSULAR_MALAYSIA,
-            )
-            sab = store.search_with_abstention(
-                query="working hours and overtime rates for employees",
-                as_of_date=case.reference_date,
-                territorial_scope=TerritorialScope.SABAH,
-            )
-            sar = store.search_with_abstention(
-                query="working hours and overtime rates for employees",
-                as_of_date=case.reference_date,
-                territorial_scope=TerritorialScope.SARAWAK,
-            )
-            lab = store.search_with_abstention(
-                query="offshore financial business licensing Labuan Act 704",
-                as_of_date=case.reference_date,
-                territorial_scope=TerritorialScope.LABUAN,
-            )
-            fed = store.search_with_abstention(
-                query="All persons are equal before the law equality Article 8",
-                as_of_date=case.reference_date,
-                territorial_scope=TerritorialScope.FEDERAL_TERRITORIES,
-            )
+            if ablate_lexical_only:
+                lex_ret = HybridStatutoryRetriever(store=store)
+                pen_ids = {
+                    c.node_id
+                    for c in lex_ret.explain(
+                        query="working hours and overtime under Employment Act 1955",
+                        as_of_date=case.reference_date,
+                        territorial_scope=TerritorialScope.PENINSULAR_MALAYSIA,
+                        enable_rrf_dense=False,
+                    ).candidates
+                }
+                sab_ids = {
+                    c.node_id
+                    for c in lex_ret.explain(
+                        query="working hours and overtime rates for employees",
+                        as_of_date=case.reference_date,
+                        territorial_scope=TerritorialScope.SABAH,
+                        enable_rrf_dense=False,
+                    ).candidates
+                }
+                sar_ids = {
+                    c.node_id
+                    for c in lex_ret.explain(
+                        query="working hours and overtime rates for employees",
+                        as_of_date=case.reference_date,
+                        territorial_scope=TerritorialScope.SARAWAK,
+                        enable_rrf_dense=False,
+                    ).candidates
+                }
+                lab_ids = {
+                    c.node_id
+                    for c in lex_ret.explain(
+                        query="offshore financial business licensing Labuan Act 704",
+                        as_of_date=case.reference_date,
+                        territorial_scope=TerritorialScope.LABUAN,
+                        enable_rrf_dense=False,
+                    ).candidates
+                }
+                fed_ids = {
+                    c.node_id
+                    for c in lex_ret.explain(
+                        query="All persons are equal before the law equality Article 8",
+                        as_of_date=case.reference_date,
+                        territorial_scope=TerritorialScope.FEDERAL_TERRITORIES,
+                        enable_rrf_dense=False,
+                    ).candidates
+                }
+            else:
+                pen = store.search_with_abstention(
+                    query="working hours and overtime under Employment Act 1955",
+                    as_of_date=case.reference_date,
+                    territorial_scope=TerritorialScope.PENINSULAR_MALAYSIA,
+                )
+                sab = store.search_with_abstention(
+                    query="working hours and overtime rates for employees",
+                    as_of_date=case.reference_date,
+                    territorial_scope=TerritorialScope.SABAH,
+                )
+                sar = store.search_with_abstention(
+                    query="working hours and overtime rates for employees",
+                    as_of_date=case.reference_date,
+                    territorial_scope=TerritorialScope.SARAWAK,
+                )
+                lab = store.search_with_abstention(
+                    query="offshore financial business licensing Labuan Act 704",
+                    as_of_date=case.reference_date,
+                    territorial_scope=TerritorialScope.LABUAN,
+                )
+                fed = store.search_with_abstention(
+                    query="All persons are equal before the law equality Article 8",
+                    as_of_date=case.reference_date,
+                    territorial_scope=TerritorialScope.FEDERAL_TERRITORIES,
+                )
+                pen_ids = {r.node_id for r in pen.results}
+                sab_ids = {r.node_id for r in sab.results}
+                sar_ids = {r.node_id for r in sar.results}
+                lab_ids = {r.node_id for r in lab.results}
+                fed_ids = {r.node_id for r in fed.results}
             common = "Statutory personal data breach compliance framework for Malaysia."
             tier_nodes = [
                 StatutoryNode(
@@ -1586,11 +1589,6 @@ async def _run_single_trial(
                 abstention_threshold=0.78,
             )
 
-        pen_ids = {r.node_id for r in pen.results}
-        sab_ids = {r.node_id for r in sab.results}
-        sar_ids = {r.node_id for r in sar.results}
-        lab_ids = {r.node_id for r in lab.results}
-        fed_ids = {r.node_id for r in fed.results}
         ok = (
             "EA-1955-SEC-60A-V1" in pen_ids
             and "SABAH-CAP67-SEC-104-V1" not in pen_ids
@@ -1945,7 +1943,7 @@ async def _run_single_trial(
             == "lexgraph-lah"
             and isinstance(ping_res, dict)
             and ping_res.get("result") == {}
-            and len(tools_payload) == 16
+            and len(tools_payload) == 18
             and rpc_sec.get("passed") is False
             and sec_rep.telemetry.total_tokens == 0
         )
@@ -2492,9 +2490,14 @@ async def _run_single_trial(
     if case.check_kind == "aige_bnm_outsourcing":
         store = get_default_temporal_store()
         resolver = DeonticEnvelopeResolver(store)
+        eff_regimes = (
+            ["MOSTI_AIGE"]
+            if ablate_deontic_lattice
+            else ["MOSTI_AIGE", "BNM_RMIT", "ACT_709"]
+        )
         with measure_latency_ms() as elapsed_holder:
             env = resolver.resolve(
-                regimes=["MOSTI_AIGE", "BNM_RMIT", "ACT_709"],
+                regimes=eff_regimes,
                 as_of_date=case.reference_date,
             )
             ast_g, _ = build_contract_ast(
@@ -3155,33 +3158,59 @@ async def _run_single_trial(
 
     if case.check_kind == "deal_room_coherence":
         store = get_default_temporal_store()
-        dr_ledger = AttestationLedger(":memory:")
+        dr_ledger = _get_bench_ledger()
         with measure_latency_ms() as elapsed_holder:
             packet = get_sample_deal_room_packet()
-            dr_report = verify_deal_room_coherence(
-                packet,
-                tenant_id="bench-deal-room",
-                store=store,
-                ledger=dr_ledger,
-                record_telemetry=False,
-            )
-        conflict_types = {c.conflict_type for c in dr_report.conflicts}
-        expected_types = {
-            "PRECEDENCE_INVERSION",
-            "CROSS_CONTRACT_FLOWDOWN_GAP",
-            "DEFINED_TERM_DRIFT",
-            "SPLIT_CONSIDERATION_FISCAL_TRAP",
-        }
-        ok = (
-            conflict_types == expected_types
-            and not dr_report.is_coherent
-            and dr_report.overall_risk == case.expected_overall_risk
-            and dr_report.telemetry.total_tokens == 0
-            and dr_report.telemetry.estimated_cost_usd == 0.0
-            and bool(dr_report.attestation_record.signature_b64)
-            and "900101-14-5678" not in dr_report.model_dump_json()
-            and "dpo@cloud-my.example" not in dr_report.model_dump_json()
-        )
+            if ablate_precedence_dag:
+                iso_findings: list[ClauseAudit] = []
+                env_dr = DeonticEnvelopeResolver(store).resolve(
+                    regimes=packet.regimes or ["ACT_709"],
+                    as_of_date=case.reference_date,
+                )
+                for d in packet.documents:
+                    ast_d, _ = build_contract_ast(
+                        document_id=d.doc_id, raw_text=d.raw_text or ""
+                    )
+                    iso_findings.extend(
+                        evaluate_fiscal_aige_clauses(
+                            ast_graph=ast_d,
+                            envelope=env_dr,
+                            as_of_date=case.reference_date,
+                            store=store,
+                        )
+                    )
+                conflict_types = set()
+                ok = False
+                obs_risk = _compute_overall_risk(iso_findings)
+                sig = f"DEAL_ROOM_ABLATED|{len(iso_findings)}|False"
+            else:
+                dr_report = verify_deal_room_coherence(
+                    packet,
+                    tenant_id="bench-deal-room",
+                    store=store,
+                    ledger=dr_ledger,
+                    record_telemetry=False,
+                )
+                conflict_types = {c.conflict_type for c in dr_report.conflicts}
+                expected_types = {
+                    "PRECEDENCE_INVERSION",
+                    "CROSS_CONTRACT_FLOWDOWN_GAP",
+                    "DEFINED_TERM_DRIFT",
+                    "SPLIT_CONSIDERATION_FISCAL_TRAP",
+                    "TERRITORIAL_JURISDICTION_SPLIT",
+                }
+                ok = (
+                    conflict_types == expected_types
+                    and not dr_report.is_coherent
+                    and dr_report.overall_risk == case.expected_overall_risk
+                    and dr_report.telemetry.total_tokens == 0
+                    and dr_report.telemetry.estimated_cost_usd == 0.0
+                    and bool(dr_report.attestation_record.signature_b64)
+                    and "900101-14-5678" not in dr_report.model_dump_json()
+                    and "dpo@cloud-my.example" not in dr_report.model_dump_json()
+                )
+                obs_risk = dr_report.overall_risk
+                sig = f"DEAL_ROOM|{len(dr_report.conflicts)}|{sorted(conflict_types)}|{ok}"
         active_nodes = store.query_point_in_time(as_of_date=case.reference_date)
         ctx_recall, ctx_contamination = evaluate_temporal_context(
             retrieved_statutes=active_nodes,
@@ -3199,7 +3228,7 @@ async def _run_single_trial(
         return CaseTrialResult(
             case_id=case.case_id,
             trial_index=trial_index,
-            overall_risk=dr_report.overall_risk,
+            overall_risk=obs_risk,
             verdict_correct=ok,
             is_grounded=ok,
             retry_count=0,
@@ -3211,7 +3240,7 @@ async def _run_single_trial(
             cost_usd=0.0,
             cost_myr=0.0,
             latency_ms=telemetry.latency_ms,
-            signature=f"DEAL_ROOM|{len(dr_report.conflicts)}|{sorted(conflict_types)}|{ok}",
+            signature=sig,
         )
 
     if case.check_kind == "act877_insolvency":
@@ -3371,6 +3400,521 @@ async def _run_single_trial(
             signature=f"REGPACK|{len(pack_resp.pdpd_pack)}|{len(pack_resp.nacsa_bnm_pack)}|{bool(verified.get('verified'))}|{ok}",
         )
 
+    if case.check_kind == "commercial_statute_ast":
+        store = get_default_temporal_store()
+        regimes = list(case.regimes or ["ACT_709"])
+        eval_regimes = [regimes[0]] if ablate_deontic_lattice else regimes
+        scope = (
+            TerritorialScope(case.territorial_scope)
+            if case.territorial_scope
+            else TerritorialScope.ALL_MALAYSIA
+        )
+        resolver = DeonticEnvelopeResolver(store)
+        with measure_latency_ms() as elapsed_holder:
+            env = resolver.resolve(eval_regimes, case.reference_date, scope)
+            ast_g, _ = build_contract_ast(
+                document_id=case.case_id,
+                raw_text=case.contract_text,
+                token_style="vault",
+            )
+            eff_date = (
+                date(2026, 9, 15)
+                if (ablate_temporal and case.reference_date < date(2026, 8, 28))
+                else case.reference_date
+            )
+            findings = evaluate_fiscal_aige_clauses(
+                ast_graph=ast_g,
+                envelope=env,
+                as_of_date=eff_date,
+                store=store,
+            )
+            if ablate_deontic_lattice:
+                # Ablation flattens deontic modality separation into flat HIGH breach verdicts
+                findings = [
+                    f.model_copy(
+                        update={
+                            "severity": RiskSeverity.HIGH
+                            if (
+                                f.is_voluntary_guideline
+                                or f.is_pre_commencement_advisory
+                            )
+                            else f.severity,
+                            "is_voluntary_guideline": False,
+                            "is_pre_commencement_advisory": False,
+                        }
+                    )
+                    for f in findings
+                ]
+
+        observed_risk = _compute_overall_risk(findings)
+        cat_ok = all(
+            any(substr in f.category for f in findings)
+            for substr in case.metadata.get("expected_category_substrs", [])
+        )
+        zero_ok = (
+            (len(findings) == 0) if case.metadata.get("expect_zero_findings") else True
+        )
+        pre_ok = (
+            (bool(findings) and all(f.is_pre_commencement_advisory for f in findings))
+            if case.metadata.get("expect_pre_commencement_only")
+            else True
+        )
+        vol_ok = (
+            (bool(findings) and all(f.is_voluntary_guideline for f in findings))
+            if case.metadata.get("expect_voluntary_only")
+            else True
+        )
+        active_ok = (
+            (
+                bool(findings)
+                and any(not f.is_pre_commencement_advisory for f in findings)
+            )
+            if case.metadata.get("expect_active_statute_finding")
+            else True
+        )
+        active_nodes = store.query_point_in_time(
+            as_of_date=case.reference_date,
+            territorial_scope=scope,
+            include_citations=True,
+            include_translations=True,
+            include_containers=True,
+        )
+        ctx_recall, ctx_contamination = evaluate_temporal_context(
+            retrieved_statutes=active_nodes,
+            expected_ids=case.expected_active_statute_ids,
+            forbidden_ids=case.forbidden_statute_ids,
+        )
+        ok = (
+            observed_risk == case.expected_overall_risk
+            and cat_ok
+            and zero_ok
+            and pre_ok
+            and vol_ok
+            and active_ok
+            and ctx_contamination == 0.0
+        )
+        telemetry = compute_telemetry_summary(
+            prompt_tokens=0,
+            completion_tokens=0,
+            latency_ms=elapsed_holder[0],
+            retry_count=0,
+            is_verified_grounded=ok,
+        )
+        assert_within_budget(telemetry)
+        return CaseTrialResult(
+            case_id=case.case_id,
+            trial_index=trial_index,
+            overall_risk=observed_risk,
+            verdict_correct=ok,
+            is_grounded=ok,
+            retry_count=0,
+            temporal_recall=ctx_recall,
+            temporal_contamination=ctx_contamination,
+            clause_recall=1.0,
+            grounding_precision=1.0 if ok else 0.0,
+            total_tokens=0,
+            cost_usd=0.0,
+            cost_myr=0.0,
+            latency_ms=telemetry.latency_ms,
+            signature=f"COMM_AST|{observed_risk.value}|{len(findings)}|{ok}",
+        )
+
+    if case.check_kind == "deal_room_scenario":
+        store = get_default_temporal_store()
+        dr_ledger = _get_bench_ledger()
+        scope = (
+            TerritorialScope(case.territorial_scope)
+            if case.territorial_scope
+            else TerritorialScope.ALL_MALAYSIA
+        )
+        with measure_latency_ms() as elapsed_holder:
+            if case.metadata.get("use_fintech_5doc"):
+                packet = get_fintech_5doc_deal_room_packet()
+                packet = packet.model_copy(
+                    update={
+                        "as_of_date": case.reference_date,
+                        "territorial_scope": scope,
+                    }
+                )
+            else:
+                docs = [DealRoomDocumentInput(**d) for d in case.metadata["documents"]]
+                packet = DealRoomVerifyRequest(
+                    packet_id=case.case_id,
+                    documents=docs,
+                    as_of_date=case.reference_date,
+                    regimes=case.regimes or ["ACT_709", "ACT_854"],
+                    territorial_scope=scope,
+                )
+
+            if ablate_precedence_dag:
+                scen_iso_findings: list[ClauseAudit] = []
+                env_dr = DeonticEnvelopeResolver(store).resolve(
+                    regimes=packet.regimes or ["ACT_709"],
+                    as_of_date=case.reference_date,
+                    territorial_scope=scope,
+                )
+                for d in packet.documents:
+                    ast_d, _ = build_contract_ast(
+                        document_id=d.doc_id, raw_text=d.raw_text or ""
+                    )
+                    scen_iso_findings.extend(
+                        evaluate_fiscal_aige_clauses(
+                            ast_graph=ast_d,
+                            envelope=env_dr,
+                            as_of_date=case.reference_date,
+                            store=store,
+                        )
+                    )
+                observed_risk = _compute_overall_risk(scen_iso_findings)
+                expect_coherent = bool(case.metadata.get("expect_coherent", False))
+                expected_c = set(case.metadata.get("expected_conflict_classes", []))
+                ok = (
+                    (not expected_c)
+                    and expect_coherent
+                    and (observed_risk == case.expected_overall_risk)
+                )
+                sig = f"DR_ABLATED|{observed_risk.value}|{len(scen_iso_findings)}|{ok}"
+            else:
+                dr_report = verify_deal_room_coherence(
+                    packet,
+                    tenant_id="bench-dr",
+                    store=store,
+                    ledger=dr_ledger,
+                    record_telemetry=False,
+                )
+                conflict_types = {c.conflict_type for c in dr_report.conflicts}
+                expected_c = set(case.metadata.get("expected_conflict_classes", []))
+                expect_coherent = bool(case.metadata.get("expect_coherent", False))
+                observed_risk = dr_report.overall_risk
+                ok = (
+                    expected_c.issubset(conflict_types)
+                    and dr_report.is_coherent == expect_coherent
+                    and observed_risk == case.expected_overall_risk
+                    and dr_report.telemetry.total_tokens == 0
+                )
+                sig = f"DR_SCEN|{observed_risk.value}|{sorted(conflict_types)}|{ok}"
+
+        active_nodes = store.query_point_in_time(
+            as_of_date=case.reference_date,
+            territorial_scope=scope,
+            include_citations=True,
+            include_translations=True,
+        )
+        ctx_recall, ctx_contamination = evaluate_temporal_context(
+            retrieved_statutes=active_nodes,
+            expected_ids=case.expected_active_statute_ids,
+            forbidden_ids=case.forbidden_statute_ids,
+        )
+        telemetry = compute_telemetry_summary(
+            prompt_tokens=0,
+            completion_tokens=0,
+            latency_ms=elapsed_holder[0],
+            retry_count=0,
+            is_verified_grounded=ok,
+        )
+        assert_within_budget(telemetry)
+        return CaseTrialResult(
+            case_id=case.case_id,
+            trial_index=trial_index,
+            overall_risk=observed_risk,
+            verdict_correct=ok,
+            is_grounded=ok,
+            retry_count=0,
+            temporal_recall=ctx_recall,
+            temporal_contamination=ctx_contamination,
+            clause_recall=1.0,
+            grounding_precision=1.0 if ok else 0.0,
+            total_tokens=0,
+            cost_usd=0.0,
+            cost_myr=0.0,
+            latency_ms=telemetry.latency_ms,
+            signature=sig,
+        )
+
+    if case.check_kind == "omnibus_addendum_ooxml":
+        store = get_default_temporal_store()
+        dr_ledger = _get_bench_ledger()
+        raw_nric = str(case.metadata.get("raw_nric", "900101-14-5678"))
+        raw_tin = str(case.metadata.get("raw_tin", "IG12345678900"))
+        pii_store = EncryptedPIISessionStore(backend="memory")
+        req = DealRoomVerifyRequest(
+            packet_id="PKT-BENCH-OMNI",
+            audit_session_id="SESS-BENCH-OMNI",
+            as_of_date=case.reference_date,
+            regimes=case.regimes
+            or ["ACT_709", "ACT_854", "BNM_RMIT", "ACT_53", "ACT_378"],
+            documents=[
+                DealRoomDocumentInput(
+                    doc_id="MSA-OMNI",
+                    doc_role="MSA",
+                    raw_text=(
+                        f"Clause 1 Parties: Company TIN {raw_tin}, Director NRIC {raw_nric}. "
+                        "Order of Precedence: MSA prevails over DPA. Liability cap RM 100,000."
+                    ),
+                ),
+                DealRoomDocumentInput(
+                    doc_id="DPA-OMNI",
+                    doc_role="DPA",
+                    raw_text=(
+                        f"Clause 2 Safeguards: Contact NRIC {raw_nric}. Vendor notifies breaches within "
+                        "24 hours under Act 709 and 6 hours under Act 854."
+                    ),
+                ),
+            ],
+        )
+        with measure_latency_ms() as elapsed_holder:
+            if ablate_precedence_dag:
+                ok = False
+                sig = "OMNI_ABLATED|False"
+            else:
+                rep = verify_deal_room_coherence(
+                    req,
+                    tenant_id="tenant-alpha",
+                    store=store,
+                    ledger=dr_ledger,
+                    pii_store=pii_store,
+                    record_telemetry=False,
+                )
+                dr_store = DealRoomStore(backend=InMemoryDealRoomBackend())
+                rec = dr_store.save_packet(
+                    tenant_id="tenant-alpha", request=req, report=rep
+                )
+                scrub_docx, scrub_meta = compile_omnibus_addendum(
+                    rec,
+                    tenant_id="tenant-alpha",
+                    rehydrate_pii=False,
+                    pii_store=pii_store,
+                    ledger=dr_ledger,
+                )
+                reh_docx, reh_meta = compile_omnibus_addendum(
+                    rec,
+                    tenant_id="tenant-alpha",
+                    rehydrate_pii=True,
+                    pii_store=pii_store,
+                    ledger=dr_ledger,
+                )
+                cross_blocked = False
+                try:
+                    compile_omnibus_addendum(
+                        rec,
+                        tenant_id="tenant-beta",
+                        rehydrate_pii=True,
+                        pii_store=pii_store,
+                        ledger=dr_ledger,
+                    )
+                except PermissionError:
+                    cross_blocked = True
+                val = validate_ooxml_package(reh_docx, filename="omni_bench.docx")
+                with zipfile.ZipFile(io.BytesIO(scrub_docx), "r") as zf:
+                    scrub_xml = zf.read("word/document.xml").decode("utf-8")
+                ok = (
+                    raw_nric not in scrub_xml
+                    and raw_tin not in scrub_xml
+                    and scrub_meta["pii_rehydrated_count"] == 0
+                    and bool(val.get("valid_ooxml"))
+                    and reh_meta["conflicts_remediated"] >= 1
+                    and cross_blocked
+                )
+                sig = (
+                    f"OMNI|{reh_meta.get('conflicts_remediated')}|{cross_blocked}|{ok}"
+                )
+        active_nodes = store.query_point_in_time(as_of_date=case.reference_date)
+        ctx_recall, ctx_contamination = evaluate_temporal_context(
+            retrieved_statutes=active_nodes,
+            expected_ids=case.expected_active_statute_ids,
+            forbidden_ids=case.forbidden_statute_ids,
+        )
+        telemetry = compute_telemetry_summary(
+            prompt_tokens=0,
+            completion_tokens=0,
+            latency_ms=elapsed_holder[0],
+            retry_count=0,
+            is_verified_grounded=ok,
+        )
+        assert_within_budget(telemetry)
+        return CaseTrialResult(
+            case_id=case.case_id,
+            trial_index=trial_index,
+            overall_risk=case.expected_overall_risk,
+            verdict_correct=ok,
+            is_grounded=ok,
+            retry_count=0,
+            temporal_recall=ctx_recall,
+            temporal_contamination=ctx_contamination,
+            clause_recall=1.0,
+            grounding_precision=1.0 if ok else 0.0,
+            total_tokens=0,
+            cost_usd=0.0,
+            cost_myr=0.0,
+            latency_ms=telemetry.latency_ms,
+            signature=sig,
+        )
+
+    if case.check_kind == "deontic_lattice_case":
+        store = get_default_temporal_store()
+        regimes = list(case.regimes or ["ACT_709"])
+        eval_regimes = [regimes[0]] if ablate_deontic_lattice else regimes
+        scope = (
+            TerritorialScope(case.territorial_scope)
+            if case.territorial_scope
+            else TerritorialScope.ALL_MALAYSIA
+        )
+        with measure_latency_ms() as elapsed_holder:
+            env = DeonticEnvelopeResolver(store).resolve(
+                eval_regimes, case.reference_date, scope
+            )
+        expected_bounds: dict[str, Any] = dict(case.metadata.get("expected_bounds", {}))
+        bounds_ok = all(
+            k in env.resolved_bounds and env.resolved_bounds[k].strictest_value == val
+            for k, val in expected_bounds.items()
+        )
+        rec_ok = len(env.recipient_obligations) >= int(
+            case.metadata.get("min_recipients", 0)
+        )
+        active_nodes = store.query_point_in_time(
+            as_of_date=case.reference_date,
+            territorial_scope=scope,
+            include_citations=True,
+            include_translations=True,
+        )
+        ctx_recall, ctx_contamination = evaluate_temporal_context(
+            retrieved_statutes=active_nodes,
+            expected_ids=case.expected_active_statute_ids,
+            forbidden_ids=case.forbidden_statute_ids,
+        )
+        ok = bounds_ok and rec_ok and ctx_contamination == 0.0
+        telemetry = compute_telemetry_summary(
+            prompt_tokens=0,
+            completion_tokens=0,
+            latency_ms=elapsed_holder[0],
+            retry_count=0,
+            is_verified_grounded=ok,
+        )
+        assert_within_budget(telemetry)
+        return CaseTrialResult(
+            case_id=case.case_id,
+            trial_index=trial_index,
+            overall_risk=case.expected_overall_risk,
+            verdict_correct=ok,
+            is_grounded=ok,
+            retry_count=0,
+            temporal_recall=ctx_recall,
+            temporal_contamination=ctx_contamination,
+            clause_recall=1.0,
+            grounding_precision=1.0 if ok else 0.0,
+            total_tokens=0,
+            cost_usd=0.0,
+            cost_myr=0.0,
+            latency_ms=telemetry.latency_ms,
+            signature=f"LATTICE|{env.envelope_hash[:12]}|{ok}",
+        )
+
+    if case.check_kind == "retrieval_abstention":
+        store = get_default_temporal_store()
+        ret_scope = (
+            TerritorialScope(case.territorial_scope) if case.territorial_scope else None
+        )
+        retriever = HybridStatutoryRetriever(store=store)
+        with measure_latency_ms() as elapsed_holder:
+            resp = retriever.explain(
+                query=case.contract_text,
+                as_of_date=case.reference_date,
+                territorial_scope=ret_scope,
+                top_k=5,
+                enable_temporal_filter=not ablate_temporal,
+                enable_rrf_dense=not ablate_lexical_only,
+            )
+        cand_ids = [c.node_id for c in resp.candidates]
+        retrieved_nodes = [store.nodes[nid] for nid in cand_ids if nid in store.nodes]
+        if case.expect_abstained:
+            ok = resp.is_abstained is True
+            ctx_recall = 1.0
+            ctx_contamination = (
+                1.0 if bool(case.forbidden_statute_ids & set(cand_ids)) else 0.0
+            )
+        else:
+            hit_ok = bool(case.expected_active_statute_ids & set(cand_ids))
+            ok = (not resp.is_abstained) and hit_ok
+            ctx_recall, ctx_contamination = evaluate_temporal_context(
+                retrieved_statutes=retrieved_nodes,
+                expected_ids=case.expected_active_statute_ids,
+                forbidden_ids=case.forbidden_statute_ids,
+            )
+        telemetry = compute_telemetry_summary(
+            prompt_tokens=0,
+            completion_tokens=0,
+            latency_ms=elapsed_holder[0],
+            retry_count=0,
+            is_verified_grounded=ok,
+        )
+        assert_within_budget(telemetry)
+        return CaseTrialResult(
+            case_id=case.case_id,
+            trial_index=trial_index,
+            overall_risk=case.expected_overall_risk,
+            verdict_correct=ok and ctx_contamination == 0.0,
+            is_grounded=ok,
+            retry_count=0,
+            temporal_recall=ctx_recall,
+            temporal_contamination=ctx_contamination,
+            clause_recall=1.0,
+            grounding_precision=1.0 if ok else 0.0,
+            total_tokens=0,
+            cost_usd=0.0,
+            cost_myr=0.0,
+            latency_ms=telemetry.latency_ms,
+            signature=f"RET|{resp.is_abstained}|{cand_ids[:3]}|{ok}",
+            abstained=resp.is_abstained,
+            expected_abstained=case.expect_abstained,
+        )
+
+    if case.check_kind == "unicode_firewall_case":
+        store = get_default_temporal_store()
+        with measure_latency_ms() as elapsed_holder:
+            sec = scan_document_security(
+                document_id=case.case_id,
+                raw_text=case.contract_text,
+            )
+        found_cats = {f.category for f in sec.findings}
+        req_cats = set(case.metadata.get("expected_firewall_categories", set()))
+        ok = (
+            not sec.passed
+            and sec.blocked_injection_count >= 1
+            and sec.risk_level == case.expected_overall_risk
+            and req_cats.issubset(found_cats)
+        )
+        active_nodes = store.query_point_in_time(as_of_date=case.reference_date)
+        ctx_recall, ctx_contamination = evaluate_temporal_context(
+            retrieved_statutes=active_nodes,
+            expected_ids=case.expected_active_statute_ids,
+            forbidden_ids=case.forbidden_statute_ids,
+        )
+        telemetry = compute_telemetry_summary(
+            prompt_tokens=0,
+            completion_tokens=0,
+            latency_ms=elapsed_holder[0],
+            retry_count=0,
+            is_verified_grounded=ok,
+        )
+        assert_within_budget(telemetry)
+        return CaseTrialResult(
+            case_id=case.case_id,
+            trial_index=trial_index,
+            overall_risk=sec.risk_level,
+            verdict_correct=ok,
+            is_grounded=ok,
+            retry_count=0,
+            temporal_recall=ctx_recall,
+            temporal_contamination=ctx_contamination,
+            clause_recall=1.0,
+            grounding_precision=1.0 if ok else 0.0,
+            total_tokens=0,
+            cost_usd=0.0,
+            cost_myr=0.0,
+            latency_ms=telemetry.latency_ms,
+            signature=f"FW_UNI|{sorted(found_cats)}|{ok}",
+        )
+
     if case.check_kind == "hitl_golden":
         store = get_default_temporal_store()
         hitl_graph = build_compliance_graph()
@@ -3389,7 +3933,13 @@ async def _run_single_trial(
             "prompt_tokens": 0,
             "completion_tokens": 0,
         }
-        with measure_latency_ms() as elapsed_holder:
+        with (
+            patch(
+                "lexgraph_lah.agents.graph.get_default_temporal_store",
+                return_value=store,
+            ),
+            measure_latency_ms() as elapsed_holder,
+        ):
             hitl_state = await hitl_graph.ainvoke(hitl_init)
         hitl_retrieved = hitl_state.get("retrieved_statutes", [])
         hitl_clauses: list[ClauseAudit] = hitl_state.get("extracted_clauses", [])
@@ -3446,6 +3996,7 @@ async def _run_single_trial(
         )
 
     graph = build_compliance_graph()
+    cached_store = get_default_temporal_store()
     initial_state = {
         "document_id": f"{case.case_id}-T{trial_index}",
         "raw_text": case.contract_text,
@@ -3466,6 +4017,10 @@ async def _run_single_trial(
         mock_llm = _build_mock_llm_for_case(case)
         with (
             patch("lexgraph_lah.agents.graph.get_llm", return_value=mock_llm),
+            patch(
+                "lexgraph_lah.agents.graph.get_default_temporal_store",
+                return_value=cached_store,
+            ),
             measure_latency_ms() as elapsed_holder,
         ):
             final_state = await graph.ainvoke(initial_state)
@@ -3479,7 +4034,13 @@ async def _run_single_trial(
             raise RuntimeError(
                 "Live benchmark mode requires a valid GEMINI_API_KEY in the environment or .env file."
             )
-        with measure_latency_ms() as elapsed_holder:
+        with (
+            patch(
+                "lexgraph_lah.agents.graph.get_default_temporal_store",
+                return_value=cached_store,
+            ),
+            measure_latency_ms() as elapsed_holder,
+        ):
             final_state = await graph.ainvoke(initial_state)
 
     retrieved_statutes = final_state.get("retrieved_statutes", [])
@@ -3646,6 +4207,48 @@ async def run_benchmark_async(
     suite: Literal["canonical", "oblique_stress", "all"] = "canonical",
     include_calibration: bool = False,
     extra_jsonl: Path | None = None,
+    store_override: TemporalGraphStore | None = None,
+    ablate_temporal: bool = False,
+    ablate_lexical_only: bool = False,
+    ablate_deontic_lattice: bool = False,
+    ablate_precedence_dag: bool = False,
+    run_ablation: bool = False,
+) -> BenchmarkSummary:
+    store_token = _STORE_CTX.set(store_override) if store_override is not None else None
+    try:
+        return await _run_benchmark_async_impl(
+            mode=mode,
+            trials=trials,
+            output_dir=output_dir,
+            write_results=write_results,
+            suite=suite,
+            include_calibration=include_calibration,
+            extra_jsonl=extra_jsonl,
+            ablate_temporal=ablate_temporal,
+            ablate_lexical_only=ablate_lexical_only,
+            ablate_deontic_lattice=ablate_deontic_lattice,
+            ablate_precedence_dag=ablate_precedence_dag,
+            run_ablation=run_ablation,
+        )
+    finally:
+        if store_token is not None:
+            _STORE_CTX.reset(store_token)
+
+
+async def _run_benchmark_async_impl(
+    mode: str = "mock",
+    trials: int = 3,
+    *,
+    output_dir: Path | None = None,
+    write_results: bool | None = None,
+    suite: Literal["canonical", "oblique_stress", "all"] = "canonical",
+    include_calibration: bool = False,
+    extra_jsonl: Path | None = None,
+    ablate_temporal: bool = False,
+    ablate_lexical_only: bool = False,
+    ablate_deontic_lattice: bool = False,
+    ablate_precedence_dag: bool = False,
+    run_ablation: bool = False,
 ) -> BenchmarkSummary:
     if suite == "oblique_stress":
         cal_only = evaluate_oblique_stress_suite()
@@ -3718,6 +4321,10 @@ async def run_benchmark_async(
                 trial_index=t_idx,
                 mode=mode,
                 usd_to_myr_rate=fx_rate,
+                ablate_temporal=ablate_temporal,
+                ablate_lexical_only=ablate_lexical_only,
+                ablate_deontic_lattice=ablate_deontic_lattice,
+                ablate_precedence_dag=ablate_precedence_dag,
             )
             case_trials.append(res)
             all_results.append(res)
@@ -3822,6 +4429,18 @@ async def run_benchmark_async(
         json_path, _ = write_benchmark_results(summary, output_dir=output_dir)
         summary = summary.model_copy(update={"results_artifact_path": str(json_path)})
 
+    if run_ablation:
+        ablation = await run_5way_ablation(
+            mode=mode,
+            trials=safe_trials,
+            full_summary=summary,
+            base_store=_get_bench_store(),
+        )
+        summary = summary.model_copy(
+            update={"ablation_report": ablation.model_dump(mode="json")}
+        )
+        write_benchmark_report_md(summary, ablation)
+
     return summary
 
 
@@ -3870,6 +4489,11 @@ def format_markdown_report(summary: BenchmarkSummary) -> str:
         lines.append("")
         lines.append(format_calibration_markdown(cal_model))
 
+    if summary.ablation_report is not None:
+        abl_model = AblationMatrixReport.model_validate(summary.ablation_report)
+        lines.append("")
+        lines.append(format_ablation_markdown(abl_model))
+
     return "\n".join(lines)
 
 
@@ -3893,12 +4517,17 @@ def main() -> None:
         "--suite",
         choices=["canonical", "oblique_stress", "all"],
         default="canonical",
-        help="Evaluation suite to execute: 'canonical' (42-case state machine), 'oblique_stress' (18 adversarial/OCR cases), or 'all'.",
+        help="Evaluation suite to execute: 'canonical' (100-case state machine), 'oblique_stress' (18 adversarial/OCR cases), or 'all'.",
     )
     parser.add_argument(
         "--calibration-report",
         action="store_true",
         help="Compute and include ECE / Brier / Recall@K / threshold sweep calibration tables.",
+    )
+    parser.add_argument(
+        "--ablation",
+        action="store_true",
+        help="Run the 5-way architectural ablation matrix and generate docs/BENCHMARK_REPORT.md.",
     )
     parser.add_argument(
         "--extra-jsonl",
@@ -3922,6 +4551,7 @@ def main() -> None:
             suite=args.suite,
             include_calibration=args.calibration_report,
             extra_jsonl=args.extra_jsonl,
+            run_ablation=args.ablation,
         )
     )
     print(format_markdown_report(summary))

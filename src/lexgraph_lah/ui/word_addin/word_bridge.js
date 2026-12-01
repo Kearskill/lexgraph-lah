@@ -264,6 +264,33 @@
         commentBody
       });
       return simReply || { inserted: true, method: 'mock_comment', mode: 'mock_standalone' };
+    },
+
+    async insertSafeHarborClause({ clauseId, title, text, statutoryCite }) {
+      const cleanText = String(text || '').trim();
+      if (!cleanText) {
+        return { inserted: false, reason: 'Empty safe-harbor clause text' };
+      }
+      if (isRealOfficeAvailable()) {
+        return globalScope.Word.run(async context => {
+          const hasTrackApi = supportsWordApi14();
+          if (hasTrackApi && globalScope.Word.ChangeTrackingMode) {
+            context.document.changeTrackingMode = globalScope.Word.ChangeTrackingMode.trackAll;
+          }
+          const range = context.document.getSelection();
+          range.insertText(`\n\n${cleanText}`, globalScope.Word.InsertLocation.after);
+          await context.sync();
+          return { inserted: true, trackedChangesEnabled: hasTrackApi, mode: 'office_js' };
+        });
+      }
+      const simReply = await postToSimulator('LEXGRAPH_INSERT_SAFE_HARBOR', {
+        clauseId: clauseId || 'SH-CUSTOM',
+        title: title || 'Malaysian Statutory Safe-Harbor Clause',
+        text: cleanText,
+        statutoryCite: statutoryCite || 'Malaysian Statutory Floor',
+        author: 'LexGraph Safe-Harbor Studio'
+      });
+      return simReply || { inserted: true, trackedChangesEnabled: true, mode: 'mock_standalone' };
     }
   };
 

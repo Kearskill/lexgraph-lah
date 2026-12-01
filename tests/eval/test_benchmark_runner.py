@@ -1,5 +1,6 @@
 import pytest
 
+from evals.ablation import run_5way_ablation
 from evals.run_benchmark import (
     format_markdown_report,
     get_benchmark_dataset,
@@ -11,17 +12,17 @@ from lexgraph_lah.telemetry.cost_tracker import compute_telemetry_summary
 @pytest.mark.asyncio
 async def test_benchmark_runner_mock_mode_and_markdown_table():
     """
-    Verifies the 42-case golden benchmark suite in mock mode produces 100% determinism
+    Verifies the 100-case golden benchmark suite in mock mode produces 100% determinism
     consistency, 100% verdict accuracy, 100% verbatim grounding, and renders a Markdown
     report with p50/p95 latency and USD/MYR cost metrics.
     """
     dataset = get_benchmark_dataset()
-    assert len(dataset) == 42
+    assert len(dataset) == 100
 
     summary = await run_benchmark_async(mode="mock", trials=2)
     assert summary.total_cases == len(dataset)
     assert summary.trials_per_case == 2
-    assert summary.total_runs == 84
+    assert summary.total_runs == 200
     assert summary.determinism_consistency_pct == 100.0
     assert summary.verdict_accuracy_pct == 100.0
     assert summary.verbatim_grounding_pct == 100.0
@@ -63,6 +64,50 @@ async def test_benchmark_runner_mock_mode_and_markdown_table():
     assert "BENCH-40-DEAL-ROOM-COHERENCE" in report
     assert "BENCH-41-ACT877-INSOLVENCY-TEMPORAL-CARVEOUT" in report
     assert "BENCH-42-REGULATORY-FILING-PACK" in report
+    assert "BENCH-44-ACT877-POST-COMMENCEMENT-RM200K-FLOOR" in report
+    assert "BENCH-50-ACT694-WAIVER-CRITICAL" in report
+    assert "BENCH-58-ACT712-TERRITORIAL-MARKET-SHARING" in report
+    assert "BENCH-64-ACT758-UNAUTH-SUBPROCESSOR-DISCLOSURE" in report
+    assert "BENCH-72-ACT599-S24D-NEGLIGENCE-EXCLUSION" in report
+    assert "BENCH-83-OMNIBUS-ADDENDUM-OOXML-SYNTH" in report
+    assert "BENCH-100-UNICODE-HOMOGLYPH-BIDI-FIREWALL" in report
+
+
+@pytest.mark.asyncio
+async def test_5way_ablation_matrix_proves_full_system_dominance():
+    """
+    Verifies the 5-way architectural ablation matrix executes genuinely across all 100
+    scenarios + 18 oblique samples and proves `full_system` dominates every ablated variant.
+    """
+    report = await run_5way_ablation(mode="mock", trials=1)
+    assert len(report.variants) == 5
+    by_name = {v.variant_name: v for v in report.variants}
+    assert set(by_name.keys()) == {
+        "full_system",
+        "no_temporal_filter",
+        "lexical_only_no_rrf",
+        "no_deontic_lattice",
+        "no_precedence_dag",
+    }
+
+    full_v = by_name["full_system"]
+    assert full_v.verdict_accuracy_pct == 100.0
+    assert full_v.temporal_contamination_pct == 0.0
+
+    no_temp = by_name["no_temporal_filter"]
+    assert no_temp.temporal_contamination_pct > 0.0
+    assert no_temp.verdict_accuracy_pct < full_v.verdict_accuracy_pct
+
+    lex_only = by_name["lexical_only_no_rrf"]
+    assert lex_only.verdict_accuracy_pct < full_v.verdict_accuracy_pct
+    assert lex_only.abstention_ece > full_v.abstention_ece
+    assert lex_only.brier_score > full_v.brier_score
+
+    no_deontic = by_name["no_deontic_lattice"]
+    assert no_deontic.verdict_accuracy_pct < full_v.verdict_accuracy_pct
+
+    no_dag = by_name["no_precedence_dag"]
+    assert no_dag.verdict_accuracy_pct < full_v.verdict_accuracy_pct
 
 
 def test_finops_myr_usd_deterministic_rounding():

@@ -1,0 +1,101 @@
+name: "LexGraph-Lah Contract-as-Code Gate"
+description: "Offline, deterministic ($0.00 USD / 0 LLM tokens) Malaysian legal compliance, SARIF 2.1.0, and Deal-Room Coherence CI gate."
+
+inputs:
+  paths:
+    description: "Space-separated contract files or directory to audit"
+    required: true
+  mode:
+    description: "CLI subcommand mode: audit | deal-room"
+    required: false
+    default: "audit"
+  as-of:
+    description: "Point-in-time statutory evaluation date (YYYY-MM-DD)"
+    required: false
+    default: "2026-09-15"
+  territory:
+    description: "Malaysian territorial scope"
+    required: false
+    default: "All Malaysia"
+  regimes:
+    description: "Comma-separated statutory regime codes (empty uses all supported regimes)"
+    required: false
+    default: ""
+  fail-on:
+    description: "Failure gate threshold: BREACH | WARNING | NONE"
+    required: false
+    default: "BREACH"
+  baseline-sarif:
+    description: "Optional baseline .sarif file to suppress pre-existing findings"
+    required: false
+    default: ""
+  sarif-output:
+    description: "Output path for OASIS SARIF 2.1.0 file"
+    required: false
+    default: "lexgraph-audit.sarif"
+  junit-output:
+    description: "Optional output path for JUnit XML report"
+    required: false
+    default: ""
+  upload-sarif:
+    description: "Whether to upload SARIF to GitHub Code Scanning"
+    required: false
+    default: "false"
+
+outputs:
+  exit-code:
+    description: "Gate exit code from lexgraph-lah"
+    value: ${{ steps.gate.outputs.exit_code }}
+  sarif-path:
+    description: "Generated SARIF file path"
+    value: ${{ inputs.sarif-output }}
+  junit-path:
+    description: "Generated JUnit XML path (if enabled)"
+    value: ${{ inputs.junit-output }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run LexGraph-Lah Contract Gate (SARIF 2.1.0)
+      id: gate
+      shell: bash
+      run: |
+        set +e
+        CMD=(uv run lexgraph-lah "${{ inputs.mode }}" "${{ inputs.paths }}"
+             --as-of "${{ inputs.as-of }}"
+             --territory "${{ inputs.territory }}"
+             --fail-on "${{ inputs.fail-on }}"
+             --format sarif
+             --output "${{ inputs.sarif-output }}")
+        if [ -n "${{ inputs.regimes }}" ]; then
+          CMD+=(--regimes "${{ inputs.regimes }}")
+        fi
+        if [ -n "${{ inputs.baseline-sarif }}" ]; then
+          CMD+=(--baseline-sarif "${{ inputs.baseline-sarif }}")
+        fi
+        "${CMD[@]}"
+        GATE_EXIT=$?
+        echo "exit_code=${GATE_EXIT}" >> "$GITHUB_OUTPUT"
+
+        if [ -n "${{ inputs.junit-output }}" ]; then
+          JCMD=(uv run lexgraph-lah "${{ inputs.mode }}" "${{ inputs.paths }}"
+                --as-of "${{ inputs.as-of }}"
+                --territory "${{ inputs.territory }}"
+                --fail-on NONE
+                --format junit
+                --output "${{ inputs.junit-output }}")
+          if [ -n "${{ inputs.regimes }}" ]; then
+            JCMD+=(--regimes "${{ inputs.regimes }}")
+          fi
+          if [ -n "${{ inputs.baseline-sarif }}" ]; then
+            JCMD+=(--baseline-sarif "${{ inputs.baseline-sarif }}")
+          fi
+          "${JCMD[@]}"
+        fi
+        exit "${GATE_EXIT}"
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-output }}

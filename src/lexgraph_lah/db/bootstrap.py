@@ -37,6 +37,10 @@ NEO4J_BOOTSTRAP_STATEMENTS: tuple[str, ...] = (
         "CREATE INDEX statutory_node_gazette_idx IF NOT EXISTS "
         "FOR (n:StatutoryNode) ON (n.gazette_date)"
     ),
+    (
+        "CREATE INDEX statutory_node_regime_idx IF NOT EXISTS "
+        "FOR (n:StatutoryNode) ON (n.regime_code, n.language)"
+    ),
 )
 
 POSTGRES_BOOTSTRAP_STATEMENTS: tuple[str, ...] = (
@@ -150,6 +154,22 @@ POSTGRES_BOOTSTRAP_STATEMENTS: tuple[str, ...] = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_finops_ledger_month ON finops_usage_ledger (billing_month)",
+    """
+    CREATE TABLE IF NOT EXISTS deal_room_packets (
+        tenant_id TEXT NOT NULL,
+        packet_id TEXT NOT NULL,
+        audit_session_id TEXT NOT NULL,
+        as_of_date TEXT NOT NULL,
+        overall_risk TEXT NOT NULL,
+        is_coherent BOOLEAN NOT NULL,
+        document_count INTEGER NOT NULL,
+        conflict_count INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, packet_id)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_deal_room_tenant_updated ON deal_room_packets (tenant_id, updated_at)",
 )
 
 
@@ -220,6 +240,7 @@ def _collect_configured_postgres_dsns() -> list[str]:
         settings.playbook_postgres_dsn,
         settings.hitl_postgres_dsn,
         settings.finops_postgres_dsn,
+        settings.deal_room_postgres_dsn,
     )
     unique: list[str] = []
     seen: set[str] = set()
