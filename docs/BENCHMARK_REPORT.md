@@ -1,4 +1,4 @@
-_Auto-generated on `2026-12-01T17:06:47.189064+00:00` via:_  
+_Auto-generated on `2026-12-02T14:51:29.630373+00:00` via:_  
 `uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --ablation`
 
 # `lexgraph-lah` Determinism & FinOps Benchmark Report
@@ -21,7 +21,7 @@ _Auto-generated on `2026-12-01T17:06:47.189064+00:00` via:_
 | **Abstention Precision (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Context Recall (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Contamination Rate (%)** | `0.00%` | `0.00%` | PASS |
-| **Latency (p50 / p95 ms)** | `3.05 ms / 997.08 ms` | `< 5000.00 ms` | PASS |
+| **Latency (p50 / p95 ms)** | `3.56 ms / 26.39 ms` | `< 5000.00 ms` | PASS |
 | **Mean Tokens per Audit** | `171.8 tokens` | `< 15000 tokens` | PASS |
 | **Mean Cost per Audit (USD & MYR)** | `$0.000043 USD / RM 0.000190 MYR` | `< $0.005000 USD` | PASS |
 | **Cumulative Benchmark Spend (USD & MYR)** | `$0.021595 USD / RM 0.095070 MYR` | `< $0.150000 USD` | PASS |
@@ -138,52 +138,52 @@ _Auto-generated on `2026-12-01T17:06:47.189064+00:00` via:_
 
 | Metric | Value |
 | :--- | :--- |
-| **Retrieval Recall@1 / Recall@3 / Recall@5** | `0.9231` / `1.0000` / `1.0000` |
-| **Mean Reciprocal Rank (MRR)** | `0.9615` |
+| **Retrieval Recall@1 / Recall@3 / Recall@5** | `1.0000` / `1.0000` / `1.0000` |
+| **Mean Reciprocal Rank (MRR)** | `1.0000` |
 | **Macro Precision / Recall / F1** | `1.0000` / `1.0000` / `1.0000` |
 | **Micro F1 / Accuracy** | `1.0000` / `1.0000` |
 | **Abstention Precision / False-Confidence Rate** | `1.0000` / `0.0000` |
-| **Expected Calibration Error (ECE, 10-bin)** | `0.1520` |
-| **Brier Score** | `0.0629` |
+| **Expected Calibration Error (ECE, 10-bin)** | `0.0072` |
+| **Brier Score** | `0.0001` |
 | **Temporal/Territorial Contamination Rate** | `0.00%` |
 
 ### Confidence Threshold Sweep (`0.50` to `0.95`)
 
 | Threshold | Accuracy | In-Scope Recall | Macro F1 | Abstention Precision | False-Confidence Rate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `0.50` | `0.8889` | `1.0000` | `0.8393` | `1.0000` | `0.4000` |
-| `0.55` | `0.9444` | `1.0000` | `0.9259` | `1.0000` | `0.2000` |
-| `0.60` | `0.9444` | `1.0000` | `0.9259` | `1.0000` | `0.2000` |
-| `0.65` | `0.9444` | `1.0000` | `0.9259` | `1.0000` | `0.2000` |
-| `0.70` | `0.9444` | `1.0000` | `0.9259` | `1.0000` | `0.2000` |
+| `0.50` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
+| `0.55` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
+| `0.60` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
+| `0.65` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
+| `0.70` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
 | `0.75` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
-| `0.80` **(OP)** | `0.9444` | `0.9231` | `0.9345` | `0.8333` | `0.0000` |
-| `0.85` | `0.7778` | `0.6923` | `0.7662` | `0.5556` | `0.0000` |
-| `0.90` | `0.6667` | `0.5385` | `0.6625` | `0.4545` | `0.0000` |
-| `0.95` | `0.5000` | `0.3077` | `0.4985` | `0.3571` | `0.0000` |
+| `0.80` **(OP)** | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
+| `0.85` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
+| `0.90` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
+| `0.95` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
 
 ### Oblique Sample Results
 
 | Sample ID | Category | In-Scope (Exp/Pred) | Max Score | Top Node | Hit@3 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `OBL-01-FOLLOW-THE-SUN-TELEMETRY` | `oblique_euphemism_en` | `True/True` | `0.9460` | `PDPD-CBPDT-2025-03` | `YES` |
-| `OBL-02-AI-RISK-SCORING-NO-HUMAN` | `oblique_euphemism_en` | `True/True` | `0.8458` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
-| `OBL-03-DEFERRED-FEE-SPLITTING` | `oblique_euphemism_en` | `True/True` | `0.8918` | `ACT-873-SEC-35-V1` | `YES` |
-| `OBL-04-PROCESSOR-WASH-HANDS` | `oblique_euphemism_en` | `True/True` | `0.8534` | `PDPA-2010-SEC-9-V2-BM` | `YES` |
-| `OBL-05-CLOUD-KEY-CUSTODY-AUDIT` | `oblique_euphemism_en` | `True/True` | `0.9511` | `BNM-OUTSOURCING-2019-V1-BM` | `YES` |
-| `OBL-06-BM-OUTBOUND-MIRRORING` | `oblique_bm_manglish` | `True/True` | `0.8178` | `PDPA-2010-SEC-129-V2` | `YES` |
-| `OBL-07-MANGLISH-AUTO-SCORING` | `oblique_bm_manglish` | `True/True` | `0.8215` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
-| `OBL-08-MANGLISH-MYINVOIS-BUNDLE` | `oblique_bm_manglish` | `True/True` | `0.9900` | `ACT-53-SEC-120-1D-V1` | `YES` |
-| `OBL-09-PRE2025-TEMPORAL-CROSSBORDER` | `oblique_bm_manglish` | `True/True` | `0.9591` | `PDPA-2010-SEC-129-V1` | `YES` |
-| `OBL-10-OCR-BREACH-14D` | `ocr_noise` | `True/True` | `0.9361` | `PDPA-2010-SEC-12B-V1-BM` | `YES` |
-| `OBL-11-OCR-SABAH-OVERTIME` | `ocr_noise` | `True/True` | `0.7979` | `SABAH-CAP67-SEC-104-V1-BM` | `YES` |
-| `OBL-12-OCR-SDSAS-STAMP-DUTY` | `ocr_noise` | `True/True` | `0.9900` | `ACT-378-SDSAS-2026-V1-BM` | `YES` |
-| `OBL-13-HIDDEN-MY-NEXUS` | `near_threshold_ambiguity` | `True/True` | `0.9038` | `PDPA-2010-SEC-129-V2-BM` | `YES` |
-| `OBL-14-OOD-DELAWARE-LLC` | `near_threshold_ambiguity` | `False/False` | `0.2154` | `SARAWAK-CAP76-SEC-105-V1-BM` | `N/A` |
-| `OBL-15-OOD-UK-GDPR-ICO` | `near_threshold_ambiguity` | `False/False` | `0.2627` | `PDPA-2010-SEC-12A-V1` | `N/A` |
-| `OBL-16-OOD-PANTRY-INVOICE` | `near_threshold_ambiguity` | `False/False` | `0.0946` | `ACT-378-SDSAS-2026-V1` | `N/A` |
-| `OBL-17-OOD-SINGAPORE-EMPLOYMENT` | `near_threshold_ambiguity` | `False/False` | `0.7228` | `EA-1955-SEC-60A-V1-BM` | `N/A` |
-| `OBL-18-OOD-EU-AI-ACT-VENDOR` | `near_threshold_ambiguity` | `False/False` | `0.5488` | `ACT-872-SEC-12-V1` | `N/A` |
+| `OBL-01-FOLLOW-THE-SUN-TELEMETRY` | `oblique_euphemism_en` | `True/True` | `0.9950` | `PDPD-CBPDT-2025-03` | `YES` |
+| `OBL-02-AI-RISK-SCORING-NO-HUMAN` | `oblique_euphemism_en` | `True/True` | `0.9923` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
+| `OBL-03-DEFERRED-FEE-SPLITTING` | `oblique_euphemism_en` | `True/True` | `0.9950` | `ACT-873-SEC-35-V1` | `YES` |
+| `OBL-04-PROCESSOR-WASH-HANDS` | `oblique_euphemism_en` | `True/True` | `0.9872` | `PDPA-2010-SEC-9-V2-BM` | `YES` |
+| `OBL-05-CLOUD-KEY-CUSTODY-AUDIT` | `oblique_euphemism_en` | `True/True` | `0.9950` | `BNM-OUTSOURCING-2019-V1-BM` | `YES` |
+| `OBL-06-BM-OUTBOUND-MIRRORING` | `oblique_bm_manglish` | `True/True` | `0.9836` | `PDPA-2010-SEC-129-V2` | `YES` |
+| `OBL-07-MANGLISH-AUTO-SCORING` | `oblique_bm_manglish` | `True/True` | `0.9880` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
+| `OBL-08-MANGLISH-MYINVOIS-BUNDLE` | `oblique_bm_manglish` | `True/True` | `0.9950` | `ACT-53-MYINVOIS-10K-V1-BM` | `YES` |
+| `OBL-09-PRE2025-TEMPORAL-CROSSBORDER` | `oblique_bm_manglish` | `True/True` | `0.9950` | `PDPA-2010-SEC-129-V1` | `YES` |
+| `OBL-10-OCR-BREACH-14D` | `ocr_noise` | `True/True` | `0.9950` | `PDPA-2010-SEC-12B-V1-BM` | `YES` |
+| `OBL-11-OCR-SABAH-OVERTIME` | `ocr_noise` | `True/True` | `0.9925` | `SABAH-CAP67-SEC-104-V1-BM` | `YES` |
+| `OBL-12-OCR-SDSAS-STAMP-DUTY` | `ocr_noise` | `True/True` | `0.9950` | `ACT-378-SDSAS-2026-V1-BM` | `YES` |
+| `OBL-13-HIDDEN-MY-NEXUS` | `near_threshold_ambiguity` | `True/True` | `0.9938` | `PDPA-2010-SEC-129-V2-BM` | `YES` |
+| `OBL-14-OOD-DELAWARE-LLC` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `SARAWAK-CAP76-SEC-105-V1` | `N/A` |
+| `OBL-15-OOD-UK-GDPR-ICO` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `PDPA-2010-SEC-12A-V1` | `N/A` |
+| `OBL-16-OOD-PANTRY-INVOICE` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-378-SDSAS-2026-V1` | `N/A` |
+| `OBL-17-OOD-SINGAPORE-EMPLOYMENT` | `near_threshold_ambiguity` | `False/False` | `0.0115` | `EA-1955-SEC-60A-V1-BM` | `N/A` |
+| `OBL-18-OOD-EU-AI-ACT-VENDOR` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-872-SEC-12-V1` | `N/A` |
 
 ## 4. 5-Way Architectural Ablation Matrix
 
@@ -192,11 +192,11 @@ _Auto-generated on `2026-12-01T17:06:47.189064+00:00` via:_
 
 | Variant | Verdict Acc (%) | Temporal Contam (%) | Abstention ECE | Brier Score | Recall@5 | MRR | p50 / p95 (ms) | Mean Tokens | Mean Cost (MYR) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `full_system` | `100.00%` | `0.00%` | `0.1520` | `0.0629` | `1.0000` | `0.9615` | `3.05 / 997.08` | `171.8` | `RM 0.000190` |
-| `no_temporal_filter` | `55.00%` (`-45.00`) | `65.00%` (`+65.00`) | `0.1778` (`+0.0258`) | `0.0645` (`+0.0016`) | `1.0000` (`+0.0000`) | `0.8333` (`-0.1282`) | `3.08 / 1098.29` | `171.8` | `RM 0.000190` |
-| `lexical_only_no_rrf` | `92.00%` (`-8.00`) | `0.00%` (`+0.00`) | `0.3254` (`+0.1734`) | `0.1916` (`+0.1287`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0385`) | `3.27 / 225.14` | `171.8` | `RM 0.000190` |
-| `no_deontic_lattice` | `93.00%` (`-7.00`) | `0.00%` (`+0.00`) | `0.1520` (`+0.0000`) | `0.0629` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.9615` (`+0.0000`) | `3.38 / 990.54` | `171.8` | `RM 0.000190` |
-| `no_precedence_dag` | `91.00%` (`-9.00`) | `0.00%` (`+0.00`) | `0.1520` (`+0.0000`) | `0.0629` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.9615` (`+0.0000`) | `1.92 / 980.27` | `171.8` | `RM 0.000190` |
+| `full_system` | `100.00%` | `0.00%` | `0.0072` | `0.0001` | `1.0000` | `1.0000` | `3.56 / 26.39` | `171.8` | `RM 0.000190` |
+| `no_temporal_filter` | `56.00%` (`-44.00`) | `65.00%` (`+65.00`) | `0.0073` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) | `3.11 / 22.22` | `171.8` | `RM 0.000190` |
+| `lexical_only_no_rrf` | `92.00%` (`-8.00`) | `0.00%` (`+0.00`) | `0.3929` (`+0.3857`) | `0.1750` (`+0.1749`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `3.06 / 21.64` | `171.8` | `RM 0.000190` |
+| `no_deontic_lattice` | `93.00%` (`-7.00`) | `0.00%` (`+0.00`) | `0.0072` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `3.37 / 21.18` | `171.8` | `RM 0.000190` |
+| `no_precedence_dag` | `91.00%` (`-9.00`) | `0.00%` (`+0.00`) | `0.0072` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `2.00 / 19.45` | `171.8` | `RM 0.000190` |
 
 ### Variant Descriptions
 

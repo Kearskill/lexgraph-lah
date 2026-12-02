@@ -54,7 +54,7 @@
    - Zero-token inspection (`$0.00 USD`) of `.docx` (including `word/comments.xml`, `word/commentsExtended.xml`, `word/footnotes.xml`, `word/endnotes.xml`, and `DOCX_MAX_XML_PART_BYTES` per-part ceilings), `.pdf`, and raw text **before** AST parsing: enforces `validate_zip_archive_safety`, quarantines `<w:vanish/>`, `<w:webHidden/>`, micro/near-white fonts, macros, `customXml`, PDF `3 Tr` / off-page `Tm`/`Td` layers, and bilingual EN/BM IPI/statutory-spoofing directives.
    - Parses counterparty OOXML track-changes (`<w:ins>`, `<w:del>`, `<w:moveFrom>`, `<w:moveTo>`) and comment threads (`<w:commentRangeStart>`, `word/comments.xml`) into `CounterpartyRedlineDiff`, classifying baseline-vs-proposed clauses against `DeonticEnvelopeResolver` as `COMPLIANT_ACCEPT`, `DEONTIC_REGRESSION`, `COMMENT_CONFLICT`, or `NEUTRAL_EDIT` with PII vaulting and Ed25519 attestation in `0` LLM tokens.
 3. **Dual-Backend Temporal Graph Store & Gazette CLI (`temporal_store.py`, `commercial_statutes.py`, `gazette_ingestor.py`):**
-   - Zero-dependency `InMemoryGraphBackend` (`GRAPH_BACKEND=memory`, seeding `224` statutory nodes and `905` edges across `24` regimes) alongside parameterized Cypher `Neo4jGraphBackend` (`GRAPH_BACKEND=neo4j` against Neo4j 5), plus idempotent JSON/XML Federal Gazette validation & CLI ingestion.
+   - Zero-dependency `InMemoryGraphBackend` (`GRAPH_BACKEND=memory`, seeding `232` statutory nodes and `943` edges across `24` regimes, including `2026-12-01` Act A1800/A1801 cutovers) alongside parameterized Cypher `Neo4jGraphBackend` (`GRAPH_BACKEND=neo4j` against Neo4j 5), plus idempotent JSON/XML Federal Gazette validation & CLI ingestion.
 4. **Structured OOXML Table Schedules, Sub-Processor SLA Cascade Verifier, Incident Playbooks & Expanded PII Vault:**
    - Parses `<w:tbl>` schedules (`Jadual` / `Lampiran`) into structured `SCHEDULE` `ContractClauseNode`s with `table_rows` and evaluates 2026 Act 378/Act 53/AIGE/BNM Outsourcing rules in `0` tokens (`fiscal_aige_scanner.py`).
    - Verifies upstream-vs-downstream sub-processor notice windows across `DATA_USER_CONTROLLER`, `NCII_ENTITY`, `BNM_FINANCIAL_INSTITUTION`, and `PUBLIC_SECTOR_AGENCY_ACT_864` (`sla_cascade.py`), flagging `SLA_CASCADE_BREACH` on impossible windows or `< 25%` operational triage buffers, generating bilingual EN/BM redlines, and compiling chronological UTC + `Asia/Kuala_Lumpur` incident deadline playbooks with `Act 388 s. 54` metadata.
@@ -69,7 +69,7 @@
 7. **Zero-Token Deal-Room Coherence DAG, Bilingual OOXML Omnibus & Filing Assembler, and Offline CLI + GitHub Action (`deal_room/`, `drafting/`, `cli/`):**
    - Verifies `2..15` linked deal-room instruments (`MSA`, `DPA`, `SLA_SCHEDULE`, `SUBPROCESSOR_FLOWDOWN`, `SOW_PRICING`, `AMENDMENT_SIDE_LETTER`, `CORPORATE_GUARANTEE`) in `$0.00 USD` (`0` tokens) with minimal unsatisfiable conflict witnesses (`ConflictWitness`) across all 5 classes (`PRECEDENCE_INVERSION`, `CROSS_CONTRACT_FLOWDOWN_GAP`, `DEFINED_TERM_DRIFT`, `SPLIT_CONSIDERATION_FISCAL_TRAP`, `TERRITORIAL_JURISDICTION_SPLIT`), persisted across `memory|sqlite|postgres` with tenant isolation and Ed25519 attestation.
    - Synthesizes bilingual EN/BM Statutory Variation Omnibus Addendum `.docx` instruments (`POST /api/v1/deal-room/{packet_id}/compile-omnibus-addendum`) and Regulator Notification & Closing Packs (`POST /api/v1/deontic/regulatory-pack`, `format=json|docx|lexpack`) from scratch via `lxml` (`styles.xml`, `numbering.xml`, EN/BM `<w:tbl>` schedules, Ed25519 blocks, `doc_firewall` re-ingestion check).
-   - Runs zero-server `lexgraph-lah` subcommands (`audit` with `--baseline-sarif` & `--persona`, `deal-room` with `--compile-addendum`, `diff-statute`, `regulatory-pack`) emitting **OASIS `SARIF 2.1.0`**, **`JUnit` XML**, `table`, `json`, or `markdown`, plus reusable composite GitHub Action `.github/actions/lexgraph-contract-gate/action.yml`.
+   - Runs zero-server `lexgraph-lah` subcommands (`audit` with `--baseline-sarif`, `--persona`, & `--horizon-end` / `--horizon-until`, `horizon`, `deal-room` with `--compile-addendum`, `diff-statute`, `regulatory-pack`) emitting **OASIS `SARIF 2.1.0`**, **`JUnit` XML**, `table`, `json`, or `markdown`, plus reusable composite GitHub Action `.github/actions/lexgraph-contract-gate/action.yml`.
 
 ---
 
@@ -165,8 +165,9 @@ uv run lexgraph-lah audit ./contracts \
 # Multi-document Deal-Room audit + JUnit XML + Bilingual Omnibus Addendum .docx:
 uv run lexgraph-lah deal-room ./deal_packet --as-of 2026-09-15 --format junit --compile-addendum omnibus.docx
 
-# Bi-temporal statutory diff & offline regulator filing pack:
+# Bi-temporal statutory diff, multi-year cutover horizon sweep & offline regulator filing pack:
 uv run lexgraph-lah diff-statute --act PDPA-2010-SEC-9-V2 --from 2024-06-15 --to 2026-09-15
+uv run lexgraph-lah horizon --file contract.docx --start-date 2026-06-15 --end-date 2027-06-15 --format text
 uv run lexgraph-lah regulatory-pack --incident-json incident.json --format lexpack --out dossier.lexpack.zip
 ```
 
@@ -178,7 +179,7 @@ uv run lexgraph-lah regulatory-pack --incident-json incident.json --format lexpa
 
 | Endpoint | Method | Purpose |
 | :--- | :--- | :--- |
-| `/compliance/check` | `POST` | Runs 5-node multi-regime audit with Clause-AST cache lookup, tenant budget enforcement, and `audit_session_id` PII vaulting. |
+| `/compliance/check` | `POST` | Runs 5-node multi-regime audit with Clause-AST cache lookup, opt-in `contract_end_date` stateless cutover horizon sweep, tenant budget enforcement, and `audit_session_id` PII vaulting. |
 | `/compliance/stream` | `POST` | Streams live SSE (`text/event-stream`) events (`node_update`, `abstention_gate`, `finops_tick`, `complete`). |
 | `/compliance/upload` | `POST` | Multipart `.docx`, `.pdf`, or `.txt` upload with pre-AST firewall, `<w:tbl>` / OCR handling, and PII scrubbing. |
 | `/compliance/export-docx` | `POST` | Streams Track-Changes `.docx` with cross-worker PII re-hydration (`audit_session_id`) and Ed25519 headers. |
@@ -275,17 +276,17 @@ See [docs/BENCHMARK_REPORT.md](./docs/BENCHMARK_REPORT.md) for the live-generate
 | **Abstention Precision (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Context Recall (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Contamination Rate (%)** | `0.00%` | `0.00%` | PASS |
-| **Latency p50 / p95 (ms)** | `29.40 ms / 1013.36 ms` | `< 5000.00 ms` | PASS |
+| **Latency p50 / p95 (ms)** | `3.56 ms / 26.39 ms` | `< 5000.00 ms` | PASS |
 | **Mean Tokens per Audit** | `171.8 tokens` | `< 15000 tokens` | PASS |
 | **Mean Cost per Audit (USD & MYR)** | `$0.000043 USD / RM 0.000190 MYR` | `< $0.005000 USD` | PASS |
 
 | Ablation Variant (`100 x 5 = 500 runs` + `18` oblique) | Verdict Acc (%) | Temporal Contam (%) | Abstention ECE | Brier Score | Recall@5 | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `full_system` | `100.00%` | `0.00%` | `0.1520` | `0.0629` | `1.0000` | `0.9615` |
-| `no_temporal_filter` | `55.00%` (`-45.00`) | `65.00%` (`+65.00`) | `0.1501` (`-0.0019`) | `0.0628` (`-0.0001`) | `1.0000` (`+0.0000`) | `0.8333` (`-0.1282`) |
-| `lexical_only_no_rrf` | `92.00%` (`-8.00`) | `0.00%` (`+0.00`) | `0.3254` (`+0.1734`) | `0.1916` (`+0.1287`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0385`) |
-| `no_deontic_lattice` | `93.00%` (`-7.00`) | `0.00%` (`+0.00`) | `0.1520` (`+0.0000`) | `0.0629` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.9615` (`+0.0000`) |
-| `no_precedence_dag` | `91.00%` (`-9.00`) | `0.00%` (`+0.00`) | `0.1520` (`+0.0000`) | `0.0629` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.9615` (`+0.0000`) |
+| `full_system` | `100.00%` | `0.00%` | `0.0072` | `0.0001` | `1.0000` | `1.0000` |
+| `no_temporal_filter` | `56.00%` (`-44.00`) | `65.00%` (`+65.00`) | `0.0073` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) |
+| `lexical_only_no_rrf` | `92.00%` (`-8.00`) | `0.00%` (`+0.00`) | `0.3929` (`+0.3857`) | `0.1750` (`+0.1749`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) |
+| `no_deontic_lattice` | `93.00%` (`-7.00`) | `0.00%` (`+0.00`) | `0.0072` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) |
+| `no_precedence_dag` | `91.00%` (`-9.00`) | `0.00%` (`+0.00`) | `0.0072` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) |
 
 ---
 

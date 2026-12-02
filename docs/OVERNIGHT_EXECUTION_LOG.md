@@ -9,7 +9,7 @@
 - [x] Phase 1: `p95` tail-latency elimination (`p50 = 3.46 ms < 20.00 ms`, `p95 = 25.06 ms < 150.00 ms`)
 - [x] Phase 2: Hybrid retrieval & Platt calibration (`ECE = 0.0072 < 0.0500`, `Brier = 0.0001 < 0.0350`, `MRR = 1.0000 >= 0.9800`)
 - [x] Phase 3: `horizon_sweep.py` `< 200` LOC tightening (`197` LOC) & `--horizon-end` CLI flag + full `.docx` / red-team audit
-- [ ] Phase 4: Regenerate `docs/BENCHMARK_REPORT.md`, sync `README.md` & `CHANGELOG.md`, pass all Outside Judges
+- [x] Phase 4: Regenerated [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md), synced [README.md](../README.md) & [CHANGELOG.md](../CHANGELOG.md), and passed all Outside Judges (`183 passed, 2 skipped` marathon pytest)
 - [ ] Push & Release (post-session human steps):
   1. `git push -u origin feat/v1.1-systems-and-hardening`
   2. Open PR against `main`, confirm CI workflows (`ci.yml`, `security.yml`) green, and merge.
@@ -85,5 +85,26 @@
 - **Lint & Types:** `ruff check` & `ruff format --check` (`148` files formatted) clean; `mypy src tests evals` (`0` issues across `145` files).
 - **Targeted Tests:** `test_bitemporal_cutovers_and_horizon_sweep.py`, `test_ooxml_and_legal_redteam.py`, `test_ooxml_roundtrip_properties.py`, `test_v11_holdout_torture_suite.py` -> `21 passed in 21.50s`.
 - **Holdout Torture Benchmark ([holdout_torture_v11.py](../evals/holdout_torture_v11.py)):** `all_targets_met = true` (`trials = 5`, `determinism_pct = 100.0`, `adversarial_evasion_rate_pct = 0.0`, `docx_roundtrip_verified_pct = 100.0`, `temporal_contamination_pct = 0.0`, `total_llm_tokens = 0`, `p50_symbolic_latency_ms = 5.294`, `docx_roundtrip_p50_ms = 62.362`).
+
+---
+
+## Phase 4 — Final Artifact Sync & Outside Judge Verification
+
+### Documentation & Release Artifact Sync
+1. **Regenerated Benchmark Report ([BENCHMARK_REPORT.md](BENCHMARK_REPORT.md)):** Generated cleanly on `2026-12-02T14:51:30Z` (`task-1515`) via `uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --ablation`.
+2. **Synced Public Overview ([README.md](../README.md)):** Updated seeded statutory graph totals (`232` statutory nodes, `943` edges across `24` regimes including `2026-12-01` Act A1800/A1801 cutovers), CLI `horizon` & `audit --horizon-end`/`--horizon-until` examples, opt-in `contract_end_date` `/compliance/check` note, and live Benchmark Summary + 5-Way Ablation Matrix values verbatim.
+3. **Updated Changelog ([CHANGELOG.md](../CHANGELOG.md)):** Prepended `## [1.1.0] - 2026-12-03` before `## [0.4.0] - 2026-11-23` covering `v1.1.0` performance, calibration, closed-loop `.docx`, bi-temporal cutovers/horizon sweep, and docs hygiene changes (preserving package/SARIF version `1.0.0`).
+
+### Final Outside Judges (Verified on Final Code & Synced Docs Tree)
+- **Lint & Format:** `uv run ruff check src tests evals scripts` (`All checks passed!`) and `uv run ruff format --check src tests evals scripts` (`148 files already formatted`).
+- **Static Type Check:** `uv run mypy src tests evals` -> `Success: no issues found in 145 source files`.
+- **Prod Config Hardening ([verify_prod_config.py](../scripts/verify_prod_config.py)):** `PASS: Dockerfile, docker-compose.prod.yml, and .env.prod.example satisfy all hardening invariants.`
+- **Docs Integrity ([test_docs_integrity.py](../tests/test_docs_integrity.py)):** `3 passed in 0.07s` (`test_markdown_tables_have_no_unescaped_pipes_in_inline_code`, `test_markdown_relative_links_resolve`, `test_redundant_documentation_dir_removed`).
+- **Holdout Torture Suite ([holdout_torture_v11.py](../evals/holdout_torture_v11.py)):** `all_targets_met = true` (`trials = 5`, `determinism_pct = 100.0`, `adversarial_evasion_rate_pct = 0.0`, `docx_roundtrip_verified_pct = 100.0`, `temporal_contamination_pct = 0.0`, `total_llm_tokens = 0`, `total_cost_usd = 0.0`, `p50_symbolic_latency_ms = 5.523`, `docx_roundtrip_p50_ms = 63.212`).
+- **5-Trial Mock Benchmark & 5-Way Ablation ([BENCHMARK_REPORT.md](BENCHMARK_REPORT.md)):**
+  - `full_system`: `Verdict Acc = 100.00%`, `Determinism Consistency = 100.00%`, `Cross-Trial Verdict Stability = 100.00%`, `Abstention Precision = 100.00%`, `Temporal Context Recall = 100.00%`, `Temporal Contamination Rate = 0.00%`, **`Latency p50 / p95 = 3.56 ms / 26.39 ms`**, **`ECE = 0.0072`**, **`Brier Score = 0.0001`**, **`Recall@1/3/5 = 1.0000/1.0000/1.0000`**, **`MRR = 1.0000`**, `Mean Tokens = 171.8`, `Mean Cost = $0.000043 USD / RM 0.000190 MYR`.
+  - Honest 4-way ablations: `no_temporal_filter` (`56.00%` acc, `65.00%` contam, `MRR 0.8718`), `lexical_only_no_rrf` (`92.00%` acc, `ECE 0.3929`, `Brier 0.1750`), `no_deontic_lattice` (`93.00%` acc), `no_precedence_dag` (`91.00%` acc).
+- **Marathon Property & Regression Suite:** `HYPOTHESIS_PROFILE=marathon uv run pytest -q` -> **`183 passed, 2 skipped in 229.02s (0:03:49)`** (the `2` skipped tests are the live Postgres/Neo4j integration tests in [test_live_backends_integration.py](../tests/test_live_backends_integration.py) gated by `LEXGRAPH_RUN_LIVE_DB_TESTS != "1"`).
+- **Guardrail Scope Check:** `git diff --name-only 36fe9fd` confirmed `0` modifications to `src/lexgraph_lah/ui/*`, `docs/ui-preview/*`, `evals/run_benchmark.py`, or `evals/scenarios_v1.py`. (Playwright visual regression N/A because zero UI/preview files were modified.)
 
 

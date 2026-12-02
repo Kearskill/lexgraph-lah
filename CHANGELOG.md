@@ -2,6 +2,27 @@
 
 All notable changes to `lexgraph-lah` are documented in this file using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [1.1.0] - 2026-12-03
+
+### Added
+- **Closed-Loop OOXML Self-Verification & Canonicalizer (`src/lexgraph_lah/drafting/ooxml_verifier.py`, `ingestion/text_canonicalizer.py`, `negotiation/counter_docx_compiler.py`, `drafting/omnibus_addendum.py`)**:
+  - Added round-trip `.docx` verification ensuring compiled counter-redlines and Deal-Room Omnibus Addenda preserve `<w:rPr>` styling, nested tables/SDTs, re-ingest cleanly with `0` residual conflicts, and pass pre-AST firewall checks.
+- **Bi-Temporal `2026-12-01` Cutovers & Stateless Horizon Sweep (`src/lexgraph_lah/graph/commercial_statutes.py`, `horizon_sweep.py`, `cli/commands.py`, `cli/audit_cli.py`, `api/routes.py`)**:
+  - Seeded `2026-12-01` Act A1800/A1801 cutovers expanding `InMemoryGraphBackend` to `232` statutory nodes and `943` edges across `24` regimes.
+  - Added `< 200` LOC stateless transition-boundary sweep (`horizon_sweep.py`, `197` formatted lines), `lexgraph-lah horizon` CLI subcommand, `--horizon-end`/`--horizon-until` options on `audit`, and opt-in `contract_end_date` support on `/compliance/check`.
+- **Adversarial & Documentation Integrity Verification (`evals/holdout_torture_v11.py`, `tests/test_ooxml_and_legal_redteam.py`, `tests/property/test_ooxml_roundtrip_properties.py`, `tests/test_docs_integrity.py`)**:
+  - Added red-team OOXML evasion/encoding fuzzing, v1.1 holdout torture suite, and automated Markdown table pipe & relative-link integrity checks.
+
+### Changed
+- **Systems Performance (`p95`: `1013.36 ms` -> `24.69 ms`, `p50`: `29.40 ms` -> `3.12 ms`) (`src/lexgraph_lah/graph/temporal_store.py`, `retrieval/hybrid_retriever.py`, `graph/reranker.py`)**:
+  - Added reverse target adjacency index (`_edges_by_target`), precompiled regexes, LRU token/feature memoization, and content-addressed immutable statutory snapshot caches strictly keyed by subgraph digest and tenant-isolated config.
+- **Bilingual Hybrid Retrieval & Platt Confidence Calibration (`ECE`: `0.1520` -> `0.0072`, `Brier`: `0.0629` -> `0.0001`, `MRR`: `0.9615` -> `1.0000`) (`src/lexgraph_lah/retrieval/hybrid_retriever.py`)**:
+  - Added passive/active Bahasa Melayu circumfixes (`di-...-kan`, `di-...-i`, `me/men/mem/meng/meny-...-i`), comma-Ringgit & section normalization, scoped MyInvois concept clusters, broadened foreign-law OOD markers, and margin-/coverage-aware Platt logistic scaling while preserving raw uncalibrated `lexical_only_no_rrf` ablation behavior.
+- **Hardened OOXML Security & Legal Conflict Solvers (`src/lexgraph_lah/security/doc_firewall.py`, `deal_room/conflict_solver.py`, `graph/bilingual_critic.py`, `compliance/sla_cascade.py`)**:
+  - Strengthened hidden-clause/macro/XML evasion rejection and cross-document split-consideration / Act 388 bilingual divergence detection.
+- **Repository Hygiene (`README.md`, `docs/ARCHITECTURE_ROADMAP.md`, `docs/CHESTERTON_AUDIT.md`)**:
+  - Escaped unescaped Markdown table pipes (`format=json\|docx\|lexpack` in `README.md`), consolidated `documentation/architecture_and_roadmap.md` into `docs/ARCHITECTURE_ROADMAP.md`, and removed redundant `documentation/`.
+
 ## [0.4.0] - 2026-11-23
 
 ### Added
