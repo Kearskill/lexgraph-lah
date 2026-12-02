@@ -9,7 +9,6 @@ Raw Malaysian PII remains encrypted separately inside `EncryptedPIISessionStore`
 from __future__ import annotations
 
 import importlib
-import sqlite3
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -25,6 +24,7 @@ from lexgraph_lah.schemas.domain import (
     DealRoomPacketSummary,
     DealRoomVerifyRequest,
 )
+from lexgraph_lah.sqlite_utils import connect_sqlite_wal, sqlite_write_tx
 
 
 class DealRoomStoreBackend(Protocol):
@@ -99,14 +99,8 @@ class SQLiteDealRoomBackend:
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
         self._db_path = str(db_path)
-        self._lock = threading.RLock()
-        if self._db_path != ":memory:":
-            Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
-        with self._lock:
-            if self._db_path != ":memory:":
-                self._conn.execute("PRAGMA journal_mode=WAL;")
-                self._conn.execute("PRAGMA synchronous=NORMAL;")
+        self._conn, self._lock = connect_sqlite_wal(self._db_path)
+        with sqlite_write_tx(self._conn, self._lock):
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS deal_room_packets (
@@ -130,11 +124,10 @@ class SQLiteDealRoomBackend:
                 ON deal_room_packets (tenant_id, updated_at)
                 """
             )
-            self._conn.commit()
 
     def upsert(self, record: DealRoomPacketRecord) -> DealRoomPacketRecord:
         payload_json = record.model_dump_json()
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             self._conn.execute(
                 """
                 INSERT INTO deal_room_packets (
@@ -165,7 +158,6 @@ class SQLiteDealRoomBackend:
                     payload_json,
                 ),
             )
-            self._conn.commit()
         return record
 
     def get(self, packet_id: str, *, tenant_id: str) -> DealRoomPacketRecord | None:
@@ -220,18 +212,16 @@ class SQLiteDealRoomBackend:
         return items, total
 
     def delete_tenant(self, *, tenant_id: str) -> int:
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             cur = self._conn.execute(
                 "DELETE FROM deal_room_packets WHERE tenant_id = ?",
                 (tenant_id,),
             )
-            self._conn.commit()
             return int(cur.rowcount or 0)
 
     def clear(self) -> None:
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             self._conn.execute("DELETE FROM deal_room_packets")
-            self._conn.commit()
 
     def close(self) -> None:
         with self._lock:

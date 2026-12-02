@@ -134,6 +134,7 @@ def compute_clause_ast_digest(
     abstention_threshold: float | None = None,
     playbook_digest: str | None = None,
     cache_namespace: str = "compliance",
+    tenant_id: str | None = None,
 ) -> str:
     """Compute canonical isomorphic SHA-256 digest of a parsed ContractASTGraph.
 
@@ -191,6 +192,7 @@ def compute_clause_ast_digest(
     canonical_payload: dict[str, Any] = {
         "schema_v": 1,
         "namespace": cache_namespace,
+        "tenant_id": tenant_id,
         "as_of_date": as_of_date.isoformat(),
         "from_date": from_date.isoformat() if from_date else None,
         "territorial_scope": scope_val,

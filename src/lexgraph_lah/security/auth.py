@@ -386,6 +386,14 @@ class SlidingWindowRateLimiter:
                 return False, 0, round(retry_after, 3)
             q.append(now)
             remaining = max(0, max_reqs - len(q))
+            if len(self._events) > 4096:
+                stale = [
+                    k
+                    for k, events in self._events.items()
+                    if not events or events[-1] <= cutoff
+                ]
+                for k in stale:
+                    self._events.pop(k, None)
             return True, remaining, 0.0
 
 

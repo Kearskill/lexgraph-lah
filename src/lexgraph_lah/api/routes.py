@@ -231,10 +231,31 @@ def _load_all_fixtures() -> list[dict[str, Any]]:
 
 
 class _SyncedComplianceCache(dict[str, ContractAuditResponse]):
-    """Keeps legacy `_COMPLIANCE_CACHE.clear()` synchronized with `default_clause_cache`."""
+    """Thread-safe compliance response dict synchronized with `default_clause_cache`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._lock = threading.RLock()
+
+    def __contains__(self, key: object) -> bool:
+        with self._lock:
+            return super().__contains__(key)
+
+    def __getitem__(self, key: str) -> ContractAuditResponse:
+        with self._lock:
+            return super().__getitem__(key)
+
+    def __setitem__(self, key: str, value: ContractAuditResponse) -> None:
+        with self._lock:
+            super().__setitem__(key, value)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        with self._lock:
+            return super().get(key, default)
 
     def clear(self) -> None:
-        super().clear()
+        with self._lock:
+            super().clear()
         default_clause_cache.clear()
 
 
@@ -636,6 +657,7 @@ async def _execute_compliance_check(
         abstention_threshold=payload.abstention_threshold,
         playbook_digest=playbook_digest,
         cache_namespace=horizon_ns,
+        tenant_id=tenant_id,
     )
 
     if cache_enabled:

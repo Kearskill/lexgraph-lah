@@ -18,7 +18,8 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -38,6 +39,7 @@ from lexgraph_lah.schemas.domain import (
     ComplianceAttestationManifest,
     TelemetrySummary,
 )
+from lexgraph_lah.sqlite_utils import connect_sqlite_wal, sqlite_write_tx
 from lexgraph_lah.telemetry.cost_tracker import compute_telemetry_summary
 
 GENESIS_CHAIN_HASH = "0" * 64
@@ -234,17 +236,17 @@ class SQLiteAttestationBackend:
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
         self.db_path = str(db_path)
-        self._lock = threading.RLock()
-        if self.db_path != ":memory:":
-            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self.conn, self._lock = connect_sqlite_wal(self.db_path)
         self.conn.row_factory = sqlite3.Row
 
+    @contextmanager
+    def atomic_write_transaction(self) -> Iterator[None]:
+        """Serialize multi-step hash-chain append inside an exclusive BEGIN IMMEDIATE tx."""
+        with sqlite_write_tx(self.conn, self._lock):
+            yield
+
     def init_schema(self) -> None:
-        with self._lock:
-            if self.db_path != ":memory:":
-                self.conn.execute("PRAGMA journal_mode=WAL;")
-                self.conn.execute("PRAGMA synchronous=NORMAL;")
+        with self.atomic_write_transaction():
             self.conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS attestations (
@@ -288,7 +290,6 @@ class SQLiteAttestationBackend:
                     self.conn.execute(
                         f"ALTER TABLE attestations ADD COLUMN {col_name} {ddl_def}"
                     )
-            self.conn.commit()
 
     def get_by_manifest_id(self, manifest_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -307,7 +308,7 @@ class SQLiteAttestationBackend:
             )
 
     def insert_row(self, row_data: dict[str, Any]) -> None:
-        with self._lock:
+        with self.atomic_write_transaction():
             self.conn.execute(
                 """
                 INSERT INTO attestations (
@@ -346,7 +347,6 @@ class SQLiteAttestationBackend:
                     row_data["telemetry_json"],
                 ),
             )
-            self.conn.commit()
 
     def list_rows(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -356,9 +356,8 @@ class SQLiteAttestationBackend:
             return [dict(r) for r in rows]
 
     def clear(self) -> None:
-        with self._lock:
+        with self.atomic_write_transaction():
             self.conn.execute("DELETE FROM attestations")
-            self.conn.commit()
 
     def close(self) -> None:
         with self._lock:
@@ -546,7 +545,6 @@ class AttestationLedger:
         postgres_dsn: str | None = None,
     ) -> None:
         self._db_path = str(db_path)
-        self._lock = threading.RLock()
         self._signer: AttestationSigner = signer or Ed25519AttestationSigner(
             private_key_pem=settings.attestation_ed25519_private_key_pem or None,
             seed=settings.lexgraph_attestation_seed or None,
@@ -564,6 +562,11 @@ class AttestationLedger:
         else:
             self._backend = SQLiteAttestationBackend(self._db_path)
 
+        self._lock = (
+            self._backend._lock
+            if isinstance(self._backend, SQLiteAttestationBackend)
+            else threading.RLock()
+        )
         self._conn: sqlite3.Connection | None = (
             self._backend.conn
             if isinstance(self._backend, SQLiteAttestationBackend)
@@ -651,101 +654,123 @@ class AttestationLedger:
             telemetry.model_dump(mode="json") if telemetry is not None else {}
         )
 
-        with self._lock:
-            existing = self._backend.get_by_manifest_id(manifest_id)
-            if existing is not None:
-                rec = self._row_to_record(existing)
-                if (
-                    rec.manifest_sha256 == computed_manifest_sha
-                    and rec.input_doc_sha256 == manifest.input_doc_sha256
-                    and rec.graph_state_hash == manifest.graph_state_hash
-                ):
-                    manifest.manifest_id = rec.manifest_id
-                    manifest.manifest_sha256 = rec.manifest_sha256
-                    manifest.prev_chain_hash = rec.prev_chain_hash
-                    manifest.chain_hash = rec.chain_hash
-                    manifest.signature_b64 = rec.signature_b64
-                    manifest.signing_key_id = rec.signing_key_id
-                    manifest.signature_algorithm = rec.signature_algorithm
-                    return rec
-                raise ValueError(
-                    f"Manifest ID collision for '{manifest_id}' with differing digest."
-                )
-
-            tail = self._backend.get_tail_seq_and_hash()
-            next_seq = (tail[0] + 1) if tail is not None else 1
-            prev_hash = tail[1] if tail is not None else GENESIS_CHAIN_HASH
-
-            sorted_citations = sorted(set(manifest.citation_span_ids))
-            chain_hash = compute_chain_hash(
-                seq=next_seq,
+        tx_ctx: AbstractContextManager[None] = (
+            self._backend.atomic_write_transaction()
+            if isinstance(self._backend, SQLiteAttestationBackend)
+            else nullcontext()
+        )
+        with self._lock, tx_ctx:
+            return self._record_locked(
+                manifest=manifest,
                 manifest_id=manifest_id,
-                document_id=manifest.document_id,
-                manifest_sha256=computed_manifest_sha,
-                input_doc_sha256=manifest.input_doc_sha256,
-                graph_state_hash=manifest.graph_state_hash,
-                as_of_date=manifest.as_of_date,
-                regimes=manifest.regimes,
-                territorial_scope=manifest.territorial_scope,
-                is_verified_grounded=manifest.is_verified_grounded,
-                retry_count=manifest.retry_count,
-                estimated_cost_usd=manifest.estimated_cost_usd,
-                estimated_cost_myr=manifest.estimated_cost_myr,
-                total_tokens=manifest.total_tokens,
+                computed_manifest_sha=computed_manifest_sha,
                 model_used=model_used,
-                citation_span_ids=sorted_citations,
-                prev_chain_hash=prev_hash,
+                telemetry_dict=telemetry_dict,
             )
-            tip_msg = build_chain_tip_signing_message(
-                seq=next_seq,
-                manifest_id=manifest_id,
-                manifest_sha256=computed_manifest_sha,
-                chain_hash=chain_hash,
+
+    def _record_locked(
+        self,
+        *,
+        manifest: ComplianceAttestationManifest,
+        manifest_id: str,
+        computed_manifest_sha: str,
+        model_used: str | None,
+        telemetry_dict: dict[str, Any],
+    ) -> AttestationLedgerRecord:
+        existing = self._backend.get_by_manifest_id(manifest_id)
+        if existing is not None:
+            rec = self._row_to_record(existing)
+            if (
+                rec.manifest_sha256 == computed_manifest_sha
+                and rec.input_doc_sha256 == manifest.input_doc_sha256
+                and rec.graph_state_hash == manifest.graph_state_hash
+            ):
+                manifest.manifest_id = rec.manifest_id
+                manifest.manifest_sha256 = rec.manifest_sha256
+                manifest.prev_chain_hash = rec.prev_chain_hash
+                manifest.chain_hash = rec.chain_hash
+                manifest.signature_b64 = rec.signature_b64
+                manifest.signing_key_id = rec.signing_key_id
+                manifest.signature_algorithm = rec.signature_algorithm
+                return rec
+            raise ValueError(
+                f"Manifest ID collision for '{manifest_id}' with differing digest."
             )
-            signature_b64 = base64.b64encode(self._signer.sign(tip_msg)).decode("ascii")
-            signing_key_id = self._signer.key_id
-            signature_algorithm = self._signer.algorithm
-            recorded_at = datetime.now(UTC).isoformat()
 
-            row_payload: dict[str, Any] = {
-                "seq": next_seq,
-                "manifest_id": manifest_id,
-                "document_id": manifest.document_id,
-                "input_doc_sha256": manifest.input_doc_sha256,
-                "graph_state_hash": manifest.graph_state_hash,
-                "as_of_date": manifest.as_of_date.isoformat(),
-                "regimes_json": json.dumps(manifest.regimes),
-                "territorial_scope": manifest.territorial_scope,
-                "is_verified_grounded": 1 if manifest.is_verified_grounded else 0,
-                "retry_count": manifest.retry_count,
-                "estimated_cost_usd": manifest.estimated_cost_usd,
-                "estimated_cost_myr": manifest.estimated_cost_myr,
-                "total_tokens": manifest.total_tokens,
-                "model_used": model_used,
-                "trace_id": manifest.trace_id,
-                "citation_span_ids_json": json.dumps(sorted_citations),
-                "manifest_sha256": computed_manifest_sha,
-                "prev_chain_hash": prev_hash,
-                "chain_hash": chain_hash,
-                "signature_b64": signature_b64,
-                "signing_key_id": signing_key_id,
-                "signature_algorithm": signature_algorithm,
-                "recorded_at": recorded_at,
-                "telemetry_json": json.dumps(telemetry_dict, sort_keys=True),
-            }
-            self._backend.insert_row(row_payload)
+        tail = self._backend.get_tail_seq_and_hash()
+        next_seq = (tail[0] + 1) if tail is not None else 1
+        prev_hash = tail[1] if tail is not None else GENESIS_CHAIN_HASH
 
-            manifest.manifest_id = manifest_id
-            manifest.manifest_sha256 = computed_manifest_sha
-            manifest.prev_chain_hash = prev_hash
-            manifest.chain_hash = chain_hash
-            manifest.signature_b64 = signature_b64
-            manifest.signing_key_id = signing_key_id
-            manifest.signature_algorithm = signature_algorithm
+        sorted_citations = sorted(set(manifest.citation_span_ids))
+        chain_hash = compute_chain_hash(
+            seq=next_seq,
+            manifest_id=manifest_id,
+            document_id=manifest.document_id,
+            manifest_sha256=computed_manifest_sha,
+            input_doc_sha256=manifest.input_doc_sha256,
+            graph_state_hash=manifest.graph_state_hash,
+            as_of_date=manifest.as_of_date,
+            regimes=manifest.regimes,
+            territorial_scope=manifest.territorial_scope,
+            is_verified_grounded=manifest.is_verified_grounded,
+            retry_count=manifest.retry_count,
+            estimated_cost_usd=manifest.estimated_cost_usd,
+            estimated_cost_myr=manifest.estimated_cost_myr,
+            total_tokens=manifest.total_tokens,
+            model_used=model_used,
+            citation_span_ids=sorted_citations,
+            prev_chain_hash=prev_hash,
+        )
+        tip_msg = build_chain_tip_signing_message(
+            seq=next_seq,
+            manifest_id=manifest_id,
+            manifest_sha256=computed_manifest_sha,
+            chain_hash=chain_hash,
+        )
+        signature_b64 = base64.b64encode(self._signer.sign(tip_msg)).decode("ascii")
+        signing_key_id = self._signer.key_id
+        signature_algorithm = self._signer.algorithm
+        recorded_at = datetime.now(UTC).isoformat()
 
-            inserted = self._backend.get_by_manifest_id(manifest_id)
-            assert inserted is not None
-            return self._row_to_record(inserted)
+        row_payload: dict[str, Any] = {
+            "seq": next_seq,
+            "manifest_id": manifest_id,
+            "document_id": manifest.document_id,
+            "input_doc_sha256": manifest.input_doc_sha256,
+            "graph_state_hash": manifest.graph_state_hash,
+            "as_of_date": manifest.as_of_date.isoformat(),
+            "regimes_json": json.dumps(manifest.regimes),
+            "territorial_scope": manifest.territorial_scope,
+            "is_verified_grounded": 1 if manifest.is_verified_grounded else 0,
+            "retry_count": manifest.retry_count,
+            "estimated_cost_usd": manifest.estimated_cost_usd,
+            "estimated_cost_myr": manifest.estimated_cost_myr,
+            "total_tokens": manifest.total_tokens,
+            "model_used": model_used,
+            "trace_id": manifest.trace_id,
+            "citation_span_ids_json": json.dumps(sorted_citations),
+            "manifest_sha256": computed_manifest_sha,
+            "prev_chain_hash": prev_hash,
+            "chain_hash": chain_hash,
+            "signature_b64": signature_b64,
+            "signing_key_id": signing_key_id,
+            "signature_algorithm": signature_algorithm,
+            "recorded_at": recorded_at,
+            "telemetry_json": json.dumps(telemetry_dict, sort_keys=True),
+        }
+        self._backend.insert_row(row_payload)
+
+        manifest.manifest_id = manifest_id
+        manifest.manifest_sha256 = computed_manifest_sha
+        manifest.prev_chain_hash = prev_hash
+        manifest.chain_hash = chain_hash
+        manifest.signature_b64 = signature_b64
+        manifest.signing_key_id = signing_key_id
+        manifest.signature_algorithm = signature_algorithm
+
+        inserted = self._backend.get_by_manifest_id(manifest_id)
+        assert inserted is not None
+        return self._row_to_record(inserted)
 
     def get(self, manifest_id: str) -> AttestationLedgerRecord | None:
         with self._lock:

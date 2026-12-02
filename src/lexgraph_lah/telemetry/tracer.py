@@ -1,3 +1,4 @@
+import threading
 import time
 from collections import deque
 from collections.abc import Iterator
@@ -50,6 +51,7 @@ class TelemetryRegistry:
     """
 
     def __init__(self, maxlen: int = 200) -> None:
+        self._lock = threading.RLock()
         self._records: deque[ComplianceSpanRecord] = deque(maxlen=maxlen)
         self._otel_initialized: bool = False
 
@@ -58,21 +60,27 @@ class TelemetryRegistry:
         Initializes Arize Phoenix OpenTelemetry collector and LangChain auto-instrumentation
         if running in a live environment. Safe no-op in unit tests.
         """
-        if self._otel_initialized:
-            return True
-        try:
-            from openinference.instrumentation.langchain import LangChainInstrumentor
-            from phoenix.otel import register
+        with self._lock:
+            if self._otel_initialized:
+                return True
+            try:
+                from openinference.instrumentation.langchain import (
+                    LangChainInstrumentor,
+                )
+                from phoenix.otel import register
 
-            tracer_provider = register(endpoint=endpoint, project_name="lexgraph-lah")
-            LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
-            self._otel_initialized = True
-            return True
-        except (ImportError, RuntimeError, ValueError, OSError):
-            return False
+                tracer_provider = register(
+                    endpoint=endpoint, project_name="lexgraph-lah"
+                )
+                LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
+                self._otel_initialized = True
+                return True
+            except (ImportError, RuntimeError, ValueError, OSError):
+                return False
 
     def record_span(self, record: ComplianceSpanRecord) -> None:
-        self._records.append(record)
+        with self._lock:
+            self._records.append(record)
         attrs: dict[str, Any] = {
             "span_id": record.span_id,
             "document_id": record.document_id,
@@ -96,10 +104,12 @@ class TelemetryRegistry:
         emit_otel_attributes(attrs)
 
     def list_spans(self) -> list[ComplianceSpanRecord]:
-        return list(self._records)
+        with self._lock:
+            return list(self._records)
 
     def clear(self) -> None:
-        self._records.clear()
+        with self._lock:
+            self._records.clear()
 
 
 telemetry_registry = TelemetryRegistry()

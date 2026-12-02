@@ -14,7 +14,6 @@ import hashlib
 import importlib
 import io
 import json
-import sqlite3
 import threading
 import uuid
 import zipfile
@@ -72,6 +71,7 @@ from lexgraph_lah.security.webhooks import (
     deliver_signed_webhook,
     validate_webhook_url_ssrf,
 )
+from lexgraph_lah.sqlite_utils import connect_sqlite_wal, sqlite_write_tx
 from lexgraph_lah.telemetry.cost_tracker import compute_telemetry_summary
 from lexgraph_lah.telemetry.tracer import emit_otel_attributes, measure_latency_ms
 
@@ -220,6 +220,7 @@ def _evaluate_single_portfolio_contract_with_cache(
             statutory_graph_digest=stat_digest,
             persona=persona.value,
             cache_namespace="portfolio",
+            tenant_id=tenant_id,
         )
         cached_entry = clause_cache.get(digest)
         if isinstance(cached_entry, dict) and "impact" in cached_entry:
@@ -905,65 +906,60 @@ class SQLitePortfolioJobStore:
             db_path or settings.portfolio_job_db_path or "./lexgraph_portfolio_jobs.db"
         )
         self._db_path = raw_path
-        self._lock = threading.RLock()
-        if raw_path != ":memory:":
-            Path(raw_path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(raw_path, check_same_thread=False)
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA synchronous=NORMAL")
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS portfolio_jobs (
-                job_id TEXT PRIMARY KEY,
-                tenant_id TEXT NOT NULL,
-                status TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+        self._conn, self._lock = connect_sqlite_wal(raw_path)
+        with sqlite_write_tx(self._conn, self._lock):
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS portfolio_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
             )
-            """
-        )
-        self._conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_portfolio_jobs_tenant ON portfolio_jobs (tenant_id)"
-        )
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS portfolio_job_idempotency (
-                tenant_id TEXT NOT NULL,
-                idempotency_key TEXT NOT NULL,
-                job_id TEXT NOT NULL,
-                payload_fingerprint TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                PRIMARY KEY (tenant_id, idempotency_key)
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_portfolio_jobs_tenant ON portfolio_jobs (tenant_id)"
             )
-            """
-        )
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS portfolio_job_requests (
-                job_id TEXT PRIMARY KEY,
-                request_json TEXT NOT NULL
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS portfolio_job_idempotency (
+                    tenant_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    job_id TEXT NOT NULL,
+                    payload_fingerprint TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, idempotency_key)
+                )
+                """
             )
-            """
-        )
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS portfolio_job_checkpoints (
-                job_id TEXT NOT NULL,
-                contract_id TEXT NOT NULL,
-                impact_json TEXT NOT NULL,
-                gazettes_json TEXT NOT NULL,
-                statutes_json TEXT NOT NULL,
-                is_hit INTEGER NOT NULL,
-                PRIMARY KEY (job_id, contract_id)
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS portfolio_job_requests (
+                    job_id TEXT PRIMARY KEY,
+                    request_json TEXT NOT NULL
+                )
+                """
             )
-            """
-        )
-        self._conn.commit()
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS portfolio_job_checkpoints (
+                    job_id TEXT NOT NULL,
+                    contract_id TEXT NOT NULL,
+                    impact_json TEXT NOT NULL,
+                    gazettes_json TEXT NOT NULL,
+                    statutes_json TEXT NOT NULL,
+                    is_hit INTEGER NOT NULL,
+                    PRIMARY KEY (job_id, contract_id)
+                )
+                """
+            )
 
     def save(self, job: PortfolioJobStatusResponse) -> None:
         payload_json = job.model_dump_json()
         updated_at = datetime.now(UTC).isoformat()
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO portfolio_jobs
@@ -972,7 +968,6 @@ class SQLitePortfolioJobStore:
                 """,
                 (job.job_id, job.tenant_id, job.status, payload_json, updated_at),
             )
-            self._conn.commit()
 
     def get(
         self, job_id: str, *, tenant_id: str | None = None
@@ -1027,7 +1022,7 @@ class SQLitePortfolioJobStore:
         payload_fingerprint: str,
     ) -> None:
         now_iso = datetime.now(UTC).isoformat()
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO portfolio_job_idempotency
@@ -1036,7 +1031,6 @@ class SQLitePortfolioJobStore:
                 """,
                 (tenant_id, idempotency_key, job_id, payload_fingerprint, now_iso),
             )
-            self._conn.commit()
 
     def lookup_idempotency(
         self, *, tenant_id: str, idempotency_key: str
@@ -1055,7 +1049,7 @@ class SQLitePortfolioJobStore:
         return str(row[0]), str(row[1])
 
     def save_request(self, job_id: str, req: PortfolioAsyncJobRequest) -> None:
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO portfolio_job_requests (job_id, request_json)
@@ -1063,7 +1057,6 @@ class SQLitePortfolioJobStore:
                 """,
                 (job_id, req.model_dump_json()),
             )
-            self._conn.commit()
 
     def get_request(self, job_id: str) -> PortfolioAsyncJobRequest | None:
         with self._lock:
@@ -1085,7 +1078,7 @@ class SQLitePortfolioJobStore:
         statutes: Collection[str],
         is_hit: bool,
     ) -> None:
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO portfolio_job_checkpoints
@@ -1101,7 +1094,6 @@ class SQLitePortfolioJobStore:
                     1 if is_hit else 0,
                 ),
             )
-            self._conn.commit()
 
     def list_checkpoints(
         self, job_id: str
@@ -1126,12 +1118,11 @@ class SQLitePortfolioJobStore:
         return out
 
     def clear_checkpoints(self, job_id: str) -> None:
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             self._conn.execute(
                 "DELETE FROM portfolio_job_checkpoints WHERE job_id = ?",
                 (job_id,),
             )
-            self._conn.commit()
 
     def _claim_job_locked(
         self,
@@ -1139,7 +1130,7 @@ class SQLitePortfolioJobStore:
         worker_id: str,
         lease_seconds: float,
         now_dt: datetime,
-    ) -> PortfolioJobStatusResponse:
+    ) -> PortfolioJobStatusResponse | None:
         now_iso = now_dt.isoformat()
         exp_iso = (now_dt + timedelta(seconds=max(0.01, lease_seconds))).isoformat()
         claimed = job.model_copy(
@@ -1152,22 +1143,15 @@ class SQLitePortfolioJobStore:
                 "attempt_count": job.attempt_count + 1,
             }
         )
-        self._conn.execute(
+        cur = self._conn.execute(
             """
-            INSERT OR REPLACE INTO portfolio_jobs
-                (job_id, tenant_id, status, payload_json, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            UPDATE portfolio_jobs
+            SET status = ?, payload_json = ?, updated_at = ?
+            WHERE job_id = ? AND status = 'QUEUED'
             """,
-            (
-                claimed.job_id,
-                claimed.tenant_id,
-                claimed.status,
-                claimed.model_dump_json(),
-                now_iso,
-            ),
+            (claimed.status, claimed.model_dump_json(), now_iso, claimed.job_id),
         )
-        self._conn.commit()
-        return claimed
+        return claimed if int(cur.rowcount or 0) == 1 else None
 
     def claim_next_queued_job(
         self,
@@ -1177,7 +1161,7 @@ class SQLitePortfolioJobStore:
         now: datetime | None = None,
     ) -> PortfolioJobStatusResponse | None:
         now_dt = now or datetime.now(UTC)
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             rows = self._conn.execute(
                 "SELECT payload_json FROM portfolio_jobs WHERE status = ?",
                 ("QUEUED",),
@@ -1191,9 +1175,13 @@ class SQLitePortfolioJobStore:
                 ),
                 key=lambda j: j.created_at,
             )
-            return self._claim_job_locked(
-                candidates[0], worker_id, lease_seconds, now_dt
-            )
+            for candidate in candidates:
+                claimed = self._claim_job_locked(
+                    candidate, worker_id, lease_seconds, now_dt
+                )
+                if claimed is not None:
+                    return claimed
+            return None
 
     def claim_job_by_id(
         self,
@@ -1204,7 +1192,7 @@ class SQLitePortfolioJobStore:
         now: datetime | None = None,
     ) -> PortfolioJobStatusResponse | None:
         now_dt = now or datetime.now(UTC)
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             row = self._conn.execute(
                 "SELECT payload_json FROM portfolio_jobs WHERE job_id = ? AND status = ?",
                 (job_id, "QUEUED"),
@@ -1223,9 +1211,15 @@ class SQLitePortfolioJobStore:
         now: datetime | None = None,
     ) -> bool:
         now_dt = now or datetime.now(UTC)
-        with self._lock:
-            job = self.get(job_id)
-            if job is None or job.status != "RUNNING" or job.worker_id != worker_id:
+        with sqlite_write_tx(self._conn, self._lock):
+            row = self._conn.execute(
+                "SELECT payload_json FROM portfolio_jobs WHERE job_id = ? AND status = 'RUNNING'",
+                (job_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            job = PortfolioJobStatusResponse.model_validate_json(str(row[0]))
+            if job.worker_id != worker_id:
                 return False
             nxt = job.model_copy(
                 update={
@@ -1235,15 +1229,22 @@ class SQLitePortfolioJobStore:
                     ).isoformat(),
                 }
             )
-            self.save(nxt)
-            return True
+            cur = self._conn.execute(
+                """
+                UPDATE portfolio_jobs
+                SET status = ?, payload_json = ?, updated_at = ?
+                WHERE job_id = ? AND status = 'RUNNING'
+                """,
+                (nxt.status, nxt.model_dump_json(), now_dt.isoformat(), job_id),
+            )
+            return int(cur.rowcount or 0) == 1
 
     def reap_stale_leases(
         self, *, now: datetime | None = None
     ) -> list[PortfolioJobStatusResponse]:
         now_dt = now or datetime.now(UTC)
         reaped: list[PortfolioJobStatusResponse] = []
-        with self._lock:
+        with sqlite_write_tx(self._conn, self._lock):
             for job in self.list_jobs(status="RUNNING"):
                 exp_dt = _parse_iso_dt(job.lease_expires_at)
                 if exp_dt is None or exp_dt > now_dt:
@@ -1275,8 +1276,16 @@ class SQLitePortfolioJobStore:
                             ),
                         }
                     )
-                self.save(nxt)
-                reaped.append(nxt)
+                cur = self._conn.execute(
+                    """
+                    UPDATE portfolio_jobs
+                    SET status = ?, payload_json = ?, updated_at = ?
+                    WHERE job_id = ? AND status = 'RUNNING'
+                    """,
+                    (nxt.status, nxt.model_dump_json(), now_dt.isoformat(), job.job_id),
+                )
+                if int(cur.rowcount or 0) == 1:
+                    reaped.append(nxt)
         return reaped
 
     def close(self) -> None:
