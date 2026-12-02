@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from lexgraph_lah.api.routes import _COMPLIANCE_CACHE, _DEFAULT_TEMPORAL_STORE
+from lexgraph_lah.cli.audit_cli import main as audit_main
 from lexgraph_lah.cli.audit_cli import run_cli_audit
 from lexgraph_lah.cli.commands import dispatch_cli_subcommand
 from lexgraph_lah.compliance.clause_cache import default_clause_cache
@@ -534,6 +535,28 @@ def test_horizon_sweep_cli_and_audit_flag(tmp_path: Path) -> None:
         "LEX-HORIZON-2027-01-01",
     }.issubset(rule_ids)
 
+    # CLI flag alias --horizon-end works identically
+    end_out = tmp_path / "audit_horizon_end.json"
+    cli_end_code = audit_main(
+        [
+            str(breaching_file),
+            "--as-of",
+            "2026-06-01",
+            "--horizon-end",
+            "2029-05-31",
+            "--regimes",
+            "ACT_378,ACT_877,ACT_712,ACT_882",
+            "--format",
+            "json",
+            "--output",
+            str(end_out),
+        ]
+    )
+    assert cli_end_code == 1
+    end_payload = json.loads(end_out.read_text(encoding="utf-8"))
+    assert end_payload["llm_tokens"] == 0
+    assert "LEX-HORIZON-2026-12-01" in {f["rule_id"] for f in end_payload["findings"]}
+
 
 def test_horizon_sweep_loc_ceiling() -> None:
     line_count = len(
@@ -541,4 +564,4 @@ def test_horizon_sweep_loc_ceiling() -> None:
         .read_text(encoding="utf-8")
         .splitlines()
     )
-    assert line_count < 250
+    assert line_count < 200

@@ -8,7 +8,7 @@
 - [x] Phase 0: `README.md` table pipe fix, `documentation/` -> `docs/` consolidation, `tests/test_docs_integrity.py`
 - [x] Phase 1: `p95` tail-latency elimination (`p50 = 3.46 ms < 20.00 ms`, `p95 = 25.06 ms < 150.00 ms`)
 - [x] Phase 2: Hybrid retrieval & Platt calibration (`ECE = 0.0072 < 0.0500`, `Brier = 0.0001 < 0.0350`, `MRR = 1.0000 >= 0.9800`)
-- [ ] Phase 3: `horizon_sweep.py` `< 200` LOC tightening & `--horizon-end` CLI flag + full `.docx` / red-team audit
+- [x] Phase 3: `horizon_sweep.py` `< 200` LOC tightening (`197` LOC) & `--horizon-end` CLI flag + full `.docx` / red-team audit
 - [ ] Phase 4: Regenerate `docs/BENCHMARK_REPORT.md`, sync `README.md` & `CHANGELOG.md`, pass all Outside Judges
 - [ ] Push & Release (post-session human steps):
   1. `git push -u origin feat/v1.1-systems-and-hardening`
@@ -71,5 +71,19 @@
 ### Measured Phase 2 Benchmark & 5-Way Ablation (`mode="mock"`, `trials=5`, `500` runs + `18` oblique)
 - **Full System:** `Verdict Acc = 100.00%`, `Determinism = 100.00%`, `Abstention Precision = 100.00%`, `Temporal Contam = 0.00%`, `MRR = 1.0000`, `Recall@1/3/5 = 1.0000/1.0000/1.0000`, **`ECE = 0.0072`**, **`Brier = 0.0001`**, `p50/p95 = 3.21 ms / 27.74 ms`.
 - **Ablation Deltas:** `no_temporal_filter` (`Acc 56.00%`, `Contam 65.00%`, `MRR 0.8718`), `lexical_only_no_rrf` (`Acc 92.00%`, `ECE 0.3929`, `Brier 0.1750`), `no_deontic_lattice` (`Acc 93.00%`), `no_precedence_dag` (`Acc 91.00%`).
+
+---
+
+## Phase 3 — Closed-Loop `.docx`, Red-Team Fuzzing & Bi-Temporal Horizon Tightening
+
+### Changes Applied
+1. **Stateless Cutover Sweep `< 200` LOC ([horizon_sweep.py](../src/lexgraph_lah/graph/horizon_sweep.py)):** Refactored [horizon_sweep.py](../src/lexgraph_lah/graph/horizon_sweep.py) down to `197` `ruff`-formatted lines (`< 200` LOC) while preserving exact statutory transition boundary evaluation and `232`-node / `943`-edge bi-temporal sweep semantics.
+2. **CLI Horizon Flag ([audit_cli.py](../src/lexgraph_lah/cli/audit_cli.py)):** Exposed `--horizon-end` alongside `--horizon-until` on `audit` so operators can specify contract end dates consistently across CLI and `/compliance/check` (`contract_end_date`).
+3. **Strict Tests Added ([test_bitemporal_cutovers_and_horizon_sweep.py](../tests/test_bitemporal_cutovers_and_horizon_sweep.py), [test_v11_holdout_torture_suite.py](../tests/test_v11_holdout_torture_suite.py)):** Tightened the structural LOC assertion to `< 200` formatted lines and added end-to-end `audit_main` test coverage for `--horizon-end`.
+
+### Verified Phase 3 Outside Judges
+- **Lint & Types:** `ruff check` & `ruff format --check` (`148` files formatted) clean; `mypy src tests evals` (`0` issues across `145` files).
+- **Targeted Tests:** `test_bitemporal_cutovers_and_horizon_sweep.py`, `test_ooxml_and_legal_redteam.py`, `test_ooxml_roundtrip_properties.py`, `test_v11_holdout_torture_suite.py` -> `21 passed in 21.50s`.
+- **Holdout Torture Benchmark ([holdout_torture_v11.py](../evals/holdout_torture_v11.py)):** `all_targets_met = true` (`trials = 5`, `determinism_pct = 100.0`, `adversarial_evasion_rate_pct = 0.0`, `docx_roundtrip_verified_pct = 100.0`, `temporal_contamination_pct = 0.0`, `total_llm_tokens = 0`, `p50_symbolic_latency_ms = 5.294`, `docx_roundtrip_p50_ms = 62.362`).
 
 

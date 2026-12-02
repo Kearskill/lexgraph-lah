@@ -512,6 +512,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--horizon-until",
+        "--horizon-end",
         dest="horizon_until",
         default=None,
         help="Optional contract expiry date (YYYY-MM-DD) for stateless multi-year cutover sweep.",

@@ -238,4 +238,4 @@ def test_chesterton_architectural_guardrails() -> None:
         .read_text(encoding="utf-8")
         .splitlines()
     )
-    assert line_count < 250
+    assert line_count < 200
