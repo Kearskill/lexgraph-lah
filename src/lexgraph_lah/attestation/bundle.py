@@ -136,6 +136,7 @@ def build_lexpack_bundle(
     store: TemporalGraphStore | None = None,
     docx_bytes: bytes | None = None,
     tenant_id: str = "default-tenant",
+    extra_files: dict[str, bytes] | None = None,
 ) -> bytes:
     """
     Builds a deterministic, air-gapped `.lexpack.zip` evidence bundle for `manifest_id`
@@ -196,6 +197,25 @@ def build_lexpack_bundle(
         }
         if docx_bytes is not None:
             bundle_files["redlined_contract.docx"] = docx_bytes
+        if extra_files:
+            reserved = set(_REQUIRED_BUNDLE_FILES) | {"redlined_contract.docx"}
+            for raw_name, raw_content in extra_files.items():
+                clean_name = raw_name.strip()
+                if (
+                    not clean_name
+                    or "/" in clean_name
+                    or "\\" in clean_name
+                    or ".." in clean_name
+                    or Path(clean_name).name != clean_name
+                ):
+                    raise ValueError(
+                        f"Unsafe bundle extra filename '{raw_name}'; must be a single path segment."
+                    )
+                if clean_name in reserved:
+                    raise ValueError(
+                        f"Extra bundle filename '{clean_name}' cannot overwrite reserved artifact."
+                    )
+                bundle_files[clean_name] = raw_content
 
         bundle_files_sha256 = {
             fname: hashlib.sha256(content).hexdigest()

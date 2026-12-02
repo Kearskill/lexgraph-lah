@@ -40,8 +40,12 @@ from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
 from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.compliance.sla_cascade import compile_incident_playbook
 from lexgraph_lah.config import settings
+from lexgraph_lah.deal_room.ingestor import extract_deal_room_docs_from_zip
 from lexgraph_lah.deal_room.store import default_deal_room_store
-from lexgraph_lah.drafting.omnibus_addendum import compile_omnibus_addendum
+from lexgraph_lah.drafting.omnibus_addendum import (
+    compile_deal_room_lexpack,
+    compile_omnibus_addendum,
+)
 from lexgraph_lah.graph.bilingual_critic import (
     audit_bilingual_divergence,
     audit_bilingual_pair,
@@ -108,6 +112,7 @@ from lexgraph_lah.schemas.domain import (
     CounterRedlineCompileRequest,
     CounterRedlineCompileResult,
     DealRoomCoherenceReport,
+    DealRoomDocRole,
     DealRoomDocumentInput,
     DealRoomPacketListResponse,
     DealRoomPacketRecord,
@@ -2305,6 +2310,156 @@ async def api_v1_deal_room_compile_omnibus_addendum(
             "X-Lexgraph-Pii-Rehydrated": str(meta["pii_rehydrated_count"]),
             "X-Lexgraph-Post-Remediation-Verified": str(
                 bool(meta.get("post_remediation_verified", True))
+            ).lower(),
+        },
+    )
+
+
+@router.post("/api/v1/deal-room/upload-zip", response_model=None)
+async def api_v1_deal_room_upload_zip(
+    request: Request,
+    format: Annotated[
+        Literal["json", "lexpack"],
+        Query(
+            description="Return 'json' coherence report or signed 'lexpack' (.lexpack.zip) evidence archive."
+        ),
+    ] = "json",
+    rehydrate_pii: Annotated[
+        bool,
+        Query(
+            description="When true with format='lexpack', re-hydrates deal-wide vaulted PII into omnibus_addendum.docx."
+        ),
+    ] = False,
+) -> DealRoomCoherenceReport | Response:
+    """
+    Zero-token Raw `.zip` Deal-Room Ingestor, Shared PII Vault, Coherence Verifier &
+    Air-Gapped `.lexpack.zip` Assembler ($0.00 USD / 0 LLM tokens).
+    """
+    tenant_id = get_request_tenant_id(request)
+    content_type = request.headers.get("content-type", "")
+    if "multipart/form-data" not in content_type.lower():
+        raise HTTPException(
+            status_code=422,
+            detail="Expected multipart/form-data upload containing a .zip deal-room archive.",
+        )
+
+    body = await request.body()
+    msg = BytesParser(policy=policy.default).parsebytes(
+        b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n" + body
+    )
+    fields: dict[str, str] = {}
+    zip_bytes: bytes | None = None
+    if msg.is_multipart():
+        for part in msg.iter_parts():
+            raw_name = part.get_param("name", header="content-disposition")
+            name = raw_name if isinstance(raw_name, str) else ""
+            fname = part.get_filename()
+            raw_part = part.get_payload(decode=True)
+            if not isinstance(raw_part, bytes):
+                continue
+            if fname is not None or name in {"file", "archive", "zip", "zip_file"}:
+                if zip_bytes is None and raw_part:
+                    zip_bytes = raw_part
+            elif name:
+                fields[name] = raw_part.decode("utf-8", errors="replace")
+
+    if not zip_bytes:
+        raise HTTPException(
+            status_code=422,
+            detail="Multipart payload missing non-empty .zip archive.",
+        )
+
+    eff_format = (fields.get("format") or format).strip().lower()
+    if eff_format not in {"json", "lexpack"}:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported format '{eff_format}'; expected 'json' or 'lexpack'.",
+        )
+    eff_rehydrate = bool(rehydrate_pii) or (
+        fields.get("rehydrate_pii", "").strip().lower() in {"1", "true", "yes"}
+    )
+
+    role_overrides: dict[str, DealRoomDocRole] | None = None
+    raw_roles_json = (fields.get("roles_json") or "").strip()
+    if raw_roles_json:
+        try:
+            parsed_roles = json.loads(raw_roles_json)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=422, detail=f"Invalid roles_json: {exc}"
+            ) from exc
+        if not isinstance(parsed_roles, dict):
+            raise HTTPException(
+                status_code=422, detail="roles_json must be a JSON object."
+            )
+        role_overrides = {str(k): str(v) for k, v in parsed_roles.items()}  # type: ignore[misc]
+
+    try:
+        docs = extract_deal_room_docs_from_zip(
+            zip_bytes,
+            role_overrides=role_overrides,
+        )
+        raw_regimes = (fields.get("regimes") or "").strip()
+        req_model = DealRoomVerifyRequest(
+            packet_id=(fields.get("packet_id") or "").strip()
+            or f"DEAL-ZIP-{hashlib.sha256(zip_bytes).hexdigest()[:8].upper()}",
+            documents=docs,
+            as_of_date=(
+                date.fromisoformat(fields["as_of_date"].strip())
+                if fields.get("as_of_date", "").strip()
+                else None
+            ),
+            regimes=_parse_regimes_field(raw_regimes) if raw_regimes else None,
+            territorial_scope=TerritorialScope(
+                fields.get("territorial_scope", "").strip()
+                or TerritorialScope.ALL_MALAYSIA.value
+            ),
+            audit_session_id=(fields.get("audit_session_id") or "").strip() or None,
+        )
+        report = verify_deal_room_coherence(
+            req_model,
+            tenant_id=tenant_id,
+            store=_DEFAULT_TEMPORAL_STORE,
+            ledger=default_attestation_ledger,
+            pii_store=default_pii_session_store,
+        )
+        record = default_deal_room_store.save_packet(
+            tenant_id=tenant_id,
+            request=req_model,
+            report=report,
+        )
+    except (ZipBombError, ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if eff_format == "json":
+        return report
+
+    try:
+        bundle_bytes, lex_meta = compile_deal_room_lexpack(
+            record,
+            tenant_id=tenant_id,
+            rehydrate_pii=eff_rehydrate,
+            pii_store=default_pii_session_store,
+            ledger=default_attestation_ledger,
+            store=_DEFAULT_TEMPORAL_STORE,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return Response(
+        content=bundle_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{report.packet_id}.lexpack.zip"',
+            "X-LexGraph-Manifest-ID": str(lex_meta["manifest_id"]),
+            "X-LexGraph-Omnibus-Manifest-ID": str(lex_meta["omnibus_manifest_id"]),
+            "X-LexGraph-Output-SHA256": str(lex_meta["output_sha256"]),
+            "X-LexGraph-Packet-ID": report.packet_id,
+            "X-LexGraph-Pii-Rehydrated": str(lex_meta["pii_rehydrated_count"]),
+            "X-LexGraph-Post-Remediation-Verified": str(
+                bool(lex_meta.get("post_remediation_verified", True))
             ).lower(),
         },
     )

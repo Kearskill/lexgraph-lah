@@ -1,6 +1,9 @@
 """Zero-token deterministic bilingual OOXML legal drafting package."""
 
-from lexgraph_lah.drafting.omnibus_addendum import compile_omnibus_addendum
+from lexgraph_lah.drafting.omnibus_addendum import (
+    compile_deal_room_lexpack,
+    compile_omnibus_addendum,
+)
 from lexgraph_lah.drafting.ooxml_builder import (
     REQUIRED_OOXML_PARTS,
     OOXMLDocumentBuilder,
@@ -21,6 +24,7 @@ __all__ = [
     "OOXMLDocumentBuilder",
     "accept_ooxml_revisions",
     "build_regulatory_dossier_docx",
+    "compile_deal_room_lexpack",
     "compile_omnibus_addendum",
     "extract_docx_cross_ref_issues",
     "validate_ooxml_package",

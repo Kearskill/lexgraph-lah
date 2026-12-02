@@ -10,6 +10,7 @@ from lexgraph_lah.deal_room.conflict_solver import (
 )
 from lexgraph_lah.deal_room.ingestor import (
     classify_deal_room_role,
+    extract_deal_room_docs_from_zip,
     extract_defined_terms,
     ingest_deal_room_packet,
     normalize_defined_term,
@@ -74,6 +75,7 @@ __all__ = [
     "classify_deal_room_role",
     "compute_minimal_unsat_core",
     "default_deal_room_store",
+    "extract_deal_room_docs_from_zip",
     "extract_defined_terms",
     "get_fintech_5doc_deal_room_packet",
     "get_sample_deal_room_packet",

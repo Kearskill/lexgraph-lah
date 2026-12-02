@@ -12,10 +12,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import io
 import re
+import zipfile
+from pathlib import Path
 from typing import Literal
 
 from lexgraph_lah.compliance.sla_cascade import _extract_vendor_windows
+from lexgraph_lah.config import settings
 from lexgraph_lah.deal_room.models import AnalyzedDealDoc
 from lexgraph_lah.deal_room.precedence_dag import is_statutory_remediation_addendum
 from lexgraph_lah.ingestion.contract_ast import (
@@ -29,7 +33,6 @@ from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     ReversiblePIIVault,
     default_pii_session_store,
-    scrub_malaysian_pii,
 )
 from lexgraph_lah.schemas.domain import (
     ContractASTGraph,
@@ -40,7 +43,10 @@ from lexgraph_lah.schemas.domain import (
     DocumentSecurityFinding,
     PIIScrubSummary,
 )
-from lexgraph_lah.security.doc_firewall import scan_document_security
+from lexgraph_lah.security.doc_firewall import (
+    scan_document_security,
+    validate_zip_archive_safety,
+)
 
 TERRITORIAL_HINT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Sabah", re.compile(r"\b(?:sabah|cap\.?\s*67)\b", re.IGNORECASE)),
@@ -118,18 +124,24 @@ def normalize_defined_term(term: str) -> str:
     return _CANONICAL_TERM_ALIASES.get(collapsed, collapsed)
 
 
-def classify_deal_room_role(doc: DealRoomDocumentInput, text: str) -> DealRoomDocRole:
-    """Deterministically classifies a Deal-Room instrument into its canonical role."""
-    if doc.doc_role is not None:
-        return doc.doc_role
+_VALID_DEAL_ROOM_ROLES: set[str] = {
+    "MSA",
+    "DPA",
+    "SLA_SCHEDULE",
+    "SUBPROCESSOR_FLOWDOWN",
+    "SOW_PRICING",
+    "AMENDMENT_SIDE_LETTER",
+    "CORPORATE_GUARANTEE",
+    "UNKNOWN",
+}
 
-    hint = f" {doc.doc_id} {doc.title} {doc.filename or ''} {text[:500]} ".lower()
+
+def _match_role_hint(hint: str) -> DealRoomDocRole | None:
     if any(
         kw in hint
         for kw in (
             "amendment",
             "side letter",
-            "side-letter",
             "variation agreement",
             "supplemental agreement",
             "surat sampingan",
@@ -146,15 +158,16 @@ def classify_deal_room_role(doc: DealRoomDocumentInput, text: str) -> DealRoomDo
             "guarantee and indemnity",
             "jaminan korporat",
             "surat jaminan",
+            " guarantee ",
         )
     ):
         return "CORPORATE_GUARANTEE"
     if any(
         kw in hint
         for kw in (
-            "sub-processor",
+            "sub processor",
             "subprocessor",
-            "flow-down",
+            "flow down",
             "flowdown",
             "vendor downstream",
         )
@@ -166,8 +179,6 @@ def classify_deal_room_role(doc: DealRoomDocumentInput, text: str) -> DealRoomDo
             "data processing agreement",
             "data processing addendum",
             " dpa ",
-            "dpa-",
-            "dpa_",
             "perjanjian pemprosesan data",
         )
     ):
@@ -177,14 +188,12 @@ def classify_deal_room_role(doc: DealRoomDocumentInput, text: str) -> DealRoomDo
         for kw in (
             "statement of work",
             " sow ",
-            "sow-",
-            "sow_",
             "pricing schedule",
             "jadual pembayaran",
             "payment schedule",
             "fee milestone",
         )
-    ) or bool(doc.table_rows):
+    ):
         return "SOW_PRICING"
     if any(
         kw in hint
@@ -194,8 +203,6 @@ def classify_deal_room_role(doc: DealRoomDocumentInput, text: str) -> DealRoomDo
             "service level agreement",
             "jadual sla",
             " sla ",
-            "sla-",
-            "sla_",
         )
     ):
         return "SLA_SCHEDULE"
@@ -205,14 +212,134 @@ def classify_deal_room_role(doc: DealRoomDocumentInput, text: str) -> DealRoomDo
             "master services agreement",
             "master service agreement",
             " msa ",
-            "msa-",
-            "msa_",
             "principal agreement",
             "perjanjian induk",
         )
     ):
         return "MSA"
+    return None
+
+
+def classify_deal_room_role(doc: DealRoomDocumentInput, text: str) -> DealRoomDocRole:
+    """Deterministically classifies a Deal-Room instrument into its canonical role."""
+    if doc.doc_role is not None:
+        return doc.doc_role
+
+    meta_raw = f"{doc.doc_id} {doc.title} {doc.filename or ''}".lower()
+    meta_norm = f" {re.sub(r'[^a-z0-9]+', ' ', meta_raw).strip()} "
+    matched = _match_role_hint(meta_norm)
+    if matched is not None:
+        return matched
+
+    body_norm = f" {re.sub(r'[^a-z0-9]+', ' ', text[:500].lower()).strip()} "
+    matched = _match_role_hint(body_norm)
+    if matched is not None:
+        return matched
+    if doc.table_rows:
+        return "SOW_PRICING"
     return "UNKNOWN"
+
+
+def extract_deal_room_docs_from_zip(
+    zip_bytes: bytes,
+    *,
+    role_overrides: dict[str, DealRoomDocRole] | None = None,
+    max_files: int = 15,
+    max_uncompressed_bytes: int = 50 * 1024 * 1024,
+) -> list[DealRoomDocumentInput]:
+    """
+    Safely extracts `2..15` raw `.docx`, `.pdf`, or `.txt` instruments from a Deal-Room `.zip`
+    archive with zip-bomb and path-traversal guards, preserving raw binary `.docx`/`.pdf` bytes
+    so downstream `doc_firewall` and OOXML `<w:tbl>` parsers run identically to raw uploads.
+    """
+    validate_zip_archive_safety(
+        zip_bytes,
+        max_uncompressed_bytes=max_uncompressed_bytes,
+        max_compression_ratio=settings.docx_max_compression_ratio,
+        max_entries=max(settings.docx_max_entries, max_files + 64),
+    )
+
+    overrides: dict[str, DealRoomDocRole] = {}
+    if role_overrides:
+        for k, v in role_overrides.items():
+            if v not in _VALID_DEAL_ROOM_ROLES:
+                raise ValueError(
+                    f"Unsupported deal-room role override '{v}' for '{k}'."
+                )
+            overrides[k] = v
+
+    docs: list[DealRoomDocumentInput] = []
+    seen_doc_ids: dict[str, int] = {}
+
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        infos = sorted(zf.infolist(), key=lambda item: item.filename.lower())
+        for idx, info in enumerate(infos, start=1):
+            if info.is_dir():
+                continue
+            name = info.filename
+            base = Path(name).name
+            if name.startswith("__MACOSX/") or base.startswith("._"):
+                continue
+            ext = Path(base).suffix.lower()
+            if ext not in {".docx", ".pdf", ".txt"}:
+                continue
+            if len(docs) >= max_files:
+                raise ValueError(
+                    f"Deal-room ZIP archive contains more than the maximum allowed {max_files} instruments."
+                )
+
+            raw_entry = zf.read(info)
+            stem_id = (
+                re.sub(r"[^A-Za-z0-9._-]+", "-", Path(base).stem).strip("-")
+                or f"ZIP-DOC-{idx:02d}"
+            )
+            occ = seen_doc_ids.get(stem_id, 0) + 1
+            seen_doc_ids[stem_id] = occ
+            doc_id = stem_id if occ == 1 else f"{stem_id}-{occ}"
+
+            override_role = (
+                overrides.get(doc_id)
+                or overrides.get(stem_id)
+                or overrides.get(base)
+                or overrides.get(name)
+            )
+            b64 = base64.b64encode(raw_entry).decode("ascii")
+            if ext == ".docx":
+                docs.append(
+                    DealRoomDocumentInput(
+                        doc_id=doc_id,
+                        title=base,
+                        filename=base,
+                        doc_role=override_role,
+                        docx_base64=b64,
+                    )
+                )
+            elif ext == ".pdf":
+                docs.append(
+                    DealRoomDocumentInput(
+                        doc_id=doc_id,
+                        title=base,
+                        filename=base,
+                        doc_role=override_role,
+                        pdf_base64=b64,
+                    )
+                )
+            else:
+                docs.append(
+                    DealRoomDocumentInput(
+                        doc_id=doc_id,
+                        title=base,
+                        filename=base,
+                        doc_role=override_role,
+                        raw_text=raw_entry.decode("utf-8", errors="replace"),
+                    )
+                )
+
+    if len(docs) < 2:
+        raise ValueError(
+            f"Deal-room verification requires between 2 and {max_files} supported (.docx/.pdf/.txt) files in the ZIP archive; found {len(docs)}."
+        )
+    return docs
 
 
 def decode_doc_bytes(doc: DealRoomDocumentInput) -> bytes | None:
@@ -344,7 +471,11 @@ def ingest_deal_room_packet(
     AES-256-GCM PII vaulting, AST extraction, `<w:tbl>` parsing, and glossary indexing.
     """
     active_pii_store = pii_store or default_pii_session_store
-    packet_vault = ReversiblePIIVault(token_style="vault")
+    seed_map = active_pii_store.load_session(tenant_id, session_id)
+    packet_vault = ReversiblePIIVault(
+        initial_mapping=seed_map,
+        token_style="vault",
+    )
     analyzed: list[AnalyzedDealDoc] = []
     all_security_findings: list[DocumentSecurityFinding] = []
 
@@ -388,10 +519,9 @@ def ingest_deal_room_packet(
                 f"{combined_safe}\n[TABLE_SCHEDULE]\n" + "\n".join(table_text_lines)
             ).strip()
 
-        scrubbed_text, vault_summary = packet_vault.scrub(combined_safe)
-        doc_scrub = scrub_malaysian_pii(combined_safe)
+        scrubbed_text, doc_scrub = packet_vault.scrub(combined_safe)
         total_orig_len += doc_scrub.original_length
-        total_scrub_ms += vault_summary.scrub_latency_ms
+        total_scrub_ms += doc_scrub.scrub_latency_ms
         total_redactions += doc_scrub.redaction_count
         for ek, ev in doc_scrub.entity_counts.items():
             agg_entity_counts[ek] = agg_entity_counts.get(ek, 0) + ev

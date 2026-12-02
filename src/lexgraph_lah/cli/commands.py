@@ -33,9 +33,13 @@ from lexgraph_lah.deal_room import (
     DealRoomDocumentInput,
     DealRoomVerifyRequest,
     default_deal_room_store,
+    extract_deal_room_docs_from_zip,
     verify_deal_room_coherence,
 )
-from lexgraph_lah.drafting.omnibus_addendum import compile_omnibus_addendum
+from lexgraph_lah.drafting.omnibus_addendum import (
+    compile_deal_room_lexpack,
+    compile_omnibus_addendum,
+)
 from lexgraph_lah.graph.deontic_solver import (
     ALL_SUPPORTED_REGIMES,
     normalize_regime_key,
@@ -45,11 +49,30 @@ from lexgraph_lah.graph.diff_engine import diff_statute_lineage
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.middleware.pii_scrubber import default_pii_session_store
 from lexgraph_lah.schemas.domain import (
+    DealRoomDocRole,
     RegulatoryPackRequest,
     StatutoryVersionDiff,
     TerritorialScope,
 )
 from lexgraph_lah.security.attestation_ledger import default_attestation_ledger
+
+
+def _parse_roles_json_arg(raw: str | None) -> dict[str, DealRoomDocRole] | None:
+    if not raw or not raw.strip():
+        return None
+    stripped = raw.strip()
+    candidate_path = Path(stripped)
+    text_val = (
+        candidate_path.read_text(encoding="utf-8")
+        if not stripped.startswith("{") and candidate_path.is_file()
+        else stripped
+    )
+    parsed = json.loads(text_val)
+    if not isinstance(parsed, dict):
+        raise TypeError(
+            "--roles-json must be a JSON object mapping doc names to roles."
+        )
+    return {str(k): str(v) for k, v in parsed.items()}  # type: ignore[misc]
 
 
 def _load_doc_input(file_path: Path) -> DealRoomDocumentInput:
@@ -79,15 +102,15 @@ def _load_doc_input(file_path: Path) -> DealRoomDocumentInput:
 
 
 def run_deal_room_cli(argv: list[str] | None = None) -> int:
-    """Offline `lexgraph-lah deal-room` verifier + optional Omnibus `.docx` generator."""
+    """Offline `lexgraph-lah deal-room` verifier + optional Omnibus `.docx` / `.lexpack.zip` generator."""
     parser = argparse.ArgumentParser(
         prog="lexgraph-lah deal-room",
-        description="Verify cross-document Deal-Room coherence & compile Omnibus Addendum offline ($0.00 USD).",
+        description="Verify cross-document Deal-Room coherence & compile Omnibus Addendum / .lexpack.zip offline ($0.00 USD).",
     )
     parser.add_argument(
         "paths",
         nargs="+",
-        help="Two to fifteen deal-room files or directory containing .docx/.pdf/.txt.",
+        help="Deal-room .zip archive, directory, or 2..15 .docx/.pdf/.txt files.",
     )
     parser.add_argument("--packet-id", dest="packet_id", default="CLI-DEAL-PACKET")
     parser.add_argument("--as-of", dest="as_of", default="2026-09-15")
@@ -100,9 +123,21 @@ def run_deal_room_cli(argv: list[str] | None = None) -> int:
         default=",".join(ALL_SUPPORTED_REGIMES),
     )
     parser.add_argument(
+        "--roles-json",
+        dest="roles_json",
+        default=None,
+        help="Optional JSON object (or .json path) overriding detected document roles.",
+    )
+    parser.add_argument(
+        "--rehydrate-pii",
+        dest="rehydrate_pii",
+        action="store_true",
+        help="Re-hydrate vaulted Malaysian PII locally in compiled Omnibus .docx / .lexpack.zip.",
+    )
+    parser.add_argument(
         "--format",
         dest="output_format",
-        choices=("table", "json", "markdown", "sarif", "junit"),
+        choices=("table", "json", "markdown", "sarif", "junit", "lexpack"),
         default="table",
     )
     parser.add_argument("--output", type=Path, default=None)
@@ -124,21 +159,43 @@ def run_deal_room_cli(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    target_files = _discover_target_files(args.paths)
-    if len(target_files) < 2 or len(target_files) > 15:
-        raise ValueError(
-            f"Deal-room verification requires 2..15 files; discovered {len(target_files)}."
+    role_overrides = _parse_roles_json_arg(args.roles_json)
+    single_zip: Path | None = (
+        Path(args.paths[0])
+        if len(args.paths) == 1
+        and Path(args.paths[0]).is_file()
+        and Path(args.paths[0]).suffix.lower() == ".zip"
+        else None
+    )
+    if single_zip is not None:
+        docs = extract_deal_room_docs_from_zip(
+            single_zip.read_bytes(), role_overrides=role_overrides
         )
+        uri_by_doc_id = {d.doc_id: (d.filename or d.doc_id) for d in docs}
+        file_count = len(docs)
+    else:
+        target_files = _discover_target_files(args.paths)
+        if len(target_files) < 2 or len(target_files) > 15:
+            raise ValueError(
+                f"Deal-room verification requires 2..15 files; discovered {len(target_files)}."
+            )
+        docs = [_load_doc_input(fp) for fp in target_files]
+        if role_overrides:
+            for d in docs:
+                ov = role_overrides.get(d.doc_id) or (
+                    role_overrides.get(d.filename) if d.filename else None
+                )
+                if ov is not None:
+                    d.doc_role = ov
+        base_dir = Path.cwd()
+        uri_by_doc_id = {fp.stem: _to_sarif_uri(fp, base_dir) for fp in target_files}
+        file_count = len(target_files)
 
     eff_date = date.fromisoformat(args.as_of)
     scope = TerritorialScope(args.territory)
     regimes = normalize_regimes(
         [r.strip() for r in args.regimes.split(",") if r.strip()]
     )
-    docs = [_load_doc_input(fp) for fp in target_files]
-
-    base_dir = Path.cwd()
-    uri_by_doc_id = {fp.stem: _to_sarif_uri(fp, base_dir) for fp in target_files}
 
     req = DealRoomVerifyRequest(
         packet_id=args.packet_id,
@@ -149,22 +206,28 @@ def run_deal_room_cli(argv: list[str] | None = None) -> int:
     )
     store = get_default_temporal_store()
     report = verify_deal_room_coherence(
-        req, tenant_id="cli-offline", store=store, ledger=default_attestation_ledger
+        req,
+        tenant_id="cli-offline",
+        store=store,
+        ledger=default_attestation_ledger,
+        pii_store=default_pii_session_store,
     )
 
-    if args.compile_addendum is not None:
+    if args.compile_addendum is not None or args.output_format == "lexpack":
         rec = default_deal_room_store.save_packet(
             tenant_id="cli-offline", request=req, report=report
         )
-        docx_bytes, _meta = compile_omnibus_addendum(
-            rec,
-            tenant_id="cli-offline",
-            rehydrate_pii=False,
-            pii_store=default_pii_session_store,
-            ledger=default_attestation_ledger,
-        )
-        args.compile_addendum.parent.mkdir(parents=True, exist_ok=True)
-        args.compile_addendum.write_bytes(docx_bytes)
+        if args.compile_addendum is not None:
+            docx_bytes, _meta = compile_omnibus_addendum(
+                rec,
+                tenant_id="cli-offline",
+                rehydrate_pii=args.rehydrate_pii,
+                pii_store=default_pii_session_store,
+                ledger=default_attestation_ledger,
+                store=store,
+            )
+            args.compile_addendum.parent.mkdir(parents=True, exist_ok=True)
+            args.compile_addendum.write_bytes(docx_bytes)
 
     findings = [
         CLIAuditFinding(
@@ -190,6 +253,24 @@ def run_deal_room_cli(argv: list[str] | None = None) -> int:
 
     exit_code = _evaluate_exit_code(findings, fail_on=args.fail_on)
 
+    if args.output_format == "lexpack":
+        out_lexpack = args.output or Path(f"{report.packet_id}.lexpack.zip")
+        bundle_bytes, _lex_meta = compile_deal_room_lexpack(
+            rec,
+            tenant_id="cli-offline",
+            rehydrate_pii=args.rehydrate_pii,
+            pii_store=default_pii_session_store,
+            ledger=default_attestation_ledger,
+            store=store,
+        )
+        out_lexpack.parent.mkdir(parents=True, exist_ok=True)
+        out_lexpack.write_bytes(bundle_bytes)
+        print(
+            f"Wrote deal-room LEXPACK -> {out_lexpack} (exit={exit_code})",
+            file=sys.stderr,
+        )
+        return exit_code
+
     if args.output_format == "sarif":
         rendered = json.dumps(
             build_sarif_210_log(
@@ -205,7 +286,7 @@ def run_deal_room_cli(argv: list[str] | None = None) -> int:
         rendered = build_junit_xml(
             findings,
             suite_name="lexgraph-lah-deal-room",
-            file_count=len(target_files),
+            file_count=file_count,
             as_of_date=eff_date,
         )
     elif args.output_format == "json":

@@ -688,8 +688,27 @@
             </div>
 
             <div class="panel">
+              <div id="dealRoomZipDropZone" class="dropzone" style="padding:var(--space-2) var(--space-3);margin-bottom:var(--space-3);" ondragover="event.preventDefault(); this.classList.add('is-dragover');" ondragleave="this.classList.remove('is-dragover');" ondrop="handleDealRoomZipDrop(event)" onclick="document.getElementById('dealRoomZipFileInput').click()">
+                <input id="dealRoomZipFileInput" type="file" accept=".zip" class="hidden" onchange="handleDealRoomZipSelect(event)" />
+                <div class="dropzone-main">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
+                  </svg>
+                  <div>
+                    <div style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">Upload Raw Deal-Room Archive (.zip of .docx / .pdf / .txt)</div>
+                    <div id="dealRoomZipStatus" class="mono caption-text">Auto-classifies roles &middot; Deal-wide shared PII vault &middot; $0.00 (0 tokens)</div>
+                  </div>
+                </div>
+                <span class="btn btn-secondary btn-sm">Choose .zip</span>
+              </div>
               <div class="field">
-                <label for="dealRoomJsonInput" class="field-label">Deal-Room Packet JSON Payload (2&ndash;15 Linked Instruments)</label>
+                <div class="kv-row">
+                  <label for="dealRoomJsonInput" class="field-label">Deal-Room Packet JSON Payload (2&ndash;15 Linked Instruments)</label>
+                  <label class="checkbox-row">
+                    <input id="dealRoomZipLexpackCheckbox" type="checkbox" />
+                    <span>Also download signed <code class="mono">.lexpack.zip</code></span>
+                  </label>
+                </div>
                 <textarea id="dealRoomJsonInput" rows="5" class="textarea mono" style="font-size:var(--text-xs);"></textarea>
               </div>
             </div>

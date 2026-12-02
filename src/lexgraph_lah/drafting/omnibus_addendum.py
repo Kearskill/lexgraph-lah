@@ -13,8 +13,10 @@ Omnibus Addendum `.docx` from a verified `DealRoomPacketRecord`, curing:
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import TYPE_CHECKING, Any
 
+from lexgraph_lah.attestation.bundle import build_lexpack_bundle
 from lexgraph_lah.drafting.ooxml_builder import (
     OOXMLDocumentBuilder,
     validate_ooxml_package,
@@ -430,3 +432,78 @@ def compile_omnibus_addendum(
         "estimated_cost_usd": 0.0,
     }
     return docx_bytes, metadata
+
+
+def compile_deal_room_lexpack(
+    record: DealRoomPacketRecord,
+    *,
+    tenant_id: str,
+    rehydrate_pii: bool = False,
+    pii_store: EncryptedPIISessionStore | None = None,
+    ledger: AttestationLedger | None = None,
+    store: TemporalGraphStore | None = None,
+) -> tuple[bytes, dict[str, Any]]:
+    """
+    Compiles an air-gapped `.lexpack.zip` evidence bundle containing the canonical
+    `coherence_report.json`, closed-loop verified `omnibus_addendum.docx`, and Ed25519
+    signatures at `$0.00 USD` (`0` LLM tokens).
+    """
+    if record.tenant_id != tenant_id:
+        raise PermissionError(
+            f"Cross-tenant access denied: packet '{record.packet_id}' belongs to '{record.tenant_id}', not '{tenant_id}'."
+        )
+
+    graph_store = store or get_default_temporal_store()
+    vault_store = pii_store or default_pii_session_store
+    att_ledger = ledger or default_attestation_ledger
+
+    omnibus_bytes, omnibus_meta = compile_omnibus_addendum(
+        record,
+        tenant_id=tenant_id,
+        rehydrate_pii=rehydrate_pii,
+        pii_store=vault_store,
+        ledger=att_ledger,
+        store=graph_store,
+        verify_roundtrip=True,
+    )
+
+    report_manifest = record.report.attestation_manifest
+    if att_ledger.get_with_seq(report_manifest.manifest_id) is None:
+        if not report_manifest.manifest_sha256:
+            report_manifest.manifest_sha256 = compute_manifest_sha256(report_manifest)
+        att_ledger.record(report_manifest, telemetry=record.report.telemetry)
+
+    report_json_bytes = (
+        json.dumps(
+            record.report.model_dump(mode="json"),
+            sort_keys=True,
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n"
+    ).encode("utf-8")
+
+    bundle_bytes = build_lexpack_bundle(
+        report_manifest.manifest_id,
+        ledger=att_ledger,
+        store=graph_store,
+        tenant_id=tenant_id,
+        extra_files={
+            "coherence_report.json": report_json_bytes,
+            "omnibus_addendum.docx": omnibus_bytes,
+        },
+    )
+
+    metadata: dict[str, Any] = {
+        "packet_id": record.packet_id,
+        "tenant_id": tenant_id,
+        "manifest_id": report_manifest.manifest_id,
+        "omnibus_manifest_id": omnibus_meta["attestation_manifest_id"],
+        "output_sha256": hashlib.sha256(bundle_bytes).hexdigest(),
+        "omnibus_sha256": omnibus_meta["output_sha256"],
+        "pii_rehydrated_count": omnibus_meta["pii_rehydrated_count"],
+        "post_remediation_verified": omnibus_meta["post_remediation_verified"],
+        "total_tokens": 0,
+        "estimated_cost_usd": 0.0,
+    }
+    return bundle_bytes, metadata

@@ -1717,13 +1717,160 @@ function renderDealRoomGraph(rep) {
   window.__LEXGRAPH_DR_CY_READY__ = true;
 }
 
-async function runDealRoomVerification() {
-  const btn = document.getElementById('runDealRoomVerifyBtn');
-  const box = document.getElementById('dealRoomJsonInput');
+function renderDealRoomReport(rep) {
   const matrixBody = document.getElementById('dealRoomMatrixBody');
   const conflictsEl = document.getElementById('dealRoomConflictsContainer');
   const receiptBox = document.getElementById('dealRoomReceiptBox');
   const omnbBtn = document.getElementById('compileOmnibusAddendumBtn');
+
+  LAST_DEAL_ROOM_PACKET_ID = rep.packet_id;
+  if (omnbBtn) omnbBtn.disabled = false;
+
+  document.getElementById('drDocCount').textContent = String((rep.documents || []).length);
+  document.getElementById('drEdgeCount').textContent = String((rep.precedence_edges || []).length);
+  document.getElementById('drConflictCount').textContent = String((rep.conflicts || []).length);
+  document.getElementById('drOverallRisk').textContent = rep.overall_risk || 'LOW';
+  const cBadge = document.getElementById('drCoherentBadge');
+  if (cBadge) {
+    cBadge.textContent = rep.is_coherent ? 'COHERENT' : `${(rep.conflicts || []).length} CONFLICT(S)`;
+    cBadge.className = statusBadgeClass(rep.is_coherent ? 'COMPLIANT' : rep.overall_risk);
+  }
+
+  if (receiptBox) {
+    receiptBox.classList.remove('hidden');
+    const manId = detVisualVal(rep.attestation_manifest ? rep.attestation_manifest.manifest_id : '-', 'ATT-DET-DEAL-0001');
+    const piiCount = rep.pii_scrub_summary ? rep.pii_scrub_summary.redaction_count : 0;
+    receiptBox.innerHTML = `Packet: <strong>${escapeHtml(rep.packet_id)}</strong> &middot; PII Scrubbed: <strong>${piiCount}</strong> &middot; Cost: <strong>$0.000000 (0 tokens)</strong> &middot; Manifest: <strong>${escapeHtml(manId)}</strong>`;
+  }
+
+  renderDealRoomGraph(rep);
+
+  if (matrixBody) {
+    matrixBody.innerHTML = (rep.precedence_edges || []).map(e => `
+      <tr>
+        <td class="mono"><strong>${escapeHtml(e.source_doc_id)}</strong> <div class="caption-text">${escapeHtml(e.source_role)}</div></td>
+        <td class="mono caption-text">${escapeHtml(e.relation)}</td>
+        <td class="mono"><strong>${escapeHtml(e.target_doc_id)}</strong> <div class="caption-text">${escapeHtml(e.target_role)}</div></td>
+        <td><span class="${statusBadgeClass(e.is_conflict ? 'CRITICAL' : 'COMPLIANT')}">${e.is_conflict ? 'CONFLICT' : 'ALIGNED'}</span></td>
+        <td class="caption-text">${escapeHtml(e.summary)}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="5" class="muted-text">No precedence edges detected.</td></tr>';
+  }
+
+  if (conflictsEl) {
+    conflictsEl.innerHTML = (rep.conflicts || []).map(c => {
+      const witnessChain = c.witness && c.witness.minimal_unsat_core_doc_ids
+        ? c.witness.minimal_unsat_core_doc_ids.join(' -> ')
+        : (c.document_chain || []).join(' -> ');
+      return `
+      <div class="finding-card">
+        <div class="finding-head">
+          <div style="display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;">
+            <span class="mono" style="font-size:var(--text-sm);font-weight:var(--weight-semibold);">${escapeHtml(c.conflict_id)}</span>
+            <span class="status-badge status-neutral">${escapeHtml(c.conflict_type)}</span>
+            ${witnessChain ? `<span class="status-badge status-accent mono">MUS: ${escapeHtml(witnessChain)}</span>` : ''}
+          </div>
+          <div class="btn-toolbar">
+            ${(c.statutory_node_ids || []).slice(0, 2).map(sid => `<button type="button" class="btn btn-secondary btn-sm mono" onclick="openBilingualDrawer('${escapeHtml(sid)}')">${escapeHtml(sid)}</button>`).join('')}
+            <span class="${statusBadgeClass(c.severity)}">${escapeHtml(c.severity)}</span>
+          </div>
+        </div>
+        <div class="muted-text">${escapeHtml(c.description)}</div>
+        <div class="remediation-box">
+          <div class="redline-prose"><strong>EN:</strong> ${escapeHtml(c.remediation_en)}</div>
+          <div class="redline-prose" style="margin-top:var(--space-1);"><strong>BM:</strong> ${escapeHtml(c.remediation_bm)}</div>
+        </div>
+      </div>
+    `;
+    }).join('') || '<div class="muted-text">Zero cross-document coherence conflicts detected.</div>';
+  }
+}
+
+async function handleDealRoomZipSelect(evt) {
+  const file = evt.target.files && evt.target.files[0];
+  if (file) await uploadDealRoomZip(file);
+}
+
+async function handleDealRoomZipDrop(evt) {
+  evt.preventDefault();
+  const dz = document.getElementById('dealRoomZipDropZone');
+  if (dz) dz.classList.remove('is-dragover');
+  const file = evt.dataTransfer && evt.dataTransfer.files && evt.dataTransfer.files[0];
+  if (file) await uploadDealRoomZip(file);
+}
+
+async function uploadDealRoomZip(file) {
+  const statusEl = document.getElementById('dealRoomZipStatus');
+  const conflictsEl = document.getElementById('dealRoomConflictsContainer');
+  const wantLexpack = Boolean(document.getElementById('dealRoomZipLexpackCheckbox')?.checked);
+  if (statusEl) statusEl.textContent = `Uploading and verifying ${file.name}...`;
+
+  const refEl = document.getElementById('refDateInput');
+  const pktId = (file.name.replace(/\.zip$/i, '').replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 48)) || 'ZIP-DEAL-PACKET';
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('packet_id', pktId);
+  formData.append('as_of_date', (refEl && refEl.value) ? refEl.value : '2026-09-15');
+  formData.append('territorial_scope', CURRENT_SCOPE || 'All Malaysia');
+  if (Array.isArray(CURRENT_REGIMES) && CURRENT_REGIMES.length) {
+    formData.append('regimes', CURRENT_REGIMES.join(','));
+  }
+
+  try {
+    const res = await apiFetch('/api/v1/deal-room/upload-zip?format=json', {
+      method: 'POST',
+      body: formData
+    });
+    const rep = await res.json();
+    if (!res.ok) {
+      const msg = String(rep.detail || res.status);
+      if (statusEl) statusEl.textContent = `ZIP upload rejected: ${msg}`;
+      if (conflictsEl) conflictsEl.innerHTML = `<div class="trap-alert">${escapeHtml(msg)}</div>`;
+      showWorkbenchToast('Deal-Room ZIP Error', msg, 'breach');
+      return;
+    }
+
+    renderDealRoomReport(rep);
+    if (statusEl) {
+      statusEl.textContent = `Verified ${(rep.documents || []).length} archive file(s) -> ${(rep.conflicts || []).length} conflict(s) | PII redacted: ${rep.pii_scrub_summary ? rep.pii_scrub_summary.redaction_count : 0} | $0.00`;
+    }
+
+    if (wantLexpack && !window.__LEXGRAPH_VISUAL_TEST__) {
+      const lpForm = new FormData();
+      lpForm.append('file', file);
+      lpForm.append('packet_id', rep.packet_id);
+      lpForm.append('as_of_date', rep.as_of_date || '2026-09-15');
+      lpForm.append('territorial_scope', CURRENT_SCOPE || 'All Malaysia');
+      if (Array.isArray(CURRENT_REGIMES) && CURRENT_REGIMES.length) {
+        lpForm.append('regimes', CURRENT_REGIMES.join(','));
+      }
+      const lpRes = await apiFetch('/api/v1/deal-room/upload-zip?format=lexpack', {
+        method: 'POST',
+        body: lpForm
+      });
+      if (lpRes.ok) {
+        const blob = await lpRes.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${rep.packet_id}.lexpack.zip`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+    }
+    showWorkbenchToast('Deal-Room Archive Verified', `${file.name} (${(rep.documents || []).length} docs) audited at $0.00.`, rep.is_coherent ? 'compliant' : 'breach');
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `ZIP upload failed: ${err}`;
+    if (conflictsEl) conflictsEl.innerHTML = `<div class="trap-alert">${escapeHtml(String(err))}</div>`;
+  }
+}
+
+async function runDealRoomVerification() {
+  const btn = document.getElementById('runDealRoomVerifyBtn');
+  const box = document.getElementById('dealRoomJsonInput');
+  const conflictsEl = document.getElementById('dealRoomConflictsContainer');
   setButtonLoading(btn, true, 'Verifying Packet...');
   try {
     let reqObj;
@@ -1744,68 +1891,7 @@ async function runDealRoomVerification() {
       if (conflictsEl) conflictsEl.innerHTML = `<div class="trap-alert">${escapeHtml(String(rep.detail || res.status))}</div>`;
       return;
     }
-
-    LAST_DEAL_ROOM_PACKET_ID = rep.packet_id;
-    if (omnbBtn) omnbBtn.disabled = false;
-
-    document.getElementById('drDocCount').textContent = String((rep.documents || []).length);
-    document.getElementById('drEdgeCount').textContent = String((rep.precedence_edges || []).length);
-    document.getElementById('drConflictCount').textContent = String((rep.conflicts || []).length);
-    document.getElementById('drOverallRisk').textContent = rep.overall_risk || 'LOW';
-    const cBadge = document.getElementById('drCoherentBadge');
-    if (cBadge) {
-      cBadge.textContent = rep.is_coherent ? 'COHERENT' : `${(rep.conflicts || []).length} CONFLICT(S)`;
-      cBadge.className = statusBadgeClass(rep.is_coherent ? 'COMPLIANT' : rep.overall_risk);
-    }
-
-    if (receiptBox) {
-      receiptBox.classList.remove('hidden');
-      const manId = detVisualVal(rep.attestation_manifest ? rep.attestation_manifest.manifest_id : '-', 'ATT-DET-DEAL-0001');
-      const piiCount = rep.pii_scrub_summary ? rep.pii_scrub_summary.redaction_count : 0;
-      receiptBox.innerHTML = `Packet: <strong>${escapeHtml(rep.packet_id)}</strong> &middot; PII Scrubbed: <strong>${piiCount}</strong> &middot; Cost: <strong>$0.000000 (0 tokens)</strong> &middot; Manifest: <strong>${escapeHtml(manId)}</strong>`;
-    }
-
-    renderDealRoomGraph(rep);
-
-    if (matrixBody) {
-      matrixBody.innerHTML = (rep.precedence_edges || []).map(e => `
-        <tr>
-          <td class="mono"><strong>${escapeHtml(e.source_doc_id)}</strong> <div class="caption-text">${escapeHtml(e.source_role)}</div></td>
-          <td class="mono caption-text">${escapeHtml(e.relation)}</td>
-          <td class="mono"><strong>${escapeHtml(e.target_doc_id)}</strong> <div class="caption-text">${escapeHtml(e.target_role)}</div></td>
-          <td><span class="${statusBadgeClass(e.is_conflict ? 'CRITICAL' : 'COMPLIANT')}">${e.is_conflict ? 'CONFLICT' : 'ALIGNED'}</span></td>
-          <td class="caption-text">${escapeHtml(e.summary)}</td>
-        </tr>
-      `).join('') || '<tr><td colspan="5" class="muted-text">No precedence edges detected.</td></tr>';
-    }
-
-    if (conflictsEl) {
-      conflictsEl.innerHTML = (rep.conflicts || []).map(c => {
-        const witnessChain = c.witness && c.witness.minimal_unsat_core_doc_ids
-          ? c.witness.minimal_unsat_core_doc_ids.join(' -> ')
-          : (c.document_chain || []).join(' -> ');
-        return `
-        <div class="finding-card">
-          <div class="finding-head">
-            <div style="display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;">
-              <span class="mono" style="font-size:var(--text-sm);font-weight:var(--weight-semibold);">${escapeHtml(c.conflict_id)}</span>
-              <span class="status-badge status-neutral">${escapeHtml(c.conflict_type)}</span>
-              ${witnessChain ? `<span class="status-badge status-accent mono">MUS: ${escapeHtml(witnessChain)}</span>` : ''}
-            </div>
-            <div class="btn-toolbar">
-              ${(c.statutory_node_ids || []).slice(0, 2).map(sid => `<button type="button" class="btn btn-secondary btn-sm mono" onclick="openBilingualDrawer('${escapeHtml(sid)}')">${escapeHtml(sid)}</button>`).join('')}
-              <span class="${statusBadgeClass(c.severity)}">${escapeHtml(c.severity)}</span>
-            </div>
-          </div>
-          <div class="muted-text">${escapeHtml(c.description)}</div>
-          <div class="remediation-box">
-            <div class="redline-prose"><strong>EN:</strong> ${escapeHtml(c.remediation_en)}</div>
-            <div class="redline-prose" style="margin-top:var(--space-1);"><strong>BM:</strong> ${escapeHtml(c.remediation_bm)}</div>
-          </div>
-        </div>
-      `;
-      }).join('') || '<div class="muted-text">Zero cross-document coherence conflicts detected.</div>';
-    }
+    renderDealRoomReport(rep);
   } catch (err) {
     if (conflictsEl) conflictsEl.innerHTML = `<div class="trap-alert">${escapeHtml(String(err))}</div>`;
   } finally {
