@@ -496,6 +496,7 @@ class TemporalGraphStore:
             set()
         )
         self._edges_by_source: dict[str, list[StatutoryEdge]] = {}
+        self._edges_by_target: dict[str, list[StatutoryEdge]] = {}
         self._repeal_dates_by_node: dict[str, date] = {}
         self._overrule_edges_by_target: dict[str, list[StatutoryEdge]] = {}
         self._indexed_edge_count: int = 0
@@ -670,6 +671,7 @@ class TemporalGraphStore:
             )
         )
         self._edges_by_source.setdefault(edge.source_id, []).append(edge)
+        self._edges_by_target.setdefault(edge.target_id, []).append(edge)
         if edge.edge_type == TemporalEdgeType.REPEALED_BY:
             cur = self._repeal_dates_by_node.get(edge.source_id)
             if cur is None or edge.effective_date < cur:
@@ -686,6 +688,7 @@ class TemporalGraphStore:
             return
         self._edge_keys = set()
         self._edges_by_source = {}
+        self._edges_by_target = {}
         self._repeal_dates_by_node = {}
         self._overrule_edges_by_target = {}
         for edge in self._edges:

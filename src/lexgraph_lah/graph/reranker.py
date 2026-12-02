@@ -10,6 +10,19 @@ from lexgraph_lah.schemas.domain import (
     TerritorialScope,
 )
 
+_CONTENT_TOK_RE = re.compile(r"[a-z0-9.-]+")
+_ALNUM_TOK_RE = re.compile(r"[a-z0-9]+")
+
+# Content-addressed immutable caches keyed exclusively by public statutory node content
+_NODE_RERANK_CACHE: dict[
+    tuple[str, str, str, str, str, str, str, str, str],
+    tuple[str, frozenset[str], str, str, str, str],
+] = {}
+_NODE_TRIGRAM_CACHE: dict[
+    tuple[str, str, str, str, str, str, str, str, str],
+    tuple[Counter[str], float],
+] = {}
+
 AUTHORITY_WEIGHTS: dict[AuthorityTier, float] = {
     AuthorityTier.TIER_1_FEDERAL_CONSTITUTION: 1.00,
     AuthorityTier.TIER_2_ACT_OF_PARLIAMENT: 0.90,
@@ -145,29 +158,233 @@ def filter_by_territorial_scope(
     return filtered
 
 
-def _char_trigram_cosine(a: str, b: str) -> float:
-    if len(a) < 3 or len(b) < 3:
-        return 0.0
-    ca = Counter(a[i : i + 3] for i in range(len(a) - 2))
-    cb = Counter(b[i : i + 3] for i in range(len(b) - 2))
-    shared = set(ca.keys()) & set(cb.keys())
-    if not shared:
-        return 0.0
-    dot = sum(ca[k] * cb[k] for k in shared)
-    norm_a = math.sqrt(sum(v * v for v in ca.values()))
-    norm_b = math.sqrt(sum(v * v for v in cb.values()))
+def _trigram_profile(text: str) -> tuple[Counter[str], float]:
+    if len(text) < 3:
+        return Counter(), 0.0
+    counts = Counter(text[i : i + 3] for i in range(len(text) - 2))
+    norm = math.sqrt(sum(v * v for v in counts.values()))
+    return counts, norm
+
+
+def _cosine_trigram_profiles(
+    ca: Counter[str],
+    norm_a: float,
+    cb: Counter[str],
+    norm_b: float,
+) -> float:
     if norm_a == 0.0 or norm_b == 0.0:
         return 0.0
-    return dot / (norm_a * norm_b)
+    if len(ca) > len(cb):
+        small, large = cb, ca
+    else:
+        small, large = ca, cb
+    dot = 0
+    for k, v in small.items():
+        lv = large.get(k)
+        if lv:
+            dot += v * lv
+    return dot / (norm_a * norm_b) if dot else 0.0
+
+
+def _char_trigram_cosine(a: str, b: str) -> float:
+    ca, norm_a = _trigram_profile(a)
+    cb, norm_b = _trigram_profile(b)
+    return _cosine_trigram_profiles(ca, norm_a, cb, norm_b)
 
 
 def _content_tokens(text: str) -> list[str]:
-    raw = re.findall(r"[a-z0-9.-]+", text.lower())
-    return [
-        tok.strip(".-")
-        for tok in raw
-        if len(tok.strip(".-")) >= 2 and tok.strip(".-") not in _QUERY_STOPWORDS
-    ]
+    out: list[str] = []
+    for raw_tok in _CONTENT_TOK_RE.findall(text.lower()):
+        stripped = raw_tok.strip(".-")
+        if len(stripped) >= 2 and stripped not in _QUERY_STOPWORDS:
+            out.append(stripped)
+    return out
+
+
+def _node_cache_key(
+    node: StatutoryNode,
+) -> tuple[str, str, str, str, str, str, str, str, str]:
+    return (
+        node.node_id,
+        node.content_hash,
+        node.act_name,
+        node.act_number,
+        node.section_code,
+        node.gazette_ref or "",
+        node.amendment_act_ref or "",
+        node.court_name or "",
+        node.case_citation or "",
+    )
+
+
+def _get_cached_node_features(
+    node: StatutoryNode,
+) -> tuple[
+    tuple[str, frozenset[str], str, str, str, str],
+    tuple[Counter[str], float],
+]:
+    key = _node_cache_key(node)
+    feats = _NODE_RERANK_CACHE.get(key)
+    if feats is None:
+        node_blob = " ".join(
+            [
+                node.node_id,
+                node.act_name,
+                node.act_number,
+                node.section_code,
+                node.gazette_ref or "",
+                node.amendment_act_ref or "",
+                node.court_name or "",
+                node.case_citation or "",
+                node.text,
+            ]
+        ).lower()
+        node_tokens = frozenset(_content_tokens(node_blob))
+        sec_norm = (
+            node.section_code.lower()
+            .replace("sec-", "")
+            .replace("seksyen-", "")
+            .replace("art-", "")
+        )
+        feats = (
+            node_blob,
+            node_tokens,
+            sec_norm,
+            node.act_number.lower(),
+            node.act_name.lower(),
+            node.gazette_ref.lower() if node.gazette_ref else "",
+        )
+        if len(_NODE_RERANK_CACHE) >= 4096:
+            _NODE_RERANK_CACHE.clear()
+        _NODE_RERANK_CACHE[key] = feats
+    trig = _NODE_TRIGRAM_CACHE.get(key)
+    if trig is None:
+        trig = _trigram_profile(feats[0])
+        if len(_NODE_TRIGRAM_CACHE) >= 4096:
+            _NODE_TRIGRAM_CACHE.clear()
+        _NODE_TRIGRAM_CACHE[key] = trig
+    return feats, trig
+
+
+def _prepare_query_context(
+    query: str,
+    normalized_query: str,
+    expanded_terms: list[str],
+) -> tuple[
+    list[str],
+    set[str],
+    list[str],
+    str,
+    Counter[str],
+    float,
+    Counter[str],
+    float,
+]:
+    query_tokens = _content_tokens(query)
+    if not query_tokens:
+        query_tokens = [
+            tok for tok in _ALNUM_TOK_RE.findall(query.lower()) if len(tok) >= 2
+        ]
+    q_set = set(query_tokens)
+    expanded_tokens = {
+        tok for tok in _content_tokens(" ".join(expanded_terms)) if tok not in q_set
+    }
+    spaced_phrases = [phrase for phrase in expanded_terms if " " in phrase]
+    q_trigram_raw, q_norm_raw = _trigram_profile(query.lower())
+    q_trigram_norm, q_norm_norm = _trigram_profile(normalized_query)
+    return (
+        query_tokens,
+        expanded_tokens,
+        spaced_phrases,
+        normalized_query,
+        q_trigram_raw,
+        q_norm_raw,
+        q_trigram_norm,
+        q_norm_norm,
+    )
+
+
+def _score_node_prepared(
+    q_ctx: tuple[
+        list[str],
+        set[str],
+        list[str],
+        str,
+        Counter[str],
+        float,
+        Counter[str],
+        float,
+    ],
+    node: StatutoryNode,
+) -> float:
+    (
+        query_tokens,
+        expanded_tokens,
+        spaced_phrases,
+        normalized_query,
+        q_trigram_raw,
+        q_norm_raw,
+        q_trigram_norm,
+        q_norm_norm,
+    ) = q_ctx
+    if not query_tokens:
+        return 0.0
+
+    (
+        (
+            node_blob,
+            node_tokens,
+            sec_norm,
+            act_num_low,
+            act_name_low,
+            gaz_low,
+        ),
+        (n_trig, n_trig_norm),
+    ) = _get_cached_node_features(node)
+
+    direct_matches = sum(
+        1 for tok in query_tokens if tok in node_tokens or tok in node_blob
+    )
+    expanded_matches = sum(
+        1 for tok in expanded_tokens if tok in node_tokens or tok in node_blob
+    )
+
+    if direct_matches == 0 and expanded_matches == 0:
+        ngram = _cosine_trigram_profiles(q_trigram_raw, q_norm_raw, n_trig, n_trig_norm)
+        return round(min(0.32, ngram * 0.65), 4)
+
+    q_len = max(1.0, float(len(query_tokens)))
+    direct_coverage = direct_matches / q_len
+    cross_coverage = min(1.0, (direct_matches + expanded_matches * 0.85) / q_len)
+    concept_coverage = max(direct_coverage, cross_coverage * 0.96)
+
+    phrase_bonus = 0.0
+    for phrase in spaced_phrases:
+        if phrase in node_blob:
+            phrase_bonus = 0.10
+            break
+
+    structural_bonus = 0.0
+    if sec_norm and (
+        f"section {sec_norm}" in normalized_query
+        or f"seksyen {sec_norm}" in normalized_query
+        or f"sec-{sec_norm}" in normalized_query
+        or f"article {sec_norm}" in normalized_query
+        or f"perkara {sec_norm}" in normalized_query
+    ):
+        structural_bonus += 0.14
+    if act_num_low in normalized_query or act_name_low in normalized_query:
+        structural_bonus += 0.08
+    if gaz_low and gaz_low in normalized_query:
+        structural_bonus += 0.10
+
+    ngram_cos = _cosine_trigram_profiles(
+        q_trigram_norm, q_norm_norm, n_trig, n_trig_norm
+    )
+    raw_score = (
+        0.80 * concept_coverage + 0.14 * ngram_cos + phrase_bonus + structural_bonus
+    )
+    return round(max(0.0, min(1.0, raw_score)), 4)
 
 
 def compute_hybrid_relevance_score(
@@ -181,89 +398,8 @@ def compute_hybrid_relevance_score(
     Domain-matched statutory provisions score >= 0.78 while off-topic or unverified
     queries fall cleanly below the 0.78 Abstention Gate.
     """
-    node_blob = " ".join(
-        [
-            node.node_id,
-            node.act_name,
-            node.act_number,
-            node.section_code,
-            node.gazette_ref or "",
-            node.amendment_act_ref or "",
-            node.court_name or "",
-            node.case_citation or "",
-            node.text,
-        ]
-    ).lower()
-    node_tokens = set(_content_tokens(node_blob))
-    query_tokens = _content_tokens(query)
-    if not query_tokens:
-        query_tokens = [
-            tok for tok in re.findall(r"[a-z0-9]+", query.lower()) if len(tok) >= 2
-        ]
-    if not query_tokens:
-        return 0.0
-
-    # Check direct content matches AND bilingual expanded phrase/token matches
-    direct_matches = sum(
-        1 for tok in query_tokens if tok in node_tokens or tok in node_blob
-    )
-    expanded_tokens = [
-        tok
-        for tok in _content_tokens(" ".join(expanded_terms))
-        if tok not in set(query_tokens)
-    ]
-    expanded_matches = sum(
-        1 for tok in set(expanded_tokens) if tok in node_tokens or tok in node_blob
-    )
-
-    if direct_matches == 0 and expanded_matches == 0:
-        ngram = _char_trigram_cosine(query.lower(), node_blob)
-        return round(min(0.32, ngram * 0.65), 4)
-
-    # Same-language direct coverage gets full weight; cross-lingual expanded terms
-    # ensure BM queries match EN nodes and vice versa without penalizing direct matches.
-    direct_coverage = direct_matches / max(1.0, float(len(query_tokens)))
-    cross_coverage = min(
-        1.0,
-        (direct_matches + expanded_matches * 0.85) / max(1.0, float(len(query_tokens))),
-    )
-    concept_coverage = max(direct_coverage, cross_coverage * 0.96)
-
-    # Phrase match boost for multi-word legal concepts
-    phrase_bonus = 0.0
-    for phrase in expanded_terms:
-        if " " in phrase and phrase in node_blob:
-            phrase_bonus = max(phrase_bonus, 0.10)
-
-    # Structural match boost for exact Section / Article / Act / P.U. Gazette citations
-    structural_bonus = 0.0
-    sec_norm = (
-        node.section_code.lower()
-        .replace("sec-", "")
-        .replace("seksyen-", "")
-        .replace("art-", "")
-    )
-    if sec_norm and (
-        f"section {sec_norm}" in normalized_query
-        or f"seksyen {sec_norm}" in normalized_query
-        or f"sec-{sec_norm}" in normalized_query
-        or f"article {sec_norm}" in normalized_query
-        or f"perkara {sec_norm}" in normalized_query
-    ):
-        structural_bonus += 0.14
-    if (
-        node.act_number.lower() in normalized_query
-        or node.act_name.lower() in normalized_query
-    ):
-        structural_bonus += 0.08
-    if node.gazette_ref and node.gazette_ref.lower() in normalized_query:
-        structural_bonus += 0.10
-
-    ngram_cos = _char_trigram_cosine(normalized_query, node_blob)
-    raw_score = (
-        0.80 * concept_coverage + 0.14 * ngram_cos + phrase_bonus + structural_bonus
-    )
-    return round(max(0.0, min(1.0, raw_score)), 4)
+    q_ctx = _prepare_query_context(query, normalized_query, expanded_terms)
+    return _score_node_prepared(q_ctx, node)
 
 
 def rerank_statutes_and_spans(
@@ -283,17 +419,13 @@ def rerank_statutes_and_spans(
         query
     )
     scoped_nodes = filter_by_territorial_scope(nodes, territorial_scope)
+    q_ctx = _prepare_query_context(query, normalized_query, expanded_terms)
 
     scored_spans: list[ScoredSourceSpan] = []
     max_vector_score = 0.0
 
     for node in scoped_nodes:
-        vec_score = compute_hybrid_relevance_score(
-            query=query,
-            normalized_query=normalized_query,
-            expanded_terms=expanded_terms,
-            node=node,
-        )
+        vec_score = _score_node_prepared(q_ctx, node)
         max_vector_score = max(max_vector_score, vec_score)
 
         if vec_score < abstention_threshold:

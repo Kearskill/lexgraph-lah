@@ -6,7 +6,7 @@
 
 ## Release & Push Checklist
 - [x] Phase 0: `README.md` table pipe fix, `documentation/` -> `docs/` consolidation, `tests/test_docs_integrity.py`
-- [ ] Phase 1: `p95` tail-latency elimination (`p50 < 20.00 ms`, `p95 < 150.00 ms`)
+- [x] Phase 1: `p95` tail-latency elimination (`p50 = 3.46 ms < 20.00 ms`, `p95 = 25.06 ms < 150.00 ms`)
 - [ ] Phase 2: Hybrid retrieval & Platt calibration (`ECE < 0.0500`, `Brier < 0.0350`, `MRR >= 0.9800`)
 - [ ] Phase 3: `horizon_sweep.py` `< 200` LOC tightening & `--horizon-end` CLI flag + full `.docx` / red-team audit
 - [ ] Phase 4: Regenerate `docs/BENCHMARK_REPORT.md`, sync `README.md` & `CHANGELOG.md`, pass all Outside Judges
@@ -40,3 +40,22 @@
     3. `hybrid_retriever.py:976(_embed_single)` — `2,089` calls, `2.631s` self / `27.251s` cum (rebuilt per `HybridStatutoryRetriever()` instance!)
     4. `hybrid_retriever.py:756(_fix_word)` — `1,145,188` calls, `1.598s` self / `10.001s` cum (regex ran on ALL pure-alpha tokens instead of mixed alpha-digit tokens!)
     5. `reranker.py:173(compute_hybrid_relevance_score)` — `4,678` calls in `BENCH-25` (`2.960s` cum) recomputing per-node trigram Counters and token sets on every contract x node pair.
+
+---
+
+## Phase 1 — Systems Optimization & `p95` Tail-Latency Elimination
+
+### Root-Cause Fixes Applied
+1. **[temporal_store.py](../src/lexgraph_lah/graph/temporal_store.py):** Added `_edges_by_target` reverse adjacency index alongside `_edges_by_source` in `__init__`, `_index_edge`, and `_ensure_edge_indexes`.
+2. **[hybrid_retriever.py](../src/lexgraph_lah/retrieval/hybrid_retriever.py):**
+   - Precompiled module-level OCR/tokenizer regexes and restricted `_fix_word` to `_MIXED_ALPHA_DIGIT_RE` (`(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*[0-9])`), eliminating 99%+ wasted calls on pure alphabetic tokens.
+   - Memoized `stem_bm_token` (`lru_cache(16384)`) and extracted memoized `_hash_feature` (`lru_cache(32768)`).
+   - Shared immutable content-addressed statutory caches (`_SHARED_SUBWORD_VEC_CACHE` only for `subword-deterministic-v1`, `_NODE_BM25_FIELDS_CACHE`, bounded `_BM25_SNAPSHOT_CACHE`) keyed strictly on public immutable node identity & hashes (zero tenant/contract state sharing), and replaced O(E) 1-hop BFS scans with O(deg) `_edges_by_source`/`_edges_by_target` lookups.
+3. **[reranker.py](../src/lexgraph_lah/graph/reranker.py):** Added content-addressed `_NODE_RERANK_CACHE` + `_NODE_TRIGRAM_CACHE` and hoisted `_prepare_query_context(...)` outside the `scoped_nodes` loop in `rerank_statutes_and_spans`.
+
+### Measured Phase 1 Delta (`mode="mock"`, `trials=5`, `500` runs)
+- **Before (v1.1 `b2a08c3`):** `p50 = 3.05 ms`, `p95 = 997.08 ms` (baseline v1.0.0: `29.40 ms / 1013.36 ms`).
+- **After Phase 1:** **`p50 = 3.46 ms`** (`< 20.00 ms`), **`p95 = 25.06 ms`** (`< 150.00 ms`, **~40x reduction**), `Verdict Acc = 100.00%`, `Determinism = 100.00%`, `Temporal Contam = 0.00%`.
+- **Single-Case Speedups:** `BENCH-94` `3536.94 ms -> 77.01 ms`; `BENCH-25` `3171.35 ms -> 221.12 ms`; `BENCH-12` `964.66 ms -> 113.03 ms`; `BENCH-16` `451.33 ms -> 29.31 ms`.
+- **Targeted Tests:** `test_hybrid_retriever_and_calibration.py`, `test_benchmark_runner.py` (incl. 5-way ablation), `test_phase2_graph_ast_ocr_pii.py` -> `14 passed in 14.42s`.
+

@@ -10,10 +10,12 @@ Act 709 s. 129; "automated customer risk scoring without manual review" -> MOSTI
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import date
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_checkable
 from urllib.parse import urlparse
@@ -736,6 +738,37 @@ _LIGATURE_MAP = str.maketrans(
 )
 
 
+_SPACED_LETTERS_RE = re.compile(r"\b(?:[A-Za-z]\s+){2,}[A-Za-z]\b")
+_WHITESPACE_RE = re.compile(r"\s+")
+_MIXED_ALPHA_DIGIT_RE = re.compile(
+    r"\b(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]+\b"
+)
+_ONLY_OCR_NUM_RE = re.compile(r"[0-9OlI]+")
+_RN_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\brnandatory\b", re.IGNORECASE), "mandatory"),
+    (re.compile(r"\brnalaysia\b", re.IGNORECASE), "malaysia"),
+    (re.compile(r"\binforrnation\b", re.IGNORECASE), "information"),
+    (re.compile(r"\bcorncern", re.IGNORECASE), "concern"),
+)
+_TOKEN_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_OCR_ALPHA_WORDS = {
+    "sectlon",
+    "compllance",
+    "llablllty",
+    "llability",
+    "notlfication",
+    "notlflcatlon",
+    "prlvacy",
+    "lnformation",
+    "lnvoice",
+    "lnvolce",
+    "malaysla",
+    "lncldent",
+    "lncident",
+    "m1nutes",
+}
+
+
 def normalize_ocr_text(text: str) -> str:
     """
     Repairs common legal-OCR artifacts without altering numeric statutory figures:
@@ -748,37 +781,20 @@ def normalize_ocr_text(text: str) -> str:
 
     # Collapse spurious single-letter spacing inside words (3+ separated single ASCII letters)
     def _collapse_spaced(match: re.Match[str]) -> str:
-        return re.sub(r"\s+", "", match.group(0))
+        return _WHITESPACE_RE.sub("", match.group(0))
 
-    cleaned = re.sub(r"\b(?:[A-Za-z]\s+){2,}[A-Za-z]\b", _collapse_spaced, cleaned)
+    cleaned = _SPACED_LETTERS_RE.sub(_collapse_spaced, cleaned)
 
-    # Fix digit-inside-alpha OCR confusions (preserve pure numbers like 709, 10,000, 72h)
+    # Fix mixed alpha-digit OCR confusions (preserve pure numbers and pure words)
     def _fix_word(match: re.Match[str]) -> str:
         w = match.group(0)
         alpha_count = sum(1 for c in w if c.isalpha())
-        digit_count = sum(1 for c in w if c.isdigit())
-        if alpha_count >= 2 and digit_count >= 1:
+        if alpha_count >= 2:
             fixed = w.replace("0", "o").replace("1", "l")
-            if fixed.lower() in {
-                "sectlon",
-                "compllance",
-                "llablllty",
-                "llability",
-                "notlfication",
-                "notlflcatlon",
-                "prlvacy",
-                "lnformation",
-                "lnvoice",
-                "lnvolce",
-                "malaysla",
-                "lncldent",
-                "lncident",
-                "m1nutes",
-            }:
+            if fixed.lower() in _OCR_ALPHA_WORDS:
                 fixed = w.replace("0", "o").replace("1", "i")
             return fixed
-        # Handle digit strings with O/o or I/l OCR bleed (e.g., 7O9, 3O, 1OO)
-        if digit_count >= 1 and alpha_count >= 1 and re.fullmatch(r"[0-9OlI]+", w):
+        if _ONLY_OCR_NUM_RE.fullmatch(w):
             return (
                 w.replace("O", "0")
                 .replace("o", "0")
@@ -787,16 +803,13 @@ def normalize_ocr_text(text: str) -> str:
             )
         return w
 
-    cleaned = re.sub(r"[A-Za-z0-9]+", _fix_word, cleaned)
-    # Repair targeted rn -> m OCR merges in known legal tokens
-    cleaned = re.sub(r"\brnandatory\b", "mandatory", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\brnalaysia\b", "malaysia", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\binforrnation\b", "information", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\bcorncern", "concern", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\bpemindahan\b", "pemindahan", cleaned, flags=re.IGNORECASE)
+    cleaned = _MIXED_ALPHA_DIGIT_RE.sub(_fix_word, cleaned)
+    for pat, repl in _RN_FIXES:
+        cleaned = pat.sub(repl, cleaned)
     return cleaned
 
 
+@functools.lru_cache(maxsize=16384)
 def stem_bm_token(tok: str) -> str:
     """
     Deterministic Bahasa Melayu & English legal token normalizer/stemmer handling
@@ -849,7 +862,7 @@ def stem_bm_token(tok: str) -> str:
 def tokenize_bilingual(text: str, *, include_stems: bool = True) -> list[str]:
     """Tokenizes OCR-normalized EN/BM/Manglish text into lowercase + stemmed terms."""
     norm = normalize_ocr_text(text).lower()
-    raw_tokens = re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", norm)
+    raw_tokens = _TOKEN_RE.findall(norm)
     out: list[str] = []
     for raw in raw_tokens:
         clean = raw.strip("-")
@@ -948,6 +961,14 @@ class EmbeddingProvider(Protocol):
     def embed_query(self, query: str) -> list[float]: ...
 
 
+@functools.lru_cache(maxsize=32768)
+def _hash_feature(feature: str, dim: int) -> tuple[int, float]:
+    digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
+    val = int.from_bytes(digest[:4], "little")
+    sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+    return val % dim, sign
+
+
 class DeterministicSubwordEmbedder:
     """
     Zero-network, deterministic hashed subword + bilingual concept projection embedder.
@@ -967,10 +988,7 @@ class DeterministicSubwordEmbedder:
         return self._dim
 
     def _hash_add(self, vec: list[float], feature: str, weight: float) -> None:
-        digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
-        val = int.from_bytes(digest[:4], "little")
-        sign = 1.0 if (digest[4] & 1) == 0 else -1.0
-        idx = val % self._dim
+        idx, sign = _hash_feature(feature, self._dim)
         vec[idx] += sign * weight
 
     def _embed_single(self, text: str) -> list[float]:
@@ -1142,11 +1160,36 @@ def build_embedding_provider(
     )
 
 
-def _cosine_similarity(a: list[float], b: list[float]) -> float:
+def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     if not a or not b or len(a) != len(b):
         return 0.0
     dot = sum(x * y for x, y in zip(a, b, strict=False))
     return max(0.0, min(1.0, dot))
+
+
+# Content-addressed immutable statutory caches (zero tenant/contract state)
+_NODE_BM25_FIELDS_CACHE: dict[
+    tuple[str, str, str, str, str, str, int],
+    tuple[dict[str, Counter[str]], dict[str, int], frozenset[str]],
+] = {}
+_BM25_SNAPSHOT_CACHE: dict[tuple[tuple[str, str, str], ...], BM25FIndex] = {}
+_SHARED_SUBWORD_VEC_CACHE: dict[
+    tuple[str, int, str, str, str, str, str, int], tuple[float, ...]
+] = {}
+
+
+def _node_content_key(
+    node: StatutoryNode, partner: StatutoryNode | None
+) -> tuple[str, str, str, str, str, str, int]:
+    return (
+        node.node_id,
+        node.content_hash,
+        partner.content_hash if partner is not None else "",
+        node.act_name,
+        node.section_code,
+        node.gazette_ref or "",
+        len(node.deontic_constraints),
+    )
 
 
 class BM25FIndex:
@@ -1184,6 +1227,7 @@ class BM25FIndex:
         lookup = node_lookup or {n.node_id: n for n in nodes}
         self._doc_fields: dict[str, dict[str, Counter[str]]] = {}
         self._field_lens: dict[str, dict[str, int]] = {}
+        self._doc_vocab: dict[str, frozenset[str]] = {}
         field_totals: dict[str, int] = defaultdict(int)
         df: Counter[str] = Counter()
 
@@ -1193,38 +1237,49 @@ class BM25FIndex:
                 if node.translation_node_id
                 else None
             )
-            en_text = ""
-            bm_text = ""
-            if node.normalized_language == "en":
-                en_text = node.text
-                if partner is not None:
-                    bm_text = partner.text
-            else:
-                bm_text = node.text
-                if partner is not None:
-                    en_text = partner.text
+            c_key = _node_content_key(node, partner)
+            cached = _NODE_BM25_FIELDS_CACHE.get(c_key)
+            if cached is None:
+                en_text = ""
+                bm_text = ""
+                if node.normalized_language == "en":
+                    en_text = node.text
+                    if partner is not None:
+                        bm_text = partner.text
+                else:
+                    bm_text = node.text
+                    if partner is not None:
+                        en_text = partner.text
 
-            fields_raw = {
-                "title": f"{node.act_name} {node.act_number} {node.gazette_ref or ''} {node.case_citation or ''}",
-                "section": f"{node.section_code} {node.subsection_code or ''} {node.node_id}",
-                "text_en": en_text,
-                "text_bm": bm_text,
-                "obligations": _node_obligations_text(node),
-                "synonyms": _synonyms_for_node(node),
-            }
-            doc_f: dict[str, Counter[str]] = {}
-            lens_f: dict[str, int] = {}
-            doc_vocab: set[str] = set()
-            for fname, raw_val in fields_raw.items():
-                toks = tokenize_bilingual(raw_val, include_stems=True)
-                counts = Counter(toks)
-                doc_f[fname] = counts
-                lens_f[fname] = max(1, len(toks))
-                field_totals[fname] += len(toks)
-                doc_vocab.update(counts.keys())
+                fields_raw = {
+                    "title": f"{node.act_name} {node.act_number} {node.gazette_ref or ''} {node.case_citation or ''}",
+                    "section": f"{node.section_code} {node.subsection_code or ''} {node.node_id}",
+                    "text_en": en_text,
+                    "text_bm": bm_text,
+                    "obligations": _node_obligations_text(node),
+                    "synonyms": _synonyms_for_node(node),
+                }
+                doc_f: dict[str, Counter[str]] = {}
+                lens_f: dict[str, int] = {}
+                vocab_acc: set[str] = set()
+                for fname, raw_val in fields_raw.items():
+                    toks = tokenize_bilingual(raw_val, include_stems=True)
+                    counts = Counter(toks)
+                    doc_f[fname] = counts
+                    lens_f[fname] = max(1, len(toks))
+                    vocab_acc.update(counts.keys())
+                doc_vocab = frozenset(vocab_acc)
+                if len(_NODE_BM25_FIELDS_CACHE) >= 4096:
+                    _NODE_BM25_FIELDS_CACHE.clear()
+                _NODE_BM25_FIELDS_CACHE[c_key] = (doc_f, lens_f, doc_vocab)
+            else:
+                doc_f, lens_f, doc_vocab = cached
 
             self._doc_fields[node.node_id] = doc_f
             self._field_lens[node.node_id] = lens_f
+            self._doc_vocab[node.node_id] = doc_vocab
+            for fname in self.FIELD_WEIGHTS:
+                field_totals[fname] += lens_f[fname]
             for term in doc_vocab:
                 df[term] += 1
 
@@ -1318,7 +1373,7 @@ class HybridStatutoryRetriever:
             embedder if embedder is not None else build_embedding_provider()
         )
         self._rrf_k = max(1, int(rrf_k))
-        self._doc_vec_cache: dict[tuple[str, str], list[float]] = {}
+        self._doc_vec_cache: dict[tuple[str, str], Sequence[float]] = {}
 
     def _get_store(self) -> TemporalGraphStore:
         if self._store is None:
@@ -1327,32 +1382,79 @@ class HybridStatutoryRetriever:
             self._store = get_default_temporal_store()
         return self._store
 
+    def _subword_cache_key(
+        self, node: StatutoryNode, *, node_lookup: dict[str, StatutoryNode]
+    ) -> tuple[str, int, str, str, str, str, str, int]:
+        partner = (
+            node_lookup.get(node.translation_node_id)
+            if node.translation_node_id
+            else None
+        )
+        return (
+            self._embedder.provider_name,
+            self._embedder.dimensions,
+            node.node_id,
+            node.content_hash,
+            partner.content_hash if partner is not None else "",
+            node.act_name,
+            node.section_code,
+            len(node.deontic_constraints),
+        )
+
     def _get_node_vector(
         self, node: StatutoryNode, *, node_lookup: dict[str, StatutoryNode]
-    ) -> list[float]:
+    ) -> Sequence[float]:
         cache_key = (self._embedder.provider_name, node.node_id)
         cached = self._doc_vec_cache.get(cache_key)
         if cached is not None:
             return cached
+        use_shared = self._embedder.provider_name == "subword-deterministic-v1"
+        if use_shared:
+            s_key = self._subword_cache_key(node, node_lookup=node_lookup)
+            shared_vec = _SHARED_SUBWORD_VEC_CACHE.get(s_key)
+            if shared_vec is not None:
+                self._doc_vec_cache[cache_key] = shared_vec
+                return shared_vec
         text = _node_embedding_text(node, node_lookup=node_lookup)
-        vec = self._embedder.embed_texts([text])[0]
+        vec = tuple(self._embedder.embed_texts([text])[0])
+        if use_shared:
+            if len(_SHARED_SUBWORD_VEC_CACHE) >= 4096:
+                _SHARED_SUBWORD_VEC_CACHE.clear()
+            _SHARED_SUBWORD_VEC_CACHE[
+                self._subword_cache_key(node, node_lookup=node_lookup)
+            ] = vec
         self._doc_vec_cache[cache_key] = vec
         return vec
 
     def _warm_node_vectors(
         self, nodes: list[StatutoryNode], *, node_lookup: dict[str, StatutoryNode]
     ) -> None:
-        missing = [
-            n
-            for n in nodes
-            if (self._embedder.provider_name, n.node_id) not in self._doc_vec_cache
-        ]
+        use_shared = self._embedder.provider_name == "subword-deterministic-v1"
+        missing: list[StatutoryNode] = []
+        for n in nodes:
+            inst_key = (self._embedder.provider_name, n.node_id)
+            if inst_key in self._doc_vec_cache:
+                continue
+            if use_shared:
+                s_key = self._subword_cache_key(n, node_lookup=node_lookup)
+                shared_vec = _SHARED_SUBWORD_VEC_CACHE.get(s_key)
+                if shared_vec is not None:
+                    self._doc_vec_cache[inst_key] = shared_vec
+                    continue
+            missing.append(n)
         if not missing:
             return
         texts = [_node_embedding_text(n, node_lookup=node_lookup) for n in missing]
         vecs = self._embedder.embed_texts(texts)
         for n, v in zip(missing, vecs, strict=False):
-            self._doc_vec_cache[(self._embedder.provider_name, n.node_id)] = v
+            vec_tup = tuple(v)
+            self._doc_vec_cache[(self._embedder.provider_name, n.node_id)] = vec_tup
+            if use_shared:
+                if len(_SHARED_SUBWORD_VEC_CACHE) >= 4096:
+                    _SHARED_SUBWORD_VEC_CACHE.clear()
+                _SHARED_SUBWORD_VEC_CACHE[
+                    self._subword_cache_key(n, node_lookup=node_lookup)
+                ] = vec_tup
 
     def explain(
         self,
@@ -1444,8 +1546,26 @@ class HybridStatutoryRetriever:
                 candidates=[],
             )
 
-        node_lookup = active_store.nodes
-        bm25_index = BM25FIndex(valid_nodes, node_lookup=node_lookup)
+        raw_nodes = getattr(active_store, "_nodes", None)
+        node_lookup = raw_nodes if isinstance(raw_nodes, dict) else active_store.nodes
+        snap_key = tuple(
+            (
+                n.node_id,
+                n.content_hash,
+                (
+                    node_lookup[n.translation_node_id].content_hash
+                    if n.translation_node_id and n.translation_node_id in node_lookup
+                    else ""
+                ),
+            )
+            for n in valid_nodes
+        )
+        bm25_index = _BM25_SNAPSHOT_CACHE.get(snap_key)
+        if bm25_index is None:
+            bm25_index = BM25FIndex(valid_nodes, node_lookup=node_lookup)
+            if len(_BM25_SNAPSHOT_CACHE) >= 64:
+                _BM25_SNAPSHOT_CACHE.pop(next(iter(_BM25_SNAPSHOT_CACHE)))
+            _BM25_SNAPSHOT_CACHE[snap_key] = bm25_index
         if enable_rrf_dense:
             self._warm_node_vectors(valid_nodes, node_lookup=node_lookup)
             query_concepts = set(_detect_concept_clusters(query))
@@ -1534,21 +1654,58 @@ class HybridStatutoryRetriever:
         }
         neighbor_best_seed: dict[str, int] = {}
         if enable_rrf_dense:
-            for seed_rank, sid in enumerate(seed_ids, start=1):
-                for edge in active_store.edges:
-                    if edge.edge_type not in graph_edges_allowed or (
-                        enable_temporal_filter and edge.effective_date > eff_date
-                    ):
-                        continue
-                    target: str | None = None
-                    if edge.source_id == sid and edge.target_id in valid_ids:
-                        target = edge.target_id
-                    elif edge.target_id == sid and edge.source_id in valid_ids:
-                        target = edge.source_id
-                    if target is not None and target != sid:
-                        prev = neighbor_best_seed.get(target)
-                        if prev is None or seed_rank < prev:
-                            neighbor_best_seed[target] = seed_rank
+            edges_by_src = getattr(active_store, "_edges_by_source", None)
+            edges_by_tgt = getattr(active_store, "_edges_by_target", None)
+            ensure_idx = getattr(active_store, "_ensure_edge_indexes", None)
+            if (
+                callable(ensure_idx)
+                and isinstance(edges_by_src, dict)
+                and isinstance(edges_by_tgt, dict)
+            ):
+                ensure_idx()
+                for seed_rank, sid in enumerate(seed_ids, start=1):
+                    for edge in edges_by_src.get(sid, ()):
+                        if (
+                            edge.edge_type in graph_edges_allowed
+                            and (
+                                not enable_temporal_filter
+                                or edge.effective_date <= eff_date
+                            )
+                            and edge.target_id in valid_ids
+                            and edge.target_id != sid
+                        ):
+                            prev = neighbor_best_seed.get(edge.target_id)
+                            if prev is None or seed_rank < prev:
+                                neighbor_best_seed[edge.target_id] = seed_rank
+                    for edge in edges_by_tgt.get(sid, ()):
+                        if (
+                            edge.edge_type in graph_edges_allowed
+                            and (
+                                not enable_temporal_filter
+                                or edge.effective_date <= eff_date
+                            )
+                            and edge.source_id in valid_ids
+                            and edge.source_id != sid
+                        ):
+                            prev = neighbor_best_seed.get(edge.source_id)
+                            if prev is None or seed_rank < prev:
+                                neighbor_best_seed[edge.source_id] = seed_rank
+            else:
+                for seed_rank, sid in enumerate(seed_ids, start=1):
+                    for edge in active_store.edges:
+                        if edge.edge_type not in graph_edges_allowed or (
+                            enable_temporal_filter and edge.effective_date > eff_date
+                        ):
+                            continue
+                        target: str | None = None
+                        if edge.source_id == sid and edge.target_id in valid_ids:
+                            target = edge.target_id
+                        elif edge.target_id == sid and edge.source_id in valid_ids:
+                            target = edge.source_id
+                        if target is not None and target != sid:
+                            prev = neighbor_best_seed.get(target)
+                            if prev is None or seed_rank < prev:
+                                neighbor_best_seed[target] = seed_rank
 
         foreign_penalty = 0.42 if _has_exclusive_foreign_law_signal(query) else 1.0
         max_possible_rrf = 2.0 / (self._rrf_k + 1.0)
