@@ -1,3 +1,6 @@
+> [!NOTE]
+> Historical architecture & Track A–E roadmap archived from `documentation/architecture_and_roadmap.md`. Current staff architectural decisions live in [ARCHITECTURE_DECISIONS.md](./ARCHITECTURE_DECISIONS.md).
+
 # Architecture & Engineering Roadmap (`lexgraph-lah`)
 
 ## 1. System Architecture & Four Core Pillars

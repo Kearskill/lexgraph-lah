@@ -191,7 +191,7 @@ uv run lexgraph-lah regulatory-pack --incident-json incident.json --format lexpa
 | `/api/v1/deal-room/{packet_id}/compile-omnibus-addendum` | `POST` | Compiles deterministic bilingual EN/BM Omnibus Remediation Addendum `.docx` (`lxml` + Ed25519 + PII rehydration). |
 | `/api/v1/deontic/envelope` | `GET` | Zero-token `DeonticEnvelopeResolver` returning strictest bounds, `VOLUNTARY_GUIDELINE` separation, and `recipient_obligations`. |
 | `/api/v1/deontic/incident-playbook` | `POST` | Zero-token multi-regulator incident timeline compiler (`UTC` + `Asia/Kuala_Lumpur`, `Act 388 s. 54`) + SLA cascade warnings. |
-| `/api/v1/deontic/regulatory-pack` | `POST` | Zero-token Regulator Notification & Closing Readiness Pack compiler (`format=json|docx|lexpack`) with tenant-scoped PII rehydration & Ed25519. |
+| `/api/v1/deontic/regulatory-pack` | `POST` | Zero-token Regulator Notification & Closing Readiness Pack compiler (`format=json\|docx\|lexpack`) with tenant-scoped PII rehydration & Ed25519. |
 | `/api/v1/lineage/diff` | `GET` / `POST` | Zero-token bi-temporal statutory diff across `AMENDED_BY` and `REPEALED_BY` chains. |
 | `/api/v1/lineage/delta-audit` | `POST` | Zero-token Contract Delta-Audit detecting newly commenced statutory/gazette regressions. |
 | `/api/v1/crosswalk/{node_id}/divergence` | `GET` / `POST` | Act 388 s. 63 Bilingual Divergence Critic across BM/EN `SourceSpan` nodes. |
