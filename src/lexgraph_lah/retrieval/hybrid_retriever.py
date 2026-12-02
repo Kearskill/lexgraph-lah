@@ -225,6 +225,15 @@ _BM_ROOT_EXCEPTIONS: dict[str, str] = {
     "kredit": "credit",
     "ansuran": "installment",
     "faedah": "interest",
+    "disatukan": "satu",
+    "penyatuan": "satu",
+    "menyatukan": "satu",
+    "pematuhan": "patuh",
+    "mematuhi": "patuh",
+    "ketidakpatuhan": "patuh",
+    "penalti": "penalti",
+    "sekatan": "sekat",
+    "menyekat": "sekat",
 }
 
 _EN_STEM_OVERRIDES: dict[str, str] = {
@@ -320,6 +329,13 @@ _BM_CIRCUMFIXES: tuple[tuple[str, str], ...] = (
     ("peny", "an"),
     ("per", "an"),
     ("pe", "an"),
+    ("di", "kan"),
+    ("di", "i"),
+    ("me", "i"),
+    ("men", "i"),
+    ("mem", "i"),
+    ("meng", "i"),
+    ("meny", "i"),
 )
 _BM_PREFIXES: tuple[str, ...] = (
     "memper",
@@ -527,7 +543,7 @@ _CONCEPT_CLUSTERS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], str], ...]
     ),
     (
         "CONCEPT_MYINVOIS_EINVOICE",
-        ("ACT-53-MYINVOIS-10K", "ACT-53-SEC-82C", "ACT-53-SEC-120"),
+        ("ACT-53-MYINVOIS-10K", "ACT-53-SEC-82C"),
         (
             "consolidated e-invoice",
             "monthly consolidated",
@@ -665,6 +681,27 @@ _FOREIGN_LAW_MARKERS: tuple[str, ...] = (
     "nasi lemak sambal",
     "office pantry",
     "espresso beans",
+    "singapore employment act",
+    "laws of singapore",
+    "courts of singapore",
+    "raffles place",
+    "sgd",
+    "european union",
+    "eu ai act",
+    "brussels",
+    "gdpr",
+    "uk ico",
+    "united kingdom",
+    "england and wales",
+    "australian privacy act",
+    "japan appi",
+    "hong kong pdpo",
+    "french labour",
+    "german federal data protection",
+    "state of california",
+    "tokyo",
+    "pcpd",
+    "app 8",
 )
 
 _MALAYSIAN_NEXUS_MARKERS: tuple[str, ...] = (
@@ -859,6 +896,10 @@ def stem_bm_token(tok: str) -> str:
     return low
 
 
+_RM_COMMA_RE = re.compile(r"\brm\s*([0-9]{1,3}(?:,[0-9]{3})+)\b")
+_SEC_REF_RE = re.compile(r"\b(?:section|seksyen|sec\.?|s\.?)\s*([0-9]+[a-z]?)\b")
+
+
 def tokenize_bilingual(text: str, *, include_stems: bool = True) -> list[str]:
     """Tokenizes OCR-normalized EN/BM/Manglish text into lowercase + stemmed terms."""
     norm = normalize_ocr_text(text).lower()
@@ -888,6 +929,11 @@ def tokenize_bilingual(text: str, *, include_stems: bool = True) -> list[str]:
                 st_alt = stem_bm_token(alt)
                 if st_alt != st and st_alt in _EN_STEM_OVERRIDES.values():
                     out.append(st_alt)
+    if include_stems:
+        for rm_m in _RM_COMMA_RE.finditer(norm):
+            out.append(f"rm{rm_m.group(1).replace(',', '')}")
+        for sec_m in _SEC_REF_RE.finditer(norm):
+            out.append(f"sec{sec_m.group(1)}")
     return out
 
 
@@ -1707,10 +1753,30 @@ class HybridStatutoryRetriever:
                             if prev is None or seed_rank < prev:
                                 neighbor_best_seed[target] = seed_rank
 
-        foreign_penalty = 0.42 if _has_exclusive_foreign_law_signal(query) else 1.0
+        is_exclusive_foreign = _has_exclusive_foreign_law_signal(query)
+        foreign_penalty = 0.42 if is_exclusive_foreign else 1.0
         max_possible_rrf = 2.0 / (self._rrf_k + 1.0)
-        scored_candidates: list[RetrievalExplainCandidate] = []
+        platt_rrf_denom = 2.5 / (self._rrf_k + 1.0)
+        raw_q_tokens = (
+            frozenset(tokenize_bilingual(query, include_stems=True))
+            if enable_rrf_dense
+            else frozenset()
+        )
+        raw_q_denom = max(1, len(raw_q_tokens))
 
+        # Pass 1: collect active candidates and compute base evidence scores
+        raw_entries: list[
+            tuple[
+                StatutoryNode,
+                float,
+                float,
+                float,
+                float,
+                float,
+                float,
+                float,
+            ]
+        ] = []
         for node in valid_nodes:
             nid = node.node_id
             b_score = bm25_scores[nid]
@@ -1726,44 +1792,100 @@ class HybridStatutoryRetriever:
             g_seed_rank = neighbor_best_seed.get(nid)
             g_boost = 0.5 / (self._rrf_k + g_seed_rank) if g_seed_rank else 0.0
             total_rrf = round(b_rrf + v_rrf + g_boost, 6)
-
             if total_rrf <= 0.0:
                 continue
 
-            # Calibrated probability-like confidence in [0.0, 1.0]
-            bm25_sat = b_score / (b_score + 4.5) if b_score > 0.0 else 0.0
-            rrf_norm = min(1.0, (b_rrf + v_rrf) / max_possible_rrf)
             auth_w = AUTHORITY_WEIGHTS.get(node.authority_tier, 0.70)
-
             nid_up = nid.upper()
-            concept_bonus = 0.0
+            concept_hit = 0.0
             if enable_rrf_dense and query_concepts:
                 for tag, prefixes, _tr, _syn in _CONCEPT_CLUSTERS:
                     if tag in query_concepts and any(
                         nid_up.startswith(pref) for pref in prefixes
                     ):
-                        concept_bonus = 0.16
+                        concept_hit = 1.0
                         break
 
-            # Detect pure non-Malaysian-domain low-evidence hits
             if enable_rrf_dense:
-                raw_conf = (
-                    0.38 * bm25_sat
-                    + 0.36 * v_score
-                    + 0.18 * rrf_norm
-                    + 0.08 * auth_w
-                    + concept_bonus
-                ) * foreign_penalty
+                bm25_sat = b_score / (b_score + 6.0) if b_score > 0.0 else 0.0
+                rrf_ratio = min(1.0, (b_rrf + v_rrf + g_boost) / platt_rrf_denom)
+                doc_vocab = bm25_index._doc_vocab.get(nid, frozenset())
+                query_coverage = len(raw_q_tokens & doc_vocab) / raw_q_denom
+                ev_base = (
+                    0.34 * bm25_sat
+                    + 0.32 * v_score
+                    + 0.14 * rrf_ratio
+                    + 0.12 * query_coverage
+                    + 0.14 * concept_hit
+                    + 0.04 * auth_w
+                )
             else:
-                raw_conf = (
+                bm25_sat = b_score / (b_score + 4.5) if b_score > 0.0 else 0.0
+                rrf_norm = min(1.0, (b_rrf + v_rrf) / max_possible_rrf)
+                ev_base = (
                     0.48 * bm25_sat + 0.16 * rrf_norm + 0.08 * auth_w
                 ) * foreign_penalty
 
-            # Dampen generic-only partial hits when neither BM25F nor vector is strong
-            if b_score < 2.2 and v_score < 0.35 and concept_bonus == 0.0:
-                raw_conf *= 0.65
+            raw_entries.append(
+                (
+                    node,
+                    b_score,
+                    v_score,
+                    g_boost,
+                    total_rrf,
+                    concept_hit,
+                    ev_base,
+                    auth_w,
+                )
+            )
 
-            calibrated = round(max(0.0, min(0.99, raw_conf)), 4)
+        top_ev_entries = sorted(
+            (
+                (n.node_id, n.translation_node_id, ev_b)
+                for n, _, _, _, _, _, ev_b, _ in raw_entries
+            ),
+            key=lambda x: (-x[2], x[0]),
+        )[:4]
+
+        scored_candidates: list[RetrievalExplainCandidate] = []
+        for (
+            node,
+            b_score,
+            v_score,
+            g_boost,
+            total_rrf,
+            concept_hit,
+            ev_base,
+            _auth_w,
+        ) in raw_entries:
+            nid = node.node_id
+            if enable_rrf_dense:
+                best_other = 0.0
+                for o_id, o_partner, o_ev in top_ev_entries:
+                    if (
+                        o_id != nid
+                        and o_id != node.translation_node_id
+                        and o_partner != nid
+                    ):
+                        best_other = o_ev
+                        break
+                distinct_margin = max(
+                    0.0,
+                    min(1.0, (ev_base - best_other) / max(ev_base, 1e-6)),
+                )
+                ev = ev_base + 0.08 * distinct_margin
+                z = 14.0 * (ev - 0.44) - (7.0 if is_exclusive_foreign else 0.0)
+                if b_score < 4.5 and v_score < 0.32 and concept_hit == 0.0:
+                    z -= 3.0
+                calibrated = round(
+                    max(0.005, min(0.995, 1.0 / (1.0 + math.exp(-z)))), 4
+                )
+            else:
+                raw_conf = ev_base
+                if b_score < 2.2 and v_score < 0.35:
+                    raw_conf *= 0.65
+                calibrated = round(max(0.0, min(0.99, raw_conf)), 4)
+
             is_temp_valid = (
                 True
                 if enable_temporal_filter

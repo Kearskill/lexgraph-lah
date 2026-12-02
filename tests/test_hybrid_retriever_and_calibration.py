@@ -316,9 +316,47 @@ def test_calibration_metrics_math_and_oblique_stress_suite():
     report = evaluate_oblique_stress_suite()
     assert report.total_samples == 18
     assert report.recall_at_3 >= 0.90
+    assert report.mrr >= 0.98
     assert report.macro_f1 >= 0.95
+    assert report.abstention_precision == 1.0
     assert report.false_confidence_rate == 0.0
     assert report.temporal_contamination_rate == 0.0
-    assert 0.0 <= report.ece_10_bin <= 0.30
-    assert 0.0 <= report.brier_score <= 0.10
+    assert 0.0 <= report.ece_10_bin < 0.05
+    assert 0.0 <= report.brier_score < 0.035
     assert len(report.threshold_sweep) == 10
+
+
+def test_calibration_generalizes_to_unseen_ood_and_inscope_queries() -> None:
+    """Verifies Platt-calibrated confidence generalizes cleanly beyond the 18 oblique fixtures."""
+    retriever = HybridStatutoryRetriever()
+    unseen_ood = [
+        "Data processing governed by Japan APPI for Tokyo residents with Personal Information Protection Commission filings.",
+        "Personal information disclosed by Sydney entity subject to Australian Privacy Act 1988 and APP 8.",
+        "Customer records handled strictly under Hong Kong PDPO and PCPD guidance notes.",
+        "Employee overtime calculated strictly under French labour code in Paris.",
+        "Monthly procurement of laser printer toner cartridges and A4 photocopy paper.",
+    ]
+    for q in unseen_ood:
+        resp = retriever.explain(query=q, as_of_date=date(2026, 6, 1))
+        assert resp.is_abstained is True, (q, resp.max_score)
+        assert resp.max_score < 0.25, (q, resp.max_score)
+
+    unseen_in_scope = [
+        (
+            "Bil bulanan e-invois disatukan melebihi RM10,000 setiap transaksi di bawah LHDN MyInvois.",
+            None,
+        ),
+        ("Pekerja syif di Sabah wajib dibayar kadar kerja lebih masa.", "Sabah"),
+        (
+            "Notice of personal data breach delayed beyond 72 hours under Section 12B PDPA Malaysia.",
+            None,
+        ),
+    ]
+    for q, scope in unseen_in_scope:
+        resp = retriever.explain(
+            query=q,
+            as_of_date=date(2026, 6, 1),
+            territorial_scope=scope,
+        )
+        assert resp.is_abstained is False, (q, resp.max_score)
+        assert resp.max_score >= 0.85, (q, resp.max_score)

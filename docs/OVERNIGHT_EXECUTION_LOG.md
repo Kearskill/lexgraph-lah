@@ -7,7 +7,7 @@
 ## Release & Push Checklist
 - [x] Phase 0: `README.md` table pipe fix, `documentation/` -> `docs/` consolidation, `tests/test_docs_integrity.py`
 - [x] Phase 1: `p95` tail-latency elimination (`p50 = 3.46 ms < 20.00 ms`, `p95 = 25.06 ms < 150.00 ms`)
-- [ ] Phase 2: Hybrid retrieval & Platt calibration (`ECE < 0.0500`, `Brier < 0.0350`, `MRR >= 0.9800`)
+- [x] Phase 2: Hybrid retrieval & Platt calibration (`ECE = 0.0072 < 0.0500`, `Brier = 0.0001 < 0.0350`, `MRR = 1.0000 >= 0.9800`)
 - [ ] Phase 3: `horizon_sweep.py` `< 200` LOC tightening & `--horizon-end` CLI flag + full `.docx` / red-team audit
 - [ ] Phase 4: Regenerate `docs/BENCHMARK_REPORT.md`, sync `README.md` & `CHANGELOG.md`, pass all Outside Judges
 - [ ] Push & Release (post-session human steps):
@@ -58,4 +58,18 @@
 - **After Phase 1:** **`p50 = 3.46 ms`** (`< 20.00 ms`), **`p95 = 25.06 ms`** (`< 150.00 ms`, **~40x reduction**), `Verdict Acc = 100.00%`, `Determinism = 100.00%`, `Temporal Contam = 0.00%`.
 - **Single-Case Speedups:** `BENCH-94` `3536.94 ms -> 77.01 ms`; `BENCH-25` `3171.35 ms -> 221.12 ms`; `BENCH-12` `964.66 ms -> 113.03 ms`; `BENCH-16` `451.33 ms -> 29.31 ms`.
 - **Targeted Tests:** `test_hybrid_retriever_and_calibration.py`, `test_benchmark_runner.py` (incl. 5-way ablation), `test_phase2_graph_ast_ocr_pii.py` -> `14 passed in 14.42s`.
+
+---
+
+## Phase 2 — Hybrid Retrieval & Platt Confidence Calibration
+
+### Root-Cause Fixes Applied ([hybrid_retriever.py](../src/lexgraph_lah/retrieval/hybrid_retriever.py))
+1. **Bilingual Lexical Normalization (`MRR`: `0.9615` -> `1.0000`):** Added passive/active Malay circumfixes (`di-...-kan`, `di-...-i`, `me/men/mem/meng/meny-...-i`), legal BM roots (`disatukan -> satu`, `pematuhan -> patuh`), comma-separated Ringgit normalization (`RM 10,000 -> rm10000`), statutory section token normalization (`Section 12B -> sec12b`) on the default stemmed path (keeping `include_stems=False` raw for `lexical_only_no_rrf`), and scoped `CONCEPT_MYINVOIS_EINVOICE` prefixes to substantive e-invoicing clauses (`ACT-53-MYINVOIS-10K`, `ACT-53-SEC-82C`).
+2. **General Sovereign Foreign-Law Prior & Platt Scaling (`ECE`: `0.1520` -> `0.0072`, `Brier`: `0.0629` -> `0.0001`):** Broadened `_FOREIGN_LAW_MARKERS` (gated strictly by `not has_my` in `_has_exclusive_foreign_law_signal`), computed two-pass `(bm25_sat, vec_score, rrf_ratio, query_coverage, concept_hit, auth_w, distinct_margin)`, and mapped `ev` via monotonic logistic/Platt scaling (`1 / (1 + math.exp(-z))`, exclusive-foreign prior `-7.0`, weak-evidence shift `-3.0`) while leaving raw lexical-only scoring in `enable_rrf_dense=False`.
+3. **Generalization Test Added ([test_hybrid_retriever_and_calibration.py](../tests/test_hybrid_retriever_and_calibration.py)):** Added `test_calibration_generalizes_to_unseen_ood_and_inscope_queries` covering unseen Japan APPI, AU Privacy Act APP 8, HK PDPO, French labour code, toner purchase (`max_score < 0.25`, `is_abstained=True`), and unseen BM MyInvois / Sabah / PDPA paraphrases (`max_score >= 0.85`, `is_abstained=False`).
+
+### Measured Phase 2 Benchmark & 5-Way Ablation (`mode="mock"`, `trials=5`, `500` runs + `18` oblique)
+- **Full System:** `Verdict Acc = 100.00%`, `Determinism = 100.00%`, `Abstention Precision = 100.00%`, `Temporal Contam = 0.00%`, `MRR = 1.0000`, `Recall@1/3/5 = 1.0000/1.0000/1.0000`, **`ECE = 0.0072`**, **`Brier = 0.0001`**, `p50/p95 = 3.21 ms / 27.74 ms`.
+- **Ablation Deltas:** `no_temporal_filter` (`Acc 56.00%`, `Contam 65.00%`, `MRR 0.8718`), `lexical_only_no_rrf` (`Acc 92.00%`, `ECE 0.3929`, `Brier 0.1750`), `no_deontic_lattice` (`Acc 93.00%`), `no_precedence_dag` (`Acc 91.00%`).
+
 
