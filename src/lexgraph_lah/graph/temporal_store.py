@@ -1,6 +1,7 @@
 import base64
 import importlib
 import json
+import threading
 import urllib.error
 import urllib.request
 import uuid
@@ -500,7 +501,24 @@ class TemporalGraphStore:
         self._repeal_dates_by_node: dict[str, date] = {}
         self._overrule_edges_by_target: dict[str, list[StatutoryEdge]] = {}
         self._indexed_edge_count: int = 0
+        self._mutation_version: int = 0
+        self._envelope_cache: dict[tuple[Any, ...], Any] = {}
+        self._cache_lock = threading.RLock()
         self._backend: GraphBackend = backend or InMemoryGraphBackend()
+
+    def _bump_mutation_version(self) -> None:
+        lock = getattr(self, "_cache_lock", None)
+        if lock is not None:
+            with lock:
+                self._mutation_version = getattr(self, "_mutation_version", 0) + 1
+                cache = getattr(self, "_envelope_cache", None)
+                if cache is not None:
+                    cache.clear()
+        else:
+            self._mutation_version = getattr(self, "_mutation_version", 0) + 1
+            cache = getattr(self, "_envelope_cache", None)
+            if cache is not None:
+                cache.clear()
 
     @property
     def backend(self) -> GraphBackend:
@@ -569,6 +587,7 @@ class TemporalGraphStore:
             )
 
         self._nodes[node.node_id] = node
+        self._bump_mutation_version()
 
         if node.parent_node_id and node.parent_node_id in self._nodes:
             self.add_edge(
@@ -635,6 +654,7 @@ class TemporalGraphStore:
                 "status": StatutoryStatus.REPEALED,
             }
         )
+        self._bump_mutation_version()
         self.add_edge(
             StatutoryEdge(
                 source_id=target_node_id,
@@ -708,6 +728,7 @@ class TemporalGraphStore:
             self._edges.append(edge)
             self._index_edge(edge)
             self._indexed_edge_count = len(self._edges)
+            self._bump_mutation_version()
             if not isinstance(self._backend, InMemoryGraphBackend):
                 self._backend.execute_cypher(build_upsert_edge_cypher(edge))
 
@@ -809,6 +830,7 @@ class TemporalGraphStore:
         Links parallel English and Bahasa Melayu nodes with bidirectional BM_EN_EQUIVALENT,
         HAS_TRANSLATION, and AUTHORITATIVE_TEXT edges.
         """
+        mutated_pair = False
         if en_node_id in self._nodes:
             self._nodes[en_node_id] = self._nodes[en_node_id].model_copy(
                 update={
@@ -816,6 +838,7 @@ class TemporalGraphStore:
                     "authoritative_language": authoritative_node_id == en_node_id,
                 }
             )
+            mutated_pair = True
         if bm_node_id in self._nodes:
             self._nodes[bm_node_id] = self._nodes[bm_node_id].model_copy(
                 update={
@@ -823,6 +846,9 @@ class TemporalGraphStore:
                     "authoritative_language": authoritative_node_id == bm_node_id,
                 }
             )
+            mutated_pair = True
+        if mutated_pair:
+            self._bump_mutation_version()
 
         for rel_type in (
             TemporalEdgeType.HAS_TRANSLATION,
@@ -891,6 +917,9 @@ class TemporalGraphStore:
         `language`, and `territorial_scope`, and traverses multi-hop `CITES` (and optionally
         `HAS_TRANSLATION` / `BM_EN_EQUIVALENT`) edges valid on `as_of_date`.
         """
+        self._ensure_edge_indexes()
+        repeal_dates = self._repeal_dates_by_node
+
         excluded_levels: set[HierarchyLevel] = set()
         if not include_containers:
             excluded_levels.update(
@@ -908,7 +937,8 @@ class TemporalGraphStore:
         seed_candidates = [
             node
             for node in self._nodes.values()
-            if self._is_node_valid_on(node, as_of_date)
+            if node.is_active_on(as_of_date)
+            and ((rd := repeal_dates.get(node.node_id)) is None or rd > as_of_date)
             and (act_name is None or node.act_name == act_name)
             and (
                 language is None
@@ -932,6 +962,17 @@ class TemporalGraphStore:
                     }
                 )
 
+            target_scope_val = (
+                None
+                if territorial_scope is None
+                else (
+                    territorial_scope.value
+                    if isinstance(territorial_scope, TerritorialScope)
+                    else str(territorial_scope).strip()
+                )
+            )
+            all_my_val = TerritorialScope.ALL_MALAYSIA.value
+
             frontier = {n.node_id for n in seed_nodes}
             for _ in range(max_hops):
                 next_frontier: set[str] = set()
@@ -945,7 +986,11 @@ class TemporalGraphStore:
                             if (
                                 cited_node
                                 and cited_node.node_id not in resolved
-                                and self._is_node_valid_on(cited_node, as_of_date)
+                                and cited_node.is_active_on(as_of_date)
+                                and (
+                                    (rd := repeal_dates.get(cited_node.node_id)) is None
+                                    or rd > as_of_date
+                                )
                                 and cited_node.hierarchy_level not in excluded_levels
                                 and (
                                     language is None
@@ -953,13 +998,18 @@ class TemporalGraphStore:
                                     or cited_node.normalized_language
                                     == ("ms" if language in {"bm", "ms"} else language)
                                 )
-                            ):
-                                scoped = filter_by_territorial_scope(
-                                    [cited_node], territorial_scope
+                                and (
+                                    not target_scope_val
+                                    or target_scope_val == all_my_val
+                                    or any(
+                                        s.value == target_scope_val
+                                        or s.value == all_my_val
+                                        for s in cited_node.territorial_scope
+                                    )
                                 )
-                                if scoped:
-                                    resolved[cited_node.node_id] = cited_node
-                                    next_frontier.add(cited_node.node_id)
+                            ):
+                                resolved[cited_node.node_id] = cited_node
+                                next_frontier.add(cited_node.node_id)
                 if not next_frontier:
                     break
                 frontier = next_frontier
@@ -986,6 +1036,9 @@ class TemporalGraphStore:
         Returns StatutoryNodes with status `GAZETTED_PENDING_COMMENCEMENT` where
         `gazette_date <= as_of_date < valid_from` (never conflated with active in-force law).
         """
+        self._ensure_edge_indexes()
+        repeal_dates = self._repeal_dates_by_node
+
         excluded_levels: set[HierarchyLevel] = set()
         if not include_containers:
             excluded_levels.update(
@@ -1002,7 +1055,7 @@ class TemporalGraphStore:
             node
             for node in self._nodes.values()
             if node.is_gazetted_pending_on(as_of_date)
-            and not self._is_repealed_on_or_before(node.node_id, as_of_date)
+            and ((rd := repeal_dates.get(node.node_id)) is None or rd > as_of_date)
             and node.hierarchy_level not in excluded_levels
             and (include_translations or node.normalized_language == "en")
         ]

@@ -2,6 +2,24 @@
 
 All notable changes to `lexgraph-lah` are documented in this file using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [1.2.0] - 2026-12-03
+
+### Added
+- **Raw `.zip` Deal-Room Ingestion, Deal-Wide PII Token Consistency & `.lexpack.zip` Export (`src/lexgraph_lah/deal_room/ingestor.py`, `drafting/omnibus_addendum.py`, `attestation/bundle.py`, `api/routes.py`, `cli/commands.py`, `ui/workbench.html`, `ui/workbench.js`)**:
+  - Added `POST /api/v1/deal-room/upload-zip` (`format=json|lexpack`, `rehydrate_pii`, `roles_json`), CLI support for `lexgraph-lah deal-room <packet.zip> --format lexpack`, and Workbench `.zip` drag-and-drop verification (`#dealRoomZipDropZone`).
+  - Added `extract_deal_room_docs_from_zip` with zip-safety firewall checks, Apple resource-fork filtering, explicit `role_overrides`, and shared tenant-scoped `EncryptedPIISessionStore` token mapping so identical MyKad, SSM, TIN, and email entities reuse identical tokens across every instrument and compiled addendum.
+  - Extended `build_lexpack_bundle(..., extra_files=...)` and added `compile_deal_room_lexpack` bundling canonical `coherence_report.json` alongside verified `omnibus_addendum.docx` under Ed25519 signing.
+- **Parallel Concurrency & Linearizable Test Suites (`tests/test_concurrency_linearizability.py`, `tests/test_zip_deal_room_and_pii_consistency.py`, `tests/e2e/test_workbench_and_word_e2e.py`)**:
+  - Added 50-coroutine async HTTP multi-tenant contention, 50-thread SQLite WAL attestation chain signing, 24-thread portfolio lease CAS race, cross-document PII token consistency, offline CLI/REST `.lexpack.zip` verification, and Playwright `.zip` upload E2E coverage.
+
+### Changed
+- **Linearizable SQLite WAL Transactions & Lock Hardening (`src/lexgraph_lah/sqlite_utils.py`, `security/attestation_ledger.py`, `graph/portfolio_scanner.py`, `deal_room/store.py`, `middleware/pii_scrubber.py`)**:
+  - Added shared per-path `RLock` coordination, `PRAGMA busy_timeout=30000`, and `BEGIN IMMEDIATE` bounded retry transactions across attestation chain appends, `WHERE status = 'QUEUED'`/`'RUNNING'` portfolio lease claim/reap CAS updates, Deal-Room packet storage, and encrypted PII vault session restoration (`initial_mapping` reverse-index rebuild + longest-token-first `rehydrate()`).
+- **Tenant Cache & Runtime Lock Isolation (`src/lexgraph_lah/compliance/clause_cache.py`, `api/routes.py`, `security/auth.py`, `telemetry/tracer.py`)**:
+  - Bound `tenant_id` into canonical Clause-AST digests and synchronized `_SyncedComplianceCache`, `TelemetryRegistry`, and bounded `SlidingWindowRateLimiter` state under `RLock`.
+- **Deontic Envelope & Bi-Temporal Horizon Latency (`src/lexgraph_lah/graph/temporal_store.py`, `deontic_solver.py`, `horizon_sweep.py`)**:
+  - Added version-invalidated thread-safe per-store envelope caching (`_mutation_version` + `_cache_lock`), `lru_cache` regime normalization, precomputed clause numeric SLAs in `horizon_sweep.py`, and single-pass repeal/scope checks inside `query_point_in_time` & `query_pending_commencement`, cutting `sweep_contract_horizon` `p50` to `2.99 ms` and full benchmark latency to `2.97 ms / 29.84 ms` (`p50 / p95`).
+
 ## [1.1.0] - 2026-12-03
 
 ### Added

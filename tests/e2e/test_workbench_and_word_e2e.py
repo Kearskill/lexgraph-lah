@@ -80,6 +80,7 @@ def live_e2e_server() -> Iterator[str]:
 
 def test_workbench_deal_room_omnibus_escape_regpack_and_word_safeharbor_e2e(
     live_e2e_server: str,
+    tmp_path: Path,
 ) -> None:
     console_errors: list[str] = []
     page_errors: list[str] = []
@@ -141,6 +142,30 @@ def test_workbench_deal_room_omnibus_escape_regpack_and_word_safeharbor_e2e(
                 "() => document.getElementById('dealRoomReceiptBox').innerText.includes('Omnibus .docx Ready')",
                 timeout=10000,
             )
+
+            # 2b. Raw .zip Deal-Room upload updates #drDocCount=4, renders conflicts, and downloads .lexpack.zip
+            from tests.test_zip_deal_room_and_pii_consistency import _build_deal_zip
+
+            deal_zip_path = tmp_path / "e2e_deal_packet.zip"
+            deal_zip_path.write_bytes(_build_deal_zip())
+            page.locator("#dealRoomZipDropZone").scroll_into_view_if_needed()
+            assert not page.is_checked("#dealRoomZipLexpackCheckbox")
+            page.set_input_files("#dealRoomZipFileInput", str(deal_zip_path))
+            page.wait_for_function(
+                "() => document.getElementById('drDocCount').textContent.trim() === '4'",
+                timeout=20000,
+            )
+            page.wait_for_function(
+                "() => document.getElementById('dealRoomZipStatus').innerText.includes('Verified 4 archive file(s)')",
+                timeout=20000,
+            )
+            page.check("#dealRoomZipLexpackCheckbox")
+            deal_lex_path = tmp_path / "e2e_deal_lexpack.zip"
+            deal_lex_path.write_bytes(_build_deal_zip())
+            with page.expect_download(timeout=20000) as lp_dl_info:
+                page.set_input_files("#dealRoomZipFileInput", str(deal_lex_path))
+            lp_download = lp_dl_info.value
+            assert lp_download.suggested_filename == "e2e_deal_lexpack.lexpack.zip"
 
             # 3. Deontic view exports Regulator Filing Pack cleanly
             page.click('.nav-item[data-view="deontic"]')

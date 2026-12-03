@@ -162,8 +162,9 @@ uv run lexgraph-lah audit ./contracts \
   --output lexgraph.sarif \
   --fail-on BREACH
 
-# Multi-document Deal-Room audit + JUnit XML + Bilingual Omnibus Addendum .docx:
+# Multi-document Deal-Room audit (folder or raw .zip) + JUnit XML / signed .lexpack.zip + Omnibus Addendum:
 uv run lexgraph-lah deal-room ./deal_packet --as-of 2026-09-15 --format junit --compile-addendum omnibus.docx
+uv run lexgraph-lah deal-room ./deal_packet.zip --as-of 2026-09-15 --format lexpack --output deal_packet.lexpack.zip
 
 # Bi-temporal statutory diff, multi-year cutover horizon sweep & offline regulator filing pack:
 uv run lexgraph-lah diff-statute --act PDPA-2010-SEC-9-V2 --from 2024-06-15 --to 2026-09-15
@@ -187,6 +188,7 @@ uv run lexgraph-lah regulatory-pack --incident-json incident.json --format lexpa
 | `/api/v1/negotiation/compile-counter-docx` | `POST` | Zero-token round-trip `.docx` compiler (`<w:del>`/`<w:ins>` + `word/comments.xml` + tenant playbook + strict PII re-hydration + Ed25519). |
 | `/api/v1/deal-room/sample-packet` | `GET` | Returns canonical Malaysian Cloud & 5-doc FinTech Deal Packets for UI/CLI verification. |
 | `/api/v1/deal-room/verify` | `POST` | Zero-token multi-document Deal-Room Coherence Verifier (`2..15` instruments, MUS `ConflictWitness`) & tenant persistence. |
+| `/api/v1/deal-room/upload-zip` | `POST` | Zero-token raw `.zip` Deal-Room upload with zip-bomb/traversal firewall, deal-wide shared PII scrubbing, and `format=json\|lexpack` output. |
 | `/api/v1/deal-room` | `GET` | Lists tenant-scoped persisted Deal-Room packets with pagination (`limit`, `offset`). |
 | `/api/v1/deal-room/{packet_id}` | `GET` | Retrieves a tenant-scoped persisted `DealRoomPacketRecord` & coherence report. |
 | `/api/v1/deal-room/{packet_id}/compile-omnibus-addendum` | `POST` | Compiles deterministic bilingual EN/BM Omnibus Remediation Addendum `.docx` (`lxml` + Ed25519 + PII rehydration). |
@@ -276,7 +278,7 @@ See [docs/BENCHMARK_REPORT.md](./docs/BENCHMARK_REPORT.md) for the live-generate
 | **Abstention Precision (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Context Recall (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Contamination Rate (%)** | `0.00%` | `0.00%` | PASS |
-| **Latency p50 / p95 (ms)** | `3.56 ms / 26.39 ms` | `< 5000.00 ms` | PASS |
+| **Latency p50 / p95 (ms)** | `2.97 ms / 29.84 ms` | `< 5000.00 ms` | PASS |
 | **Mean Tokens per Audit** | `171.8 tokens` | `< 15000 tokens` | PASS |
 | **Mean Cost per Audit (USD & MYR)** | `$0.000043 USD / RM 0.000190 MYR` | `< $0.005000 USD` | PASS |
 

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 _S = domain.RiskSeverity
 _Hit = tuple[str, domain.RiskSeverity, list[str], str]
+_ClauseSLA = tuple[domain.ContractClauseNode, tuple[float | None, float | None]]
 _SEV_RANK = {_S.LOW: 1, _S.MEDIUM: 2, _S.HIGH: 3, _S.CRITICAL: 4}
 _CATS = (
     "Incident Notification Deadline Breach",
@@ -67,6 +68,7 @@ def _eval_snapshot(
     regimes: list[str],
     eval_date: date,
     scope: domain.TerritorialScope,
+    c_slas: list[_ClauseSLA],
 ) -> dict[tuple[str, str], _Hit]:
     """Returns `(clause_id, category) -> (excerpt, severity, trigger_ids, msg)`."""
     env = resolver.resolve(regimes, eval_date, scope)
@@ -75,9 +77,8 @@ def _eval_snapshot(
     ab, lb = b.get("regulator_audit_access"), b.get("processor_direct_liability")
     hits: dict[tuple[str, str], _Hit] = {}
 
-    for cn in ast_graph.clauses:
+    for cn, (nh_p, rd_p) in c_slas:
         cid, m, q = cn.clause_id, cn.extracted_metrics, cn.text[:220]
-        nh_p, rd_p = cast.extract_numeric_sla_from_text(cn.text)
         nh = m.get("incident_notice_max_hours")
         rd = m.get("full_report_max_days")
         nh_f = float(nh) if isinstance(nh, (int, float)) else nh_p
@@ -147,15 +148,14 @@ def sweep_contract_horizon(
     cutovers = collect_statutory_cutover_dates(
         gs, start_date=start_date, end_date=end_date, regimes=regs, territorial_scope=sc
     )
-    res, nodes_map = (
-        ds.DeonticEnvelopeResolver(gs),
-        getattr(gs, "_nodes", None) or gs.nodes,
-    )
-    seen = set(_eval_snapshot(ast_obj, gs, res, regs, start_date, sc).keys())
+    res = ds.DeonticEnvelopeResolver(gs)
+    nodes_map = getattr(gs, "_nodes", None) or gs.nodes
+    c_slas = [(c, cast.extract_numeric_sla_from_text(c.text)) for c in ast_obj.clauses]
+    seen = set(_eval_snapshot(ast_obj, gs, res, regs, start_date, sc, c_slas).keys())
     bps: list[domain.HorizonBreakpoint] = []
 
     for cut_date in cutovers:
-        cur = _eval_snapshot(ast_obj, gs, res, regs, cut_date, sc)
+        cur = _eval_snapshot(ast_obj, gs, res, regs, cut_date, sc, c_slas)
         for (cid, cat), (exc, sev, tids, exp) in sorted(cur.items()):
             if (cid, cat) in seen:
                 continue

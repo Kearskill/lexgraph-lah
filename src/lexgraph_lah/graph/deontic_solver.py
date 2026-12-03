@@ -1,8 +1,8 @@
 import hashlib
 import json
 from datetime import date
+from functools import lru_cache
 
-from lexgraph_lah.graph.reranker import filter_by_territorial_scope
 from lexgraph_lah.graph.temporal_store import (
     TemporalGraphStore,
     get_default_temporal_store,
@@ -264,6 +264,7 @@ _CONDITION_STRICTNESS_RANK: dict[str, int] = {
 }
 
 
+@lru_cache(maxsize=512)
 def normalize_regime_key(raw: str) -> str:
     """Normalizes free-form Malaysian regime names into canonical identifiers."""
     cleaned = raw.strip().lower()
@@ -467,12 +468,37 @@ def normalize_regimes(regimes: list[str] | None) -> list[str]:
     return ordered or ["ACT_709"]
 
 
+@lru_cache(maxsize=512)
+def _infer_regime_cached(
+    regime_code: str | None,
+    node_id: str,
+    act_name: str,
+    act_number: str,
+    gazette_ref: str | None,
+) -> str:
+    if regime_code:
+        return normalize_regime_key(regime_code)
+    blob = f"{node_id} {act_name} {act_number} {gazette_ref or ''}".lower()
+    return normalize_regime_key(blob)
+
+
 def infer_node_regime(node: StatutoryNode) -> str:
     """Determines the canonical regulatory regime code of a StatutoryNode."""
-    if node.regime_code:
-        return normalize_regime_key(node.regime_code)
-    blob = f"{node.node_id} {node.act_name} {node.act_number} {node.gazette_ref or ''}".lower()
-    return normalize_regime_key(blob)
+    return _infer_regime_cached(
+        node.regime_code,
+        node.node_id,
+        node.act_name,
+        node.act_number,
+        node.gazette_ref,
+    )
+
+
+def _scope_matches(scopes: list[TerritorialScope], target: TerritorialScope) -> bool:
+    return (
+        target == TerritorialScope.ALL_MALAYSIA
+        or target in scopes
+        or TerritorialScope.ALL_MALAYSIA in scopes
+    )
 
 
 def _constraint_rank_key(
@@ -580,6 +606,28 @@ class DeonticEnvelopeResolver:
             else TerritorialScope.ALL_MALAYSIA
         )
 
+        cache = getattr(self._store, "_envelope_cache", None)
+        lock = getattr(self._store, "_cache_lock", None)
+        cache_key: tuple[object, ...] | None = None
+        if cache is not None and lock is not None:
+            raw_nodes = getattr(self._store, "_nodes", None)
+            raw_edges = getattr(self._store, "_edges", None)
+            node_cnt = len(raw_nodes) if raw_nodes is not None else -1
+            edge_cnt = len(raw_edges) if raw_edges is not None else -1
+            store_ver = getattr(self._store, "_mutation_version", 0)
+            cache_key = (
+                store_ver,
+                node_cnt,
+                edge_cnt,
+                tuple(target_regimes),
+                as_of_date,
+                scope_enum,
+            )
+            with lock:
+                cached = cache.get(cache_key)
+                if cached is not None:
+                    return cached.model_copy()
+
         active_nodes = self.filter_active_nodes_for_regimes(
             regimes=target_regimes,
             as_of_date=as_of_date,
@@ -617,17 +665,7 @@ class DeonticEnvelopeResolver:
                     continue
 
                 for constraint in node.deontic_constraints:
-                    scoped_match = filter_by_territorial_scope(
-                        [
-                            node.model_copy(
-                                update={
-                                    "territorial_scope": constraint.territorial_scope
-                                }
-                            )
-                        ],
-                        scope_enum,
-                    )
-                    if not scoped_match:
+                    if not _scope_matches(constraint.territorial_scope, scope_enum):
                         continue
 
                     dedup_key = (
@@ -798,7 +836,7 @@ class DeonticEnvelopeResolver:
         )
         envelope_hash = hashlib.sha256(digest_basis.encode("utf-8")).hexdigest()
 
-        return CompositeDeonticEnvelope(
+        result = CompositeDeonticEnvelope(
             as_of_date=as_of_date,
             territorial_scope=scope_enum,
             regimes_evaluated=target_regimes,
@@ -810,3 +848,10 @@ class DeonticEnvelopeResolver:
             inter_regime_conflicts=conflicts,
             envelope_hash=envelope_hash,
         )
+        if cache is not None and lock is not None and cache_key is not None:
+            with lock:
+                if len(cache) >= 256:
+                    cache.clear()
+                cache[cache_key] = result
+            return result.model_copy()
+        return result

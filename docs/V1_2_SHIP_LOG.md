@@ -46,3 +46,33 @@
 ### Verified Phase 2 Gates
 - **Lint & Types:** `ruff check`, `ruff format --check` (`151` files), and `mypy src tests evals` (`0` issues across `148` files).
 - **Zip Deal-Room & OOXML Suite ([test_zip_deal_room_and_pii_consistency.py](../tests/test_zip_deal_room_and_pii_consistency.py) + Deal-Room/OOXML/SARIF/UI suites):** `29 passed in 9.68s` verifying 4-instrument role classification, identical cross-document PII token mapping, tenant isolation (`403`/`404`), `../` zip traversal & `1`/`16`-doc rejection (`422`), offline `lexpack` signature verification (`verify_cli`), closed-loop `omnibus_addendum.docx` round-trip verification (`post_remediation_verified=True`), and CLI `deal-room packet.zip --format lexpack`.
+
+---
+
+## Phase 3 — Latency Hardening, Final Outside Judges & GitHub Ship
+
+### Prior Commits on Branch
+- **Phase 1 (`398aad4`):** SQLite WAL lock coordination (`BEGIN IMMEDIATE`), linearizable Ed25519 hash chain, compare-and-swap portfolio leases, thread-safe PII vault session restore, and tenant cache digest isolation.
+- **Phase 2 (`6f1ab92`):** Raw `.zip` Deal-Room ingestion, metadata-first role classification, deal-wide shared PII token consistency, signed `.lexpack.zip` bundles, `POST /api/v1/deal-room/upload-zip`, CLI `.zip` support, and Workbench `#dealRoomZipDropZone`.
+
+### Latency & Cache-Safety Hardening
+1. **Version-Keyed Store Cache & Inline Temporal Queries ([temporal_store.py](../src/lexgraph_lah/graph/temporal_store.py)):** Added `_mutation_version`, `_envelope_cache`, and `_cache_lock` (`threading.RLock`), invalidated via `_bump_mutation_version()` inside `upsert_node`, `repeal_node`, `add_edge`, and `link_translation`. Hoisted `_ensure_edge_indexes()` out of node/edge loops in `query_point_in_time` and `query_pending_commencement` with inline repeal-date and hop-level territorial checks.
+2. **Thread-Safe Deontic Envelope Memoization ([deontic_solver.py](../src/lexgraph_lah/graph/deontic_solver.py)):** Decorated `normalize_regime_key` and `_infer_regime_cached` with `@lru_cache(maxsize=512)`, added zero-copy `_scope_matches`, and added thread-safe per-store envelope memoization keyed by `(store_ver, node_cnt, edge_cnt, regimes, as_of_date, scope_enum)` (bounded to `256` entries, returning `model_copy()`).
+3. **Stateless Horizon Precomputation ([horizon_sweep.py](../src/lexgraph_lah/graph/horizon_sweep.py)):** Precomputed `cast.extract_numeric_sla_from_text` tuples once per clause before iterating statutory cutover snapshots while keeping total file length `< 200` lines (`test_horizon_sweep_loc_ceiling` passed). Warm `sweep_contract_horizon` `p50` dropped from `34.989 ms` isolated (`16.842 ms` under marathon suite load) to `2.993 ms`.
+
+### Final Outside Judge Results (Post-Final Edit)
+- **Static & Config Gates:**
+  - `uv run ruff check src tests evals scripts`: `All checks passed!`
+  - `uv run ruff format --check src tests evals scripts`: `151 files already formatted`
+  - `uv run mypy src tests evals`: `Success: no issues found in 148 source files`
+  - `uv run python scripts/verify_prod_config.py`: `PASS: Dockerfile, docker-compose.prod.yml, and .env.prod.example satisfy all hardening invariants.`
+  - `uv run pytest tests/test_docs_integrity.py -v`: `3 passed in 0.25s`
+- **Ablation Benchmark (`uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --ablation`, [BENCHMARK_REPORT.md](./BENCHMARK_REPORT.md)):**
+  - `full_system` (`100` scenarios x `5` trials = `500` runs + `18` oblique samples): `Determinism Consistency = 100.00%`, `Cross-Trial Verdict Stability = 100.00%`, `Verdict Accuracy = 100.00%`, `Verbatim Citation Grounding = 100.00%`, `Counterfactual Retry Recovery Rate = 100.00%`, `Citation Hallucinations Rejected = 5`, `Abstention Precision = 100.00%`, `Temporal Context Recall = 100.00%`, `Temporal Contamination Rate = 0.00%`, `Latency (p50 / p95) = 2.97 ms / 29.84 ms`, `Abstention ECE = 0.0072`, `Brier Score = 0.0001`, `Recall@5 = 1.0000`, `MRR = 1.0000`, `Mean Tokens = 171.8`, `Mean Cost = $0.000043 USD / RM 0.000190 MYR`.
+  - Ablation degradation confirmed: `no_temporal_filter` (`56.00%` acc / `65.00%` contam / `0.8718` MRR), `lexical_only_no_rrf` (`92.00%` acc / `0.3929` ECE / `0.1750` Brier), `no_deontic_lattice` (`93.00%` acc), `no_precedence_dag` (`91.00%` acc).
+- **Marathon Property & Regression Suite (`$env:HYPOTHESIS_PROFILE="marathon"; uv run pytest -q`):** `192 passed, 2 skipped in 263.89s (0:04:23)` (`2 skipped` in [test_live_backends_integration.py](../tests/test_live_backends_integration.py) where `LEXGRAPH_RUN_LIVE_DB_TESTS != "1"`).
+- **Visual Regression (`uv run --with playwright --with pillow python scripts/visual_regression.py`):** `LAYER A PASS: Zero console errors, zero overflow, zero purple/emojis, crisp radii & bounding boxes.` and `LAYER B PASS` across all 10 PNGs (`00`: `0.000015`, `01`: `0.000032`, `02`: `0.000000`, `03`: `0.000000`, `04`: `0.000145`, `05`: `0.000000`, `06`: `0.000000`, `07`: `0.000032`, `08`: `0.000000`, `09`: `0.000662`).
+- **Live Browser & E2E Verification:**
+  - Antigravity Browser Agent (`Model="flash"`) loaded `http://127.0.0.1:8777/` (HTTP 200, zero console/page errors), navigated to `#view-dealroom` (`#dealRoomZipDropZone` visible, `#dealRoomZipLexpackCheckbox` unchecked; screenshot `final_step_4.png`), and stopped at `setInputFiles('test_deal_packet.zip')` (`BLOCKED / UPLOAD_PERMISSION_DENIED`) because the user declined `browser_upload:http://127.0.0.1:8777:test_deal_packet.zip` with `"no"`.
+  - Headless Playwright E2E ([test_workbench_and_word_e2e.py](../tests/e2e/test_workbench_and_word_e2e.py)) exercised `#dealRoomZipFileInput` end-to-end against live uvicorn, verifying `#drDocCount === '4'`, `Verified 4 archive file(s)` status output, `.lexpack.zip` download, and zero console/page errors.
+- **Docs Synced:** [README.md](../README.md) and [CHANGELOG.md](../CHANGELOG.md) (`## [1.2.0] - 2026-12-03`).
