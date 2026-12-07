@@ -3183,6 +3183,7 @@ _SAFE_HARBOR_CLAUSE_LIBRARY: list[dict[str, Any]] = [
         "regime_ids": ("ACT_378", "ACT_53"),
         "citation": "Stamp Act 1949 [Act 378] SDSAS & Income Tax Act 1967 [Act 53] s. 82C",
         "title": "30-Day SDSAS Stamp Duty Allocation & Individual MyInvois >RM10k Covenant",
+        "concession_floor": {"label": "Floor: 30d SDSAS | RM10k MyInvois"},
         "clause_en": (
             "Parties shall file LHDN SDSAS stamp returns within 30 days of execution per Act 378 s. 52 "
             "(Principal ad valorem vs Subsidiary RM10 under s. 4(3)) and issue individual validated MyInvois "
@@ -3191,6 +3192,45 @@ _SAFE_HARBOR_CLAUSE_LIBRARY: list[dict[str, Any]] = [
         "clause_bm": (
             "Pihak-pihak hendaklah menyempurnakan taksiran sendiri duti setem SDSAS dalam tempoh 30 hari dan "
             "mengeluarkan e-invois MyInvois individu ber-UIN bagi transaksi atau fasa melebihi RM10,000."
+        ),
+    },
+    {
+        "clause_id": "SH-ACT777-BO-S60B-S60C",
+        "regime_id": "ACT_777_BO",
+        "regime_ids": ("ACT_777_BO", "ACT_777"),
+        "citation": "Companies Act 2016 [Act 777] Div. 8A ss. 60A-60D (Act A1701) & SSM PD 7/2021",
+        "title": "Beneficial Ownership 14-Day SSM e-BOS, 20% Natural-Person Disclosure & 7y Floor",
+        "concession_floor": {"label": "Floor: e-BOS <= 14d | BO >= 20% | Retain >= 7y"},
+        "clause_en": (
+            "Company and Guarantor warrant complete natural-person Beneficial Owner identification (>= 20% "
+            "shares/voting rights or effective control; no nominee shield) under Act 777 ss. 60A-60D, shall "
+            "update the Register of Beneficial Owners and lodge changes on SSM e-BOS within 14 days (with s. 54 "
+            "Act 388 holiday rollover), maintain BO records for at least 7 years, and comply with s. 60C notices."
+        ),
+        "clause_bm": (
+            "Syarikat dan Penjamin menjamin pendedahan Pemunya Benefisial individu sebenar (>= 20% saham/undi "
+            "atau kawalan berkesan; tiada perisai penama) di bawah Akta 777 ss. 60A-60D, mengemas kini Daftar "
+            "Pemunya Benefisial dan menyerah simpan SSM e-BOS dalam 14 hari, serta menyimpan rekod 7 tahun."
+        ),
+    },
+    {
+        "clause_id": "SH-CYBER2026-MYDIGITAL-CL61",
+        "regime_id": "CYBERCRIMES_BILL_2026",
+        "regime_ids": ("CYBERCRIMES_BILL_2026",),
+        "citation": "Cybercrimes Bill 2026 Cl. 10-12, 18-19 & Cl. 61 (Transitional; Act 563 repeal)",
+        "title": "MyDigital ID Non-Delegation & Clause 61 Transitional Cyber-Evidence Preservation",
+        "concession_floor": {
+            "label": "Advisory: 0 MyDigital ID sharing | Cl. 61 readiness"
+        },
+        "clause_en": (
+            "No Party shall delegate, share, or pool MyDigital ID credentials, biometrics, or signing "
+            "certificates contrary to Cybercrimes Bill 2026 Clauses 18-19. Parties maintain unauthorized-access "
+            "prevention and digital evidence preservation readiness across the Clause 61 Act 563 transition."
+        ),
+        "clause_bm": (
+            "Tiada Pihak boleh mewakilkan atau berkongsi kelayakan, biometrik atau sijil tandatangan MyDigital ID "
+            "yang bercanggah dengan Fasal 18-19 Rang Undang-Undang Jenayah Siber 2026 serta mengekalkan "
+            "kesiapsiagaan pemeliharaan bukti digital merentas peralihan Fasal 61 pemansuhan Akta 563."
         ),
     },
 ]

@@ -209,6 +209,7 @@
               </div>
               <span class="tp-badge ${st.css} mono">${st.label}</span>
             </div>
+            ${f.concession_headroom && f.concession_headroom.label ? `<span class="tp-headroom-badge ${f.concession_headroom.status === 'BREACHED' ? 'is-breach' : ''} mono">${esc(f.concession_headroom.label)}</span>` : ''}
             <div class="tp-card-rationale">${esc(rationaleText)}</div>
             <div class="tp-redline-box">
               <div class="tp-redline-label">Deterministic Statutory Remediation</div>
@@ -428,7 +429,10 @@
     if (!listEl) return;
     const regimeVal = filterEl ? filterEl.value : 'ALL';
     const visible = safeHarborClauses.filter(
-      c => regimeVal === 'ALL' || c.regime_id === regimeVal
+      c =>
+        regimeVal === 'ALL' ||
+        c.regime_id === regimeVal ||
+        (Array.isArray(c.regime_ids) && c.regime_ids.includes(regimeVal))
     );
     if (visible.length === 0) {
       listEl.innerHTML = '<div class="tp-empty-state"><div class="tp-empty-sub">No clauses match selected regime filter.</div></div>';
@@ -437,13 +441,17 @@
     listEl.innerHTML = visible
       .map(c => {
         const clauseBody = currentLang === 'bm' ? c.clause_bm : c.clause_en;
+        const floorBadge = c.concession_floor && c.concession_floor.label
+          ? `<span class="tp-headroom-badge mono">${esc(c.concession_floor.label)}</span>`
+          : '';
         return `
           <article class="tp-sh-card" data-sh-id="${esc(c.clause_id)}">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;">
               <span class="tp-badge tp-badge-accent mono">${esc(c.regime_id)}</span>
               <span class="tp-caption mono">${esc(c.citation)}</span>
             </div>
             <div class="tp-sh-title">${esc(c.title)}</div>
+            ${floorBadge}
             <div class="tp-sh-text">${esc(clauseBody)}</div>
             <button type="button" class="tp-btn tp-btn-primary tp-insert-sh-btn" data-sh-id="${esc(c.clause_id)}" onclick="tpInsertSafeHarbor('${esc(c.clause_id)}')">
               <span>Insert Tracked Clause</span>

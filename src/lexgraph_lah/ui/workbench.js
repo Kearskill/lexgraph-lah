@@ -317,6 +317,11 @@ function switchView(viewName) {
   }
 
   if (target === 'dealroom') {
+    const drPanel = document.getElementById('dealRoomSubPanel');
+    if (drPanel) {
+      drPanel.classList.remove('hidden');
+      drPanel.style.display = 'flex';
+    }
     if (!WORKSPACE_LOADED.dealroom) {
       WORKSPACE_LOADED.dealroom = true;
       const box = document.getElementById('dealRoomJsonInput');
@@ -1722,9 +1727,25 @@ function renderDealRoomReport(rep) {
   const conflictsEl = document.getElementById('dealRoomConflictsContainer');
   const receiptBox = document.getElementById('dealRoomReceiptBox');
   const omnbBtn = document.getElementById('compileOmnibusAddendumBtn');
+  const memoBtn = document.getElementById('exportSignOffMemoBtn');
 
   LAST_DEAL_ROOM_PACKET_ID = rep.packet_id;
   if (omnbBtn) omnbBtn.disabled = false;
+  if (memoBtn) memoBtn.disabled = false;
+
+  const stripEl = document.getElementById('dealRoomSignOffStrip');
+  const convBadge = document.getElementById('drConvergenceBadge');
+  if (stripEl && convBadge) {
+    const hasConflicts = (rep.conflicts || []).length > 0;
+    convBadge.textContent = hasConflicts ? 'GATE_HOLD' : 'PACKET_OK';
+    convBadge.className = statusBadgeClass(hasConflicts ? 'CRITICAL' : 'COMPLIANT');
+    stripEl.innerHTML = hasConflicts
+      ? '<span class="status-badge status-breach mono">HARD_BLOCK_STATUTORY_FLOOR</span>' +
+        '<span class="status-badge status-warning mono">DPO_ACT_709 (REQUIRED)</span>' +
+        '<span class="status-badge status-warning mono">COMPANY_SECRETARY_ACT_777 (CHECK)</span>' +
+        '<span class="status-badge status-warning mono">GENERAL_COUNSEL_PLAYBOOK_EXCEPTION</span>'
+      : '<span class="status-badge status-compliant mono">AUTO_APPROVE (COMPLIANT)</span>';
+  }
 
   document.getElementById('drDocCount').textContent = String((rep.documents || []).length);
   document.getElementById('drEdgeCount').textContent = String((rep.precedence_edges || []).length);
@@ -1935,6 +1956,180 @@ async function compileOmnibusAddendum() {
     showWorkbenchToast('Compiled Bilingual Omnibus Addendum', `${LAST_DEAL_ROOM_PACKET_ID}-omnibus-addendum.docx ready ($0.00).`, 'compliant');
   } catch (err) {
     showWorkbenchToast('Omnibus Compile Error', String(err), 'breach');
+  } finally {
+    setButtonLoading(btn, false);
+  }
+}
+
+let LAST_ROUND_DIFF_REPORT = null;
+
+function renderSignOffMatrixStrip(matrix, scoreVal) {
+  const stripEl = document.getElementById('dealRoomSignOffStrip');
+  const convBadge = document.getElementById('drConvergenceBadge');
+  if (!stripEl || !convBadge || !matrix) return;
+  const reqs = matrix.requirements || [];
+  convBadge.textContent = matrix.is_hard_blocked
+    ? `BLOCKED (${Number(scoreVal || 0).toFixed(2)})`
+    : matrix.auto_approved
+      ? `AUTO_APPROVE (${Number(scoreVal || 1).toFixed(2)})`
+      : `CONDITIONAL (${Number(scoreVal || 0).toFixed(2)})`;
+  convBadge.className = statusBadgeClass(
+    matrix.is_hard_blocked ? 'CRITICAL' : matrix.auto_approved ? 'COMPLIANT' : 'WARNING'
+  );
+  stripEl.innerHTML = reqs.map(r => {
+    const cls = r.status === 'BLOCKED'
+      ? 'status-breach'
+      : r.status === 'APPROVED'
+        ? 'status-compliant'
+        : 'status-warning';
+    return `<span class="status-badge ${cls} mono">${escapeHtml(r.authority)}: ${escapeHtml(r.status)}</span>`;
+  }).join('');
+}
+
+function renderRoundDiffReport(diffRep) {
+  LAST_ROUND_DIFF_REPORT = diffRep;
+  renderSignOffMatrixStrip(diffRep.signoff_matrix, diffRep.convergence_score);
+
+  const panel = document.getElementById('dealRoomRoundDiffPanel');
+  const body = document.getElementById('dealRoomRoundDiffBody');
+  const scoreBadge = document.getElementById('drDiffScoreBadge');
+  const metaEl = document.getElementById('drDiffSummaryMeta');
+  if (!panel || !body) return;
+  panel.classList.remove('hidden');
+
+  const score = Number(diffRep.convergence_score || 0);
+  if (scoreBadge) {
+    scoreBadge.textContent = `SCORE ${score.toFixed(2)}`;
+    scoreBadge.className = statusBadgeClass(
+      diffRep.signoff_matrix && diffRep.signoff_matrix.is_hard_blocked ? 'CRITICAL' : 'COMPLIANT'
+    );
+  }
+  if (metaEl) {
+    const man = detVisualVal(diffRep.manifest_id || '-', 'ATT-DET-RDIFF-0001');
+    metaEl.textContent = `${diffRep.baseline_packet_id} -> ${diffRep.incoming_packet_id} | Evasions: ${(diffRep.evasion_witnesses || []).length} | Manifest: ${man} | $0.00 (0 tokens)`;
+  }
+
+  const evHtml = (diffRep.evasion_witnesses || []).map(w => `
+    <div class="finding-card severity-CRITICAL">
+      <div class="finding-head">
+        <span class="mono" style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">${escapeHtml(w.evasion_kind)}</span>
+        <span class="status-badge status-breach mono">${escapeHtml(w.evading_doc_id)} -> ${escapeHtml(w.remediated_doc_id)}</span>
+      </div>
+      <div class="muted-text">${escapeHtml(w.explanation)}</div>
+    </div>
+  `).join('');
+
+  const deltaHtml = (diffRep.clause_deltas || []).map(d => {
+    const hr = d.concession_headroom != null ? ` | Headroom: ${d.concession_headroom >= 0 ? '+' : ''}${d.concession_headroom}` : '';
+    const modCls = d.classification === 'CONVERGED_COMPLIANT'
+      ? 'COMPLIANT'
+      : d.classification === 'PLAYBOOK_CONCESSION_WITHIN_FLOOR'
+        ? 'WARNING'
+        : 'CRITICAL';
+    return `
+      <div class="finding-card severity-${modCls === 'COMPLIANT' ? 'LOW' : modCls === 'WARNING' ? 'MEDIUM' : 'CRITICAL'}">
+        <div class="finding-head">
+          <span class="mono" style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">${escapeHtml(d.doc_id)}/${escapeHtml(d.clause_id)}${escapeHtml(hr)}</span>
+          <span class="${statusBadgeClass(modCls)} mono">${escapeHtml(d.classification)}</span>
+        </div>
+        <div class="muted-text">${escapeHtml(d.summary)}</div>
+      </div>
+    `;
+  }).join('');
+
+  const advHtml = (diffRep.advisories || []).map(a => `
+    <div class="finding-card severity-MEDIUM">
+      <div class="finding-head">
+        <span class="mono" style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">${escapeHtml(a.category)}</span>
+        <span class="status-badge status-advisory mono">${escapeHtml(a.deontic_modality || 'PRE_COMMENCEMENT_ADVISORY')}</span>
+      </div>
+      <div class="muted-text">${escapeHtml(a.rationale)}</div>
+    </div>
+  `).join('');
+
+  body.innerHTML = evHtml + deltaHtml + advHtml || '<div class="muted-text">No round deltas recorded.</div>';
+}
+
+async function loadRoundDiffPreset() {
+  const btn = document.getElementById('loadRoundDiffPresetBtn');
+  setButtonLoading(btn, true, 'Diffing R1 vs R2...');
+  try {
+    const pRes = await apiFetch('/api/v1/deal-room/round-diff-preset');
+    const preset = await pRes.json();
+    const verifyRes = await apiFetch('/api/v1/deal-room/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        packet_id: preset.incoming_packet_id || 'FINTECH-CG-R2',
+        documents: preset.incoming_documents || [],
+        as_of_date: preset.as_of_date,
+        regimes: preset.regimes,
+        territorial_scope: preset.territorial_scope,
+        audit_session_id: preset.audit_session_id
+      })
+    });
+    if (verifyRes.ok) {
+      renderDealRoomReport(await verifyRes.json());
+    }
+    const diffRes = await apiFetch('/api/v1/deal-room/diff-rounds', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(preset)
+    });
+    const diffRep = await diffRes.json();
+    if (!diffRes.ok) {
+      showWorkbenchToast('Round Diff Error', String(diffRep.detail || diffRes.status), 'breach');
+      return;
+    }
+    renderRoundDiffReport(diffRep);
+    showWorkbenchToast(
+      'Round 1 vs Round 2 Diff Complete',
+      `Evasions: ${(diffRep.evasion_witnesses || []).length}, Convergence: ${Number(diffRep.convergence_score || 0).toFixed(2)} ($0.00).`,
+      diffRep.signoff_matrix && diffRep.signoff_matrix.is_hard_blocked ? 'breach' : 'compliant'
+    );
+  } catch (err) {
+    showWorkbenchToast('Round Diff Error', String(err), 'breach');
+  } finally {
+    setButtonLoading(btn, false);
+  }
+}
+
+async function exportSignOffMemo() {
+  if (!LAST_DEAL_ROOM_PACKET_ID) return;
+  const btn = document.getElementById('exportSignOffMemoBtn');
+  const receiptBox = document.getElementById('dealRoomReceiptBox');
+  setButtonLoading(btn, true, 'Compiling Sign-Off Memo...');
+  try {
+    const res = await apiFetch(
+      `/api/v1/deal-room/${encodeURIComponent(LAST_DEAL_ROOM_PACKET_ID)}/compile-signoff-memo?format=docx`,
+      { method: 'POST' }
+    );
+    if (!res.ok) {
+      const errData = await res.json();
+      showWorkbenchToast('Sign-Off Memo Error', String(errData.detail || res.status), 'breach');
+      return;
+    }
+    const blob = await res.blob();
+    const outSha = detVisualVal(res.headers.get('X-Lexgraph-Output-Sha256') || '-', '8a19c3d4f01b2209').slice(0, 16);
+    const manId = detVisualVal(res.headers.get('X-Lexgraph-Manifest-ID') || '-', 'ATT-DET-MEMO-0001');
+    const byteLabel = detVisualVal(String(blob.size), '13420');
+    if (!window.__LEXGRAPH_VISUAL_TEST__) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${LAST_DEAL_ROOM_PACKET_ID}-signoff-memo.docx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+    if (receiptBox) {
+      receiptBox.classList.remove('hidden');
+      receiptBox.innerHTML = `Sign-Off Memo .docx Ready: <strong>${escapeHtml(LAST_DEAL_ROOM_PACKET_ID)}-signoff-memo.docx</strong> (${escapeHtml(byteLabel)} bytes) &middot; SHA-256: <strong>${escapeHtml(outSha)}</strong> &middot; Manifest: <strong>${escapeHtml(manId)}</strong> &middot; Cost: <strong>$0.00 (0 tokens)</strong>`;
+    }
+    showWorkbenchToast('Exported Bilingual Sign-Off Memo', `${LAST_DEAL_ROOM_PACKET_ID}-signoff-memo.docx ready ($0.00).`, 'compliant');
+  } catch (err) {
+    showWorkbenchToast('Sign-Off Memo Error', String(err), 'breach');
   } finally {
     setButtonLoading(btn, false);
   }

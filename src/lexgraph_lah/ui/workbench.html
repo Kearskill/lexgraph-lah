@@ -31,7 +31,7 @@
           </svg>
         </span>
         <span class="brand-wordmark">lexgraph-lah</span>
-        <span class="brand-env">v1.0.0 &middot; MY</span>
+        <span class="brand-env">v1.3.0 &middot; MY</span>
       </div>
 
       <div class="topbar-controls">
@@ -207,6 +207,20 @@
                 <span>Insolv. Act 877</span>
               </span>
               <span class="mono caption-text">RM200k</span>
+            </button>
+            <button type="button" data-regime="ACT_777_BO" onclick="toggleRegime('ACT_777_BO')" class="regime-chip">
+              <span class="regime-chip-left">
+                <span class="regime-check-box" aria-hidden="true"></span>
+                <span>BO Act 777</span>
+              </span>
+              <span class="mono caption-text">e-BOS 14d</span>
+            </button>
+            <button type="button" data-regime="CYBERCRIMES_BILL_2026" onclick="toggleRegime('CYBERCRIMES_BILL_2026')" class="regime-chip">
+              <span class="regime-chip-left">
+                <span class="regime-check-box" aria-hidden="true"></span>
+                <span>Cyber 2026</span>
+              </span>
+              <span class="status-badge status-advisory">PRE</span>
             </button>
             <button type="button" data-regime="MOSTI_AIGE" onclick="toggleRegime('MOSTI_AIGE')" class="regime-chip">
               <span class="regime-chip-left">
@@ -629,8 +643,10 @@
             <div class="btn-toolbar">
               <button id="loadSampleDealRoomBtn" type="button" class="btn btn-secondary btn-sm" onclick="loadSampleDealRoomPacket('cloud4')">Load 4-Doc Cloud Packet</button>
               <button id="loadFintech5DealRoomBtn" type="button" class="btn btn-secondary btn-sm" onclick="loadSampleDealRoomPacket('fintech5')">Load 5-Doc FinTech Packet</button>
+              <button id="loadRoundDiffPresetBtn" type="button" class="btn btn-secondary btn-sm" onclick="loadRoundDiffPreset()">Round 1 vs Round 2 Diff</button>
               <button id="runDealRoomVerifyBtn" type="button" class="btn btn-primary btn-sm" onclick="runDealRoomVerification()">Verify Deal-Room Coherence</button>
               <button id="compileOmnibusAddendumBtn" type="button" class="btn btn-secondary btn-sm" onclick="compileOmnibusAddendum()" disabled>Compile Bilingual Omnibus .docx</button>
+              <button id="exportSignOffMemoBtn" type="button" class="btn btn-secondary btn-sm" onclick="exportSignOffMemo()" disabled>Export Sign-Off Memo .docx</button>
             </div>
           </div>
 
@@ -640,6 +656,34 @@
               <div class="kpi-card"><div class="kpi-label">Precedence / Flow-Down</div><div id="drEdgeCount" class="kpi-value">0</div></div>
               <div class="kpi-card"><div class="kpi-label">Cross-Doc Conflicts</div><div id="drConflictCount" class="kpi-value">0</div></div>
               <div class="kpi-card"><div class="kpi-label">Packet Overall Risk</div><div id="drOverallRisk" class="kpi-value">READY</div></div>
+            </div>
+
+            <div class="panel" id="dealRoomSignOffPanel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Sign-Off Authority Gate</h2>
+                  <p class="panel-sub">Mandatory Malaysian statutory floor gates vs playbook &amp; pre-commencement advisories (DPO &middot; CISO &middot; BNM &middot; CoSec &middot; GC).</p>
+                </div>
+                <span id="drConvergenceBadge" class="status-badge status-neutral">READY</span>
+              </div>
+              <div id="dealRoomSignOffStrip" class="btn-toolbar">
+                <span class="status-badge status-neutral">DPO (Act 709)</span>
+                <span class="status-badge status-neutral">CISO (Act 854)</span>
+                <span class="status-badge status-neutral">BNM RMiT</span>
+                <span class="status-badge status-neutral">CoSec (Act 777)</span>
+                <span class="status-badge status-neutral">General Counsel</span>
+              </div>
+            </div>
+
+            <div class="panel hidden" id="dealRoomRoundDiffPanel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Round-over-Round Convergence &amp; Evasion Diff</h2>
+                  <p id="drDiffSummaryMeta" class="panel-sub">Zero-token cross-document evasion critic &amp; numeric concession headroom.</p>
+                </div>
+                <span id="drDiffScoreBadge" class="status-badge status-neutral">0.00</span>
+              </div>
+              <div id="dealRoomRoundDiffBody" style="display:flex;flex-direction:column;gap:var(--space-3);"></div>
             </div>
 
             <div class="panel" id="dealRoomGraphPanel">
