@@ -264,7 +264,7 @@ async def test_deal_room_rest_json_multipart_and_mcp_tool_16(
         )
         assert r_list.status_code == 200
         tools = r_list.json()["result"]["tools"]
-        assert len(tools) == 18
+        assert len(tools) == 20
         assert "verify_deal_room_coherence" in {t["name"] for t in tools}
 
         # 7. MCP tools/call executes verify_deal_room_coherence cleanly at 0 tokens

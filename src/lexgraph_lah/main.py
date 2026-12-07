@@ -146,6 +146,7 @@ def main(argv: list[str] | None = None) -> None:
     if cli_args and cli_args[0] in {
         "audit",
         "deal-room",
+        "diff-rounds",
         "diff-statute",
         "horizon",
         "regulatory-pack",

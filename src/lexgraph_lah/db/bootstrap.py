@@ -164,12 +164,17 @@ POSTGRES_BOOTSTRAP_STATEMENTS: tuple[str, ...] = (
         is_coherent BOOLEAN NOT NULL,
         document_count INTEGER NOT NULL,
         conflict_count INTEGER NOT NULL,
+        round_number INTEGER NOT NULL DEFAULT 1,
+        previous_packet_id TEXT,
         updated_at TEXT NOT NULL,
         payload_json TEXT NOT NULL,
         PRIMARY KEY (tenant_id, packet_id)
     )
     """,
+    "ALTER TABLE deal_room_packets ADD COLUMN IF NOT EXISTS round_number INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE deal_room_packets ADD COLUMN IF NOT EXISTS previous_packet_id TEXT",
     "CREATE INDEX IF NOT EXISTS idx_deal_room_tenant_updated ON deal_room_packets (tenant_id, updated_at)",
+    "CREATE INDEX IF NOT EXISTS idx_deal_room_tenant_prev ON deal_room_packets (tenant_id, previous_packet_id)",
 )
 
 

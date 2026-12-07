@@ -51,6 +51,7 @@ PUBLIC_EXEMPT_GET_PATHS: set[str] = {
     "/word-addin/manifest.xml",
     "/word-addin/taskpane",
     "/word-addin/simulator",
+    "/word-addin/safe-harbor-clauses",
     "/api/v1/word-addin/safe-harbor-clauses",
 }
 
@@ -421,6 +422,11 @@ def get_request_tenant_id(request: Any = None) -> str:
             if hdr and hdr.strip():
                 return hdr.strip()
     return "default-tenant"
+
+
+def get_current_tenant_context() -> TenantAuthContext | None:
+    """Returns the current ASGI request's verified TenantAuthContext, if any."""
+    return _CURRENT_TENANT_CTX.get()
 
 
 def _normalize_path(path: str) -> str:

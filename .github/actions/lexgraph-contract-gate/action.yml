@@ -1,14 +1,23 @@
 name: "LexGraph-Lah Contract-as-Code Gate"
-description: "Offline, deterministic ($0.00 USD / 0 LLM tokens) Malaysian legal compliance, SARIF 2.1.0, and Deal-Room Coherence CI gate."
+description: "Offline, deterministic ($0.00 USD / 0 LLM tokens) Malaysian legal compliance, SARIF 2.1.0, Deal-Room Coherence, and Multi-Round Evasion CI gate."
 
 inputs:
   paths:
     description: "Space-separated contract files or directory to audit"
-    required: true
+    required: false
+    default: "."
   mode:
-    description: "CLI subcommand mode: audit | deal-room"
+    description: "CLI subcommand mode: audit | deal-room | diff-rounds"
     required: false
     default: "audit"
+  baseline:
+    description: "Round t-1 dir, .zip, or .docx (for mode=diff-rounds)"
+    required: false
+    default: ""
+  incoming:
+    description: "Round t dir, .zip, or .docx (for mode=diff-rounds)"
+    required: false
+    default: ""
   as-of:
     description: "Point-in-time statutory evaluation date (YYYY-MM-DD)"
     required: false
@@ -22,9 +31,13 @@ inputs:
     required: false
     default: ""
   fail-on:
-    description: "Failure gate threshold: BREACH | WARNING | NONE"
+    description: "Failure gate threshold (audit/deal-room: BREACH|WARNING|NONE; diff-rounds: delta classes)"
     required: false
     default: "BREACH"
+  fail-on-evasion:
+    description: "Fail CI gate when CROSS_DOCUMENT_EVASION is detected (mode=diff-rounds)"
+    required: false
+    default: "false"
   baseline-sarif:
     description: "Optional baseline .sarif file to suppress pre-existing findings"
     required: false
@@ -59,36 +72,74 @@ runs:
     - name: Run LexGraph-Lah Contract Gate (SARIF 2.1.0)
       id: gate
       shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_INCOMING: ${{ inputs.incoming }}
+        INPUT_AS_OF: ${{ inputs.as-of }}
+        INPUT_TERRITORY: ${{ inputs.territory }}
+        INPUT_REGIMES: ${{ inputs.regimes }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_FAIL_EVASION: ${{ inputs.fail-on-evasion }}
+        INPUT_BASELINE_SARIF: ${{ inputs.baseline-sarif }}
+        INPUT_SARIF_OUT: ${{ inputs.sarif-output }}
+        INPUT_JUNIT_OUT: ${{ inputs.junit-output }}
       run: |
         set +e
-        CMD=(uv run lexgraph-lah "${{ inputs.mode }}" "${{ inputs.paths }}"
-             --as-of "${{ inputs.as-of }}"
-             --territory "${{ inputs.territory }}"
-             --fail-on "${{ inputs.fail-on }}"
-             --format sarif
-             --output "${{ inputs.sarif-output }}")
-        if [ -n "${{ inputs.regimes }}" ]; then
-          CMD+=(--regimes "${{ inputs.regimes }}")
+        if [ "$INPUT_MODE" = "diff-rounds" ]; then
+          CMD=(uv run lexgraph-lah diff-rounds
+               --baseline "$INPUT_BASELINE"
+               --incoming "$INPUT_INCOMING"
+               --as-of "$INPUT_AS_OF"
+               --territory "$INPUT_TERRITORY"
+               --fail-on "$INPUT_FAIL_ON"
+               --format sarif
+               --output "$INPUT_SARIF_OUT")
+          if [ "$INPUT_FAIL_EVASION" = "true" ]; then
+            CMD+=(--fail-on-evasion)
+          fi
+        else
+          CMD=(uv run lexgraph-lah "$INPUT_MODE" "$INPUT_PATHS"
+               --as-of "$INPUT_AS_OF"
+               --territory "$INPUT_TERRITORY"
+               --fail-on "$INPUT_FAIL_ON"
+               --format sarif
+               --output "$INPUT_SARIF_OUT")
+          if [ -n "$INPUT_BASELINE_SARIF" ]; then
+            CMD+=(--baseline-sarif "$INPUT_BASELINE_SARIF")
+          fi
         fi
-        if [ -n "${{ inputs.baseline-sarif }}" ]; then
-          CMD+=(--baseline-sarif "${{ inputs.baseline-sarif }}")
+        if [ -n "$INPUT_REGIMES" ]; then
+          CMD+=(--regimes "$INPUT_REGIMES")
         fi
         "${CMD[@]}"
         GATE_EXIT=$?
         echo "exit_code=${GATE_EXIT}" >> "$GITHUB_OUTPUT"
 
-        if [ -n "${{ inputs.junit-output }}" ]; then
-          JCMD=(uv run lexgraph-lah "${{ inputs.mode }}" "${{ inputs.paths }}"
-                --as-of "${{ inputs.as-of }}"
-                --territory "${{ inputs.territory }}"
-                --fail-on NONE
-                --format junit
-                --output "${{ inputs.junit-output }}")
-          if [ -n "${{ inputs.regimes }}" ]; then
-            JCMD+=(--regimes "${{ inputs.regimes }}")
+        if [ -n "$INPUT_JUNIT_OUT" ]; then
+          if [ "$INPUT_MODE" = "diff-rounds" ]; then
+            JCMD=(uv run lexgraph-lah diff-rounds
+                  --baseline "$INPUT_BASELINE"
+                  --incoming "$INPUT_INCOMING"
+                  --as-of "$INPUT_AS_OF"
+                  --territory "$INPUT_TERRITORY"
+                  --fail-on NONE
+                  --format junit
+                  --output "$INPUT_JUNIT_OUT")
+          else
+            JCMD=(uv run lexgraph-lah "$INPUT_MODE" "$INPUT_PATHS"
+                  --as-of "$INPUT_AS_OF"
+                  --territory "$INPUT_TERRITORY"
+                  --fail-on NONE
+                  --format junit
+                  --output "$INPUT_JUNIT_OUT")
+            if [ -n "$INPUT_BASELINE_SARIF" ]; then
+              JCMD+=(--baseline-sarif "$INPUT_BASELINE_SARIF")
+            fi
           fi
-          if [ -n "${{ inputs.baseline-sarif }}" ]; then
-            JCMD+=(--baseline-sarif "${{ inputs.baseline-sarif }}")
+          if [ -n "$INPUT_REGIMES" ]; then
+            JCMD+=(--regimes "$INPUT_REGIMES")
           fi
           "${JCMD[@]}"
         fi

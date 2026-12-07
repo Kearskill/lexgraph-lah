@@ -232,10 +232,12 @@ async def test_omnibus_rest_endpoint_tenant_rehydration_and_mcp_tools_18(
         )
         assert r_list.status_code == 200
         tool_names = {t["name"] for t in r_list.json()["result"]["tools"]}
-        assert len(tool_names) == 18
+        assert len(tool_names) == 20
         assert {
             "compile_deal_room_omnibus_addendum",
             "compile_regulatory_filing_pack",
+            "diff_deal_room_rounds",
+            "resolve_signoff_matrix",
         } <= tool_names
 
         r_omnb = await client.post(

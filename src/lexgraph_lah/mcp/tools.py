@@ -9,6 +9,7 @@ from lexgraph_lah.compliance.deal_room_verifier import verify_deal_room_coherenc
 from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
 from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.compliance.sla_cascade import compile_incident_playbook
+from lexgraph_lah.deal_room.round_diff_snapshots import build_clause_snapshots
 from lexgraph_lah.deal_room.store import default_deal_room_store
 from lexgraph_lah.drafting.omnibus_addendum import compile_omnibus_addendum
 from lexgraph_lah.graph.bilingual_critic import audit_bilingual_divergence
@@ -21,6 +22,11 @@ from lexgraph_lah.graph.portfolio_scanner import scan_portfolio_blast_radius
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.hitl.review_store import default_hitl_review_ledger
 from lexgraph_lah.ingestion.contract_ast import build_contract_ast
+from lexgraph_lah.mcp.round_diff_tools import (
+    ROUND_DIFF_MCP_TOOL_DEFINITIONS,
+    dispatch_round_diff_mcp_tool,
+    resolve_mcp_tenant,
+)
 from lexgraph_lah.middleware.pii_scrubber import (
     default_pii_session_store,
     scrub_malaysian_pii,
@@ -563,6 +569,7 @@ MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["discovery_timestamp"],
         },
     },
+    *ROUND_DIFF_MCP_TOOL_DEFINITIONS,
 ]
 
 _SEVERITY_RANK: dict[RiskSeverity, int] = {
@@ -882,10 +889,30 @@ def _dispatch_sync_only(
             k: v for k, v in arguments.items() if k != "tenant_id" and v is not None
         }
         deal_req = DealRoomVerifyRequest.model_validate(req_dict)
-        tenant = str(arguments.get("tenant_id") or "default-tenant")
-        coherence_report = verify_deal_room_coherence(deal_req, tenant_id=tenant)
+        tenant = resolve_mcp_tenant(arguments)
+        eff_round = int(deal_req.round_number or 1)
+        prev_pid = deal_req.previous_packet_id
+        if prev_pid:
+            parent = default_deal_room_store.get_packet(prev_pid, tenant_id=tenant)
+            if parent is None:
+                raise ValueError(
+                    f"Previous packet '{prev_pid}' not found for tenant '{tenant}'."
+                )
+            eff_round = max(eff_round, parent.round_number + 1)
+            deal_req.audit_session_id = (
+                deal_req.audit_session_id or parent.audit_session_id
+            )
+        analyzed_docs: list[Any] = []
+        coherence_report = verify_deal_room_coherence(
+            deal_req, tenant_id=tenant, out_analyzed=analyzed_docs
+        )
         default_deal_room_store.save_packet(
-            tenant_id=tenant, request=deal_req, report=coherence_report
+            tenant_id=tenant,
+            request=deal_req,
+            report=coherence_report,
+            round_number=eff_round,
+            previous_packet_id=prev_pid,
+            clause_snapshots=build_clause_snapshots(analyzed_docs),
         )
         return coherence_report.model_dump(mode="json")
 
@@ -945,7 +972,7 @@ def _dispatch_sync_only(
             payload["artifact_base64"] = base64.b64encode(artifact).decode("ascii")
         return payload
 
-    return None
+    return dispatch_round_diff_mcp_tool(tool_name, arguments)
 
 
 async def dispatch_mcp_tool_async(

@@ -21,6 +21,7 @@ from lexgraph_lah.cli.audit_cli import (
     _to_sarif_uri,
 )
 from lexgraph_lah.cli.audit_cli import main as audit_main
+from lexgraph_lah.cli.diff_rounds_cli import run_diff_rounds_cli
 from lexgraph_lah.cli.junit import build_junit_xml
 from lexgraph_lah.cli.sarif import (
     CLIAuditFinding,
@@ -619,6 +620,7 @@ def run_horizon_cli(argv: list[str] | None = None) -> int:
 SUBCOMMAND_HANDLERS: dict[str, Any] = {
     "audit": audit_main,
     "deal-room": run_deal_room_cli,
+    "diff-rounds": run_diff_rounds_cli,
     "diff-statute": run_diff_statute_cli,
     "horizon": run_horizon_cli,
     "regulatory-pack": run_regulatory_pack_cli,

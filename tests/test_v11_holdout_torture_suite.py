@@ -138,14 +138,14 @@ async def test_enterprise_rbac_tenant_isolation_mcp_and_offline_lexpack_cli(
             )
         ).status_code == 403
 
-        # 3. MCP tools/list preserves exact 18 tools
+        # 3. MCP tools/list preserves exact 20 tools
         r_tools = await client.post(
             "/mcp",
             headers={"X-API-Key": viewer_key},
             json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
         )
         assert r_tools.status_code == 200
-        assert len(r_tools.json()["result"]["tools"]) == 18
+        assert len(r_tools.json()["result"]["tools"]) == 20
 
         # 4. Cross-tenant X-Tenant-ID spoofing rejected
         assert (

@@ -18,6 +18,7 @@ from lexgraph_lah.drafting.ooxml_verifier import (
     verify_rpr_preservation,
 )
 from lexgraph_lah.drafting.regulatory_dossier import build_regulatory_dossier_docx
+from lexgraph_lah.drafting.signoff_memo import compile_signoff_memo
 
 __all__ = [
     "REQUIRED_OOXML_PARTS",
@@ -26,6 +27,7 @@ __all__ = [
     "build_regulatory_dossier_docx",
     "compile_deal_room_lexpack",
     "compile_omnibus_addendum",
+    "compile_signoff_memo",
     "extract_docx_cross_ref_issues",
     "validate_ooxml_package",
     "verify_counter_docx_roundtrip",

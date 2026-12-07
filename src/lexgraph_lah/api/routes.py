@@ -23,6 +23,12 @@ from fastapi.responses import (
 from pydantic import BaseModel, Field, ValidationError
 
 from lexgraph_lah.agents.graph import _DEFAULT_TEMPORAL_STORE, build_compliance_graph
+from lexgraph_lah.api.round_diff_routes import (
+    handle_compile_signoff_memo,
+    handle_diff_rounds,
+    handle_packet_history,
+    resolve_parent_round,
+)
 from lexgraph_lah.attestation.bundle import build_lexpack_bundle
 from lexgraph_lah.compliance.clause_cache import (
     compute_clause_ast_digest,
@@ -40,7 +46,18 @@ from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
 from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.compliance.sla_cascade import compile_incident_playbook
 from lexgraph_lah.config import settings
+from lexgraph_lah.deal_room.concession_margins import (
+    compute_clause_concession_headroom,
+)
 from lexgraph_lah.deal_room.ingestor import extract_deal_room_docs_from_zip
+from lexgraph_lah.deal_room.round_diff_models import (
+    DealRoomRoundDiffReport,
+    DealRoomRoundDiffRequest,
+)
+from lexgraph_lah.deal_room.round_diff_presets import (
+    get_fintech_corguar_round_diff_preset,
+)
+from lexgraph_lah.deal_room.round_diff_snapshots import build_clause_snapshots
 from lexgraph_lah.deal_room.store import default_deal_room_store
 from lexgraph_lah.drafting.omnibus_addendum import (
     compile_deal_room_lexpack,
@@ -547,6 +564,21 @@ def _finalize_audit_response(
     )
     ast_dict = final_state.get("contract_ast")
     contract_ast = ContractASTGraph(**ast_dict) if isinstance(ast_dict, dict) else None
+    if contract_ast is not None and deontic_envelope is not None:
+        m_map = {cn.clause_id: cn.extracted_metrics for cn in contract_ast.clauses}
+        enriched_clauses: list[ClauseAudit] = []
+        for c in clauses:
+            if c.concession_headroom is None and c.clause_id in m_map:
+                hr = compute_clause_concession_headroom(
+                    metrics=m_map[c.clause_id], envelope=deontic_envelope
+                )
+                if hr is not None:
+                    enriched_clauses.append(
+                        c.model_copy(update={"concession_headroom": hr})
+                    )
+                    continue
+            enriched_clauses.append(c)
+        clauses = enriched_clauses
     sec_report_dict = final_state.get("security_report")
     security_report = (
         DocumentSecurityReport(**sec_report_dict)
@@ -2156,6 +2188,14 @@ async def api_v1_deal_room_sample_packet(
     return get_sample_deal_room_packet()
 
 
+@router.get(
+    "/api/v1/deal-room/round-diff-preset", response_model=DealRoomRoundDiffRequest
+)
+async def api_v1_deal_room_round_diff_preset() -> DealRoomRoundDiffRequest:
+    """Returns the zero-token FinTech/Corporate Guarantee Round 1 vs Round 2 preset."""
+    return get_fintech_corguar_round_diff_preset()
+
+
 @router.get("/api/v1/deal-room", response_model=DealRoomPacketListResponse)
 async def api_v1_deal_room_list(
     request: Request,
@@ -2166,6 +2206,16 @@ async def api_v1_deal_room_list(
     tenant_id = get_request_tenant_id(request)
     return default_deal_room_store.list_packets(
         tenant_id=tenant_id, limit=limit, offset=offset
+    )
+
+
+@router.get("/api/v1/deal-room/{packet_id}/history")
+async def api_v1_deal_room_history(packet_id: str, request: Request) -> dict[str, Any]:
+    """Returns chronological multi-round packet lineage isolated to caller `tenant_id`."""
+    return handle_packet_history(
+        packet_id,
+        tenant_id=get_request_tenant_id(request),
+        deal_store=default_deal_room_store,
     )
 
 
@@ -2246,6 +2296,11 @@ async def api_v1_deal_room_verify(request: Request) -> DealRoomCoherenceReport:
                     or TerritorialScope.ALL_MALAYSIA.value
                 ),
                 audit_session_id=fields.get("audit_session_id"),
+                round_number=int(fields["round_number"])
+                if fields.get("round_number", "").strip()
+                else 1,
+                previous_packet_id=(fields.get("previous_packet_id") or "").strip()
+                or None,
             )
         except (ValidationError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -2256,21 +2311,81 @@ async def api_v1_deal_room_verify(request: Request) -> DealRoomCoherenceReport:
         except (ValidationError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    eff_round, prev_pid = resolve_parent_round(
+        previous_packet_id=req_model.previous_packet_id,
+        round_number=req_model.round_number,
+        req_model=req_model,
+        tenant_id=tenant_id,
+        deal_store=default_deal_room_store,
+    )
     try:
+        analyzed_docs: list[Any] = []
         report = verify_deal_room_coherence(
             req_model,
             tenant_id=tenant_id,
             store=_DEFAULT_TEMPORAL_STORE,
             ledger=default_attestation_ledger,
+            out_analyzed=analyzed_docs,
         )
         default_deal_room_store.save_packet(
             tenant_id=tenant_id,
             request=req_model,
             report=report,
+            round_number=eff_round,
+            previous_packet_id=prev_pid,
+            clause_snapshots=build_clause_snapshots(analyzed_docs),
         )
         return report
     except (ZipBombError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/api/v1/deal-room/diff-rounds", response_model=DealRoomRoundDiffReport)
+async def api_v1_deal_room_diff_rounds(request: Request) -> DealRoomRoundDiffReport:
+    """Zero-token multi-round convergence, evasion & sign-off gate diff endpoint."""
+    return await handle_diff_rounds(
+        request,
+        tenant_id=get_request_tenant_id(request),
+        temporal_store=_DEFAULT_TEMPORAL_STORE,
+        ledger=default_attestation_ledger,
+        pii_store=default_pii_session_store,
+        deal_store=default_deal_room_store,
+        playbook_store=default_precedent_playbook_store,
+    )
+
+
+@router.post("/api/v1/deal-room/{packet_id}/compile-signoff-memo", response_model=None)
+async def api_v1_deal_room_compile_signoff_memo(
+    packet_id: str,
+    request: Request,
+    format: Annotated[
+        Literal["json", "docx", "lexpack"],
+        Query(description="Output format: json | docx | lexpack"),
+    ] = "json",
+    rehydrate_pii: Annotated[
+        bool,
+        Query(description="Rehydrate tenant-scoped PII tokens"),
+    ] = False,
+    baseline_packet_id: Annotated[
+        str | None,
+        Query(
+            description="Optional baseline packet_id for diff-enriched sign-off memo"
+        ),
+    ] = None,
+) -> Any:
+    """Generates deterministic EN/BM Sign-Off Gate Memorandum (`json | docx | lexpack`)."""
+    return handle_compile_signoff_memo(
+        packet_id,
+        tenant_id=get_request_tenant_id(request),
+        output_format=format,
+        rehydrate_pii=rehydrate_pii,
+        baseline_packet_id=baseline_packet_id,
+        temporal_store=_DEFAULT_TEMPORAL_STORE,
+        ledger=default_attestation_ledger,
+        pii_store=default_pii_session_store,
+        deal_store=default_deal_room_store,
+        playbook_store=default_precedent_playbook_store,
+    )
 
 
 @router.post("/api/v1/deal-room/{packet_id}/compile-omnibus-addendum")
@@ -2426,18 +2541,34 @@ async def api_v1_deal_room_upload_zip(
                 or TerritorialScope.ALL_MALAYSIA.value
             ),
             audit_session_id=(fields.get("audit_session_id") or "").strip() or None,
+            round_number=int(fields["round_number"].strip())
+            if fields.get("round_number", "").strip()
+            else 1,
+            previous_packet_id=(fields.get("previous_packet_id") or "").strip() or None,
         )
+        eff_round, prev_pid = resolve_parent_round(
+            previous_packet_id=req_model.previous_packet_id,
+            round_number=req_model.round_number,
+            req_model=req_model,
+            tenant_id=tenant_id,
+            deal_store=default_deal_room_store,
+        )
+        analyzed_docs: list[Any] = []
         report = verify_deal_room_coherence(
             req_model,
             tenant_id=tenant_id,
             store=_DEFAULT_TEMPORAL_STORE,
             ledger=default_attestation_ledger,
             pii_store=default_pii_session_store,
+            out_analyzed=analyzed_docs,
         )
         record = default_deal_room_store.save_packet(
             tenant_id=tenant_id,
             request=req_model,
             report=report,
+            round_number=eff_round,
+            previous_packet_id=prev_pid,
+            clause_snapshots=build_clause_snapshots(analyzed_docs),
         )
     except (ZipBombError, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -2921,7 +3052,7 @@ async def get_word_addin_simulator(
     return HTMLResponse(content=html_body)
 
 
-_SAFE_HARBOR_CLAUSE_LIBRARY: list[dict[str, str]] = [
+_SAFE_HARBOR_CLAUSE_LIBRARY: list[dict[str, Any]] = [
     {
         "clause_id": "SH-PDPA-S9-S12B",
         "regime_id": "ACT_709",
@@ -3049,6 +3180,7 @@ _SAFE_HARBOR_CLAUSE_LIBRARY: list[dict[str, str]] = [
     {
         "clause_id": "SH-FISCAL-378-53",
         "regime_id": "ACT_378",
+        "regime_ids": ("ACT_378", "ACT_53"),
         "citation": "Stamp Act 1949 [Act 378] SDSAS & Income Tax Act 1967 [Act 53] s. 82C",
         "title": "30-Day SDSAS Stamp Duty Allocation & Individual MyInvois >RM10k Covenant",
         "clause_en": (
@@ -3064,6 +3196,7 @@ _SAFE_HARBOR_CLAUSE_LIBRARY: list[dict[str, str]] = [
 ]
 
 
+@router.get("/word-addin/safe-harbor-clauses")
 @router.get("/api/v1/word-addin/safe-harbor-clauses")
 async def get_word_addin_safe_harbor_clauses(
     regime: str | None = Query(default=None),
@@ -3073,7 +3206,11 @@ async def get_word_addin_safe_harbor_clauses(
     items = list(_SAFE_HARBOR_CLAUSE_LIBRARY)
     if regime and regime.strip().upper() not in {"", "ALL"}:
         target_reg = normalize_regime_key(regime)
-        items = [c for c in items if c["regime_id"] == target_reg]
+        items = [
+            c
+            for c in items
+            if c["regime_id"] == target_reg or target_reg in c.get("regime_ids", ())
+        ]
     if q and q.strip():
         needle = q.strip().lower()
         items = [

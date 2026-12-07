@@ -2,7 +2,7 @@
 Native JSON-RPC 2.0 MCP Server (Streamable HTTP `POST /mcp` & `--stdio` CLI).
 
 Implements standard MCP JSON-RPC 2.0 methods (`initialize`, `notifications/initialized`,
-`ping`, `tools/list`, `tools/call`) wrapping all 11 deterministic and agentic tools
+`ping`, `tools/list`, `tools/call`) wrapping all 20 deterministic and agentic tools
 in `mcp/tools.py`.
 """
 
@@ -113,6 +113,8 @@ async def handle_jsonrpc_message(payload: Any) -> dict[str, Any] | None:
 
         try:
             tool_output = await dispatch_mcp_tool_async(tool_name, arguments)
+        except PermissionError as exc:
+            return _jsonrpc_error(req_id, -32003, str(exc))
         except (KeyError, ValueError, ValidationError) as exc:
             return _jsonrpc_error(req_id, -32602, str(exc))
         except (RuntimeError, TypeError) as exc:  # pragma: no cover

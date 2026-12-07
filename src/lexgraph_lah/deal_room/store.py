@@ -53,6 +53,8 @@ def _to_summary(rec: DealRoomPacketRecord) -> DealRoomPacketSummary:
         is_coherent=rec.is_coherent,
         document_count=rec.document_count,
         conflict_count=rec.conflict_count,
+        round_number=rec.round_number,
+        previous_packet_id=rec.previous_packet_id,
         updated_at=rec.updated_at,
     )
 
@@ -112,16 +114,38 @@ class SQLiteDealRoomBackend:
                     is_coherent INTEGER NOT NULL,
                     document_count INTEGER NOT NULL,
                     conflict_count INTEGER NOT NULL,
+                    round_number INTEGER NOT NULL DEFAULT 1,
+                    previous_packet_id TEXT,
                     updated_at TEXT NOT NULL,
                     payload_json TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, packet_id)
                 )
                 """
             )
+            cols = {
+                str(r[1])
+                for r in self._conn.execute(
+                    "PRAGMA table_info(deal_room_packets)"
+                ).fetchall()
+            }
+            if "round_number" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE deal_room_packets ADD COLUMN round_number INTEGER NOT NULL DEFAULT 1"
+                )
+            if "previous_packet_id" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE deal_room_packets ADD COLUMN previous_packet_id TEXT"
+                )
             self._conn.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_deal_room_tenant_updated
                 ON deal_room_packets (tenant_id, updated_at)
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_deal_room_tenant_prev
+                ON deal_room_packets (tenant_id, previous_packet_id)
                 """
             )
 
@@ -133,8 +157,8 @@ class SQLiteDealRoomBackend:
                 INSERT INTO deal_room_packets (
                     tenant_id, packet_id, audit_session_id, as_of_date,
                     overall_risk, is_coherent, document_count, conflict_count,
-                    updated_at, payload_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    round_number, previous_packet_id, updated_at, payload_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(tenant_id, packet_id) DO UPDATE SET
                     audit_session_id = excluded.audit_session_id,
                     as_of_date = excluded.as_of_date,
@@ -142,6 +166,8 @@ class SQLiteDealRoomBackend:
                     is_coherent = excluded.is_coherent,
                     document_count = excluded.document_count,
                     conflict_count = excluded.conflict_count,
+                    round_number = excluded.round_number,
+                    previous_packet_id = excluded.previous_packet_id,
                     updated_at = excluded.updated_at,
                     payload_json = excluded.payload_json
                 """,
@@ -154,6 +180,8 @@ class SQLiteDealRoomBackend:
                     1 if record.is_coherent else 0,
                     record.document_count,
                     record.conflict_count,
+                    record.round_number,
+                    record.previous_packet_id,
                     record.updated_at,
                     payload_json,
                 ),
@@ -187,7 +215,8 @@ class SQLiteDealRoomBackend:
             rows = self._conn.execute(
                 """
                 SELECT packet_id, tenant_id, audit_session_id, as_of_date,
-                       overall_risk, is_coherent, document_count, conflict_count, updated_at
+                       overall_risk, is_coherent, document_count, conflict_count,
+                       round_number, previous_packet_id, updated_at
                 FROM deal_room_packets
                 WHERE tenant_id = ?
                 ORDER BY updated_at DESC, packet_id DESC
@@ -205,7 +234,9 @@ class SQLiteDealRoomBackend:
                 is_coherent=bool(r[5]),
                 document_count=int(r[6]),
                 conflict_count=int(r[7]),
-                updated_at=str(r[8]),
+                round_number=int(r[8]) if r[8] is not None else 1,
+                previous_packet_id=str(r[9]) if r[9] is not None else None,
+                updated_at=str(r[10]),
             )
             for r in rows
         ]
@@ -263,11 +294,35 @@ class PostgresDealRoomBackend:
                     is_coherent BOOLEAN NOT NULL,
                     document_count INTEGER NOT NULL,
                     conflict_count INTEGER NOT NULL,
+                    round_number INTEGER NOT NULL DEFAULT 1,
+                    previous_packet_id TEXT,
                     updated_at TEXT NOT NULL,
                     payload_json TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, packet_id)
                 )
                 """
+            )
+            self._conn.commit()
+            try:
+                cur.execute(
+                    "SELECT round_number, previous_packet_id FROM deal_room_packets LIMIT 0"
+                )
+            except Exception:  # noqa: BLE001 — migrate pre-v1.3 Postgres tables missing new columns
+                if hasattr(self._conn, "rollback"):
+                    self._conn.rollback()
+                cur = self._conn.cursor()
+                cur.execute(
+                    "ALTER TABLE deal_room_packets ADD COLUMN IF NOT EXISTS round_number INTEGER NOT NULL DEFAULT 1"
+                )
+                cur.execute(
+                    "ALTER TABLE deal_room_packets ADD COLUMN IF NOT EXISTS previous_packet_id TEXT"
+                )
+                self._conn.commit()
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_deal_room_tenant_updated ON deal_room_packets (tenant_id, updated_at)"
+            )
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_deal_room_tenant_prev ON deal_room_packets (tenant_id, previous_packet_id)"
             )
             self._conn.commit()
             self._schema_ready = True
@@ -283,8 +338,8 @@ class PostgresDealRoomBackend:
                 INSERT INTO deal_room_packets (
                     tenant_id, packet_id, audit_session_id, as_of_date,
                     overall_risk, is_coherent, document_count, conflict_count,
-                    updated_at, payload_json
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    round_number, previous_packet_id, updated_at, payload_json
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (tenant_id, packet_id) DO UPDATE SET
                     audit_session_id = EXCLUDED.audit_session_id,
                     as_of_date = EXCLUDED.as_of_date,
@@ -292,6 +347,8 @@ class PostgresDealRoomBackend:
                     is_coherent = EXCLUDED.is_coherent,
                     document_count = EXCLUDED.document_count,
                     conflict_count = EXCLUDED.conflict_count,
+                    round_number = EXCLUDED.round_number,
+                    previous_packet_id = EXCLUDED.previous_packet_id,
                     updated_at = EXCLUDED.updated_at,
                     payload_json = EXCLUDED.payload_json
                 """,
@@ -304,6 +361,8 @@ class PostgresDealRoomBackend:
                     record.is_coherent,
                     record.document_count,
                     record.conflict_count,
+                    record.round_number,
+                    record.previous_packet_id,
                     record.updated_at,
                     payload_json,
                 ),
@@ -344,7 +403,8 @@ class PostgresDealRoomBackend:
             cur.execute(
                 """
                 SELECT packet_id, tenant_id, audit_session_id, as_of_date,
-                       overall_risk, is_coherent, document_count, conflict_count, updated_at
+                       overall_risk, is_coherent, document_count, conflict_count,
+                       round_number, previous_packet_id, updated_at
                 FROM deal_room_packets
                 WHERE tenant_id = %s
                 ORDER BY updated_at DESC, packet_id DESC
@@ -363,7 +423,9 @@ class PostgresDealRoomBackend:
                 is_coherent=bool(r[5]),
                 document_count=int(r[6]),
                 conflict_count=int(r[7]),
-                updated_at=str(r[8]),
+                round_number=int(r[8]) if r[8] is not None else 1,
+                previous_packet_id=str(r[9]) if r[9] is not None else None,
+                updated_at=str(r[10]),
             )
             for r in rows
         ]
@@ -422,10 +484,23 @@ class DealRoomStore:
         tenant_id: str,
         request: DealRoomVerifyRequest,
         report: DealRoomCoherenceReport,
+        round_number: int | None = None,
+        previous_packet_id: str | None = None,
+        clause_snapshots: list[dict[str, Any]] | None = None,
     ) -> DealRoomPacketRecord:
         now_iso = datetime.now(UTC).isoformat()
         existing = self._backend.get(report.packet_id, tenant_id=tenant_id)
         created_at = existing.created_at if existing is not None else now_iso
+        eff_prev = (
+            previous_packet_id
+            if previous_packet_id is not None
+            else request.previous_packet_id
+        )
+        eff_round = (
+            round_number
+            if round_number is not None
+            else (request.round_number if request.round_number is not None else 1)
+        )
         rec = DealRoomPacketRecord(
             packet_id=report.packet_id,
             tenant_id=tenant_id,
@@ -439,7 +514,10 @@ class DealRoomStore:
             conflict_count=len(report.conflicts),
             overall_risk=report.overall_risk,
             is_coherent=report.is_coherent,
+            round_number=eff_round,
+            previous_packet_id=eff_prev,
             documents=_sanitize_docs_for_storage(request, report),
+            clause_snapshots=list(clause_snapshots or []),
             report=report,
         )
         return self._backend.upsert(rec)
@@ -448,6 +526,27 @@ class DealRoomStore:
         self, packet_id: str, *, tenant_id: str = "default-tenant"
     ) -> DealRoomPacketRecord | None:
         return self._backend.get(packet_id, tenant_id=tenant_id)
+
+    def get_packet_history(
+        self,
+        packet_id: str,
+        *,
+        tenant_id: str = "default-tenant",
+        max_depth: int = 25,
+    ) -> list[DealRoomPacketSummary]:
+        """Returns tenant-scoped round lineage oldest-to-newest with cycle protection."""
+        chain: list[DealRoomPacketSummary] = []
+        visited: set[str] = set()
+        cur_id: str | None = packet_id
+        while cur_id and cur_id not in visited and len(chain) < max_depth:
+            visited.add(cur_id)
+            rec = self._backend.get(cur_id, tenant_id=tenant_id)
+            if rec is None:
+                break
+            chain.append(_to_summary(rec))
+            cur_id = rec.previous_packet_id
+        chain.reverse()
+        return chain
 
     def list_packets(
         self,

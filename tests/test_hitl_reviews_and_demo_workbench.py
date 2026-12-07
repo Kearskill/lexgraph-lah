@@ -175,7 +175,7 @@ async def test_mcp_record_hitl_review_tool_14():
         )
         assert tools_res.status_code == 200
         tools = tools_res.json()["result"]["tools"]
-        assert len(tools) == 18
+        assert len(tools) == 20
         assert "record_hitl_review" in {t["name"] for t in tools}
 
         call_res = await client.post(

@@ -365,7 +365,7 @@ async def test_counter_docx_rest_multipart_json_docx_and_mcp_tool_15(
         )
         assert r_list.status_code == 200
         tools = r_list.json()["result"]["tools"]
-        assert len(tools) == 18
+        assert len(tools) == 20
         assert "compile_counter_redline_docx" in {t["name"] for t in tools}
 
         r_call = await client.post(
