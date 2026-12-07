@@ -1642,15 +1642,21 @@ def _extract_clause_metrics(
         ):
             metrics["foreign_venue_detected"] = foreign_m.group(1).upper()
 
-    _extract_commercial_metrics(low, metrics)
+    _extract_commercial_metrics(low, metrics, table_rows=table_rows)
     return metrics
 
 
 def _extract_commercial_metrics(
     low: str,
     metrics: dict[str, float | str | bool],
+    table_rows: list[list[str]] | None = None,
 ) -> None:
-    """Extracts deterministic bilingual metrics for Acts 877, 694, 712, 758 & 599."""
+    """Extracts deterministic bilingual metrics for Acts 877, 694, 712, 758, 599, 777 & Cybercrimes 2026."""
+    from lexgraph_lah.compliance.bo_scanner import extract_bo_metrics
+    from lexgraph_lah.compliance.cybercrimes_scanner import extract_cybercrimes_metrics
+
+    metrics.update(extract_bo_metrics(low, table_rows=table_rows))
+    metrics.update(extract_cybercrimes_metrics(low))
     # Act 877 s. 3 natural-person / individual insolvency carve-out
     if (
         (

@@ -118,6 +118,9 @@ class Settings(BaseSettings):
     deal_room_db_path: str = ":memory:"
     deal_room_postgres_dsn: str = ""
 
+    # v1.3.0: Gazette-configurable Ministerial commencement cutover for Cybercrimes Bill 2026
+    cybercrimes_bill_2026_commencement_date: str = "2027-03-01"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

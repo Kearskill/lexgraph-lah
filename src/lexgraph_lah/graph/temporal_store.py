@@ -247,12 +247,20 @@ def build_point_in_time_cypher(
         "    MATCH (s)-[r:REPEALED_BY]->(:StatutoryNode)\n"
         "    WHERE r.effective_date <= date($as_of_date)\n"
         "  }\n"
+        "  AND NOT EXISTS {\n"
+        "    MATCH (:StatutoryNode)-[ru:REPEALS_UPON_COMMENCEMENT]->(s)\n"
+        "    WHERE ru.effective_date <= date($as_of_date)\n"
+        "  }\n"
         f"OPTIONAL MATCH (s)-[:CITES|BM_EN_EQUIVALENT|HAS_TRANSLATION*1..{hops}]-(cited:StatutoryNode)\n"
         "WHERE cited.valid_from <= date($as_of_date)\n"
         "  AND (cited.valid_to IS NULL OR cited.valid_to > date($as_of_date))\n"
         "  AND NOT EXISTS {\n"
         "    MATCH (cited)-[cr:REPEALED_BY]->(:StatutoryNode)\n"
         "    WHERE cr.effective_date <= date($as_of_date)\n"
+        "  }\n"
+        "  AND NOT EXISTS {\n"
+        "    MATCH (:StatutoryNode)-[cru:REPEALS_UPON_COMMENCEMENT]->(cited)\n"
+        "    WHERE cru.effective_date <= date($as_of_date)\n"
         "  }\n"
         "OPTIONAL MATCH (c:StatutoryNode)-[jt:INTERPRETS|APPLIES|DISTINGUISHES]->(s)\n"
         "WHERE c.effective_from <= date($as_of_date)\n"
@@ -283,7 +291,7 @@ def build_pending_commencement_cypher(
     )
     query = (
         "MATCH (s:StatutoryNode)\n"
-        "WHERE s.status = 'GAZETTED_PENDING_COMMENCEMENT'\n"
+        "WHERE s.status IN ['GAZETTED_PENDING_COMMENCEMENT', 'PASSED_PENDING_COMMENCEMENT']\n"
         "  AND s.gazette_date IS NOT NULL\n"
         "  AND s.gazette_date <= date($as_of_date)\n"
         "  AND s.valid_from > date($as_of_date)\n"
@@ -696,7 +704,10 @@ class TemporalGraphStore:
             cur = self._repeal_dates_by_node.get(edge.source_id)
             if cur is None or edge.effective_date < cur:
                 self._repeal_dates_by_node[edge.source_id] = edge.effective_date
-        elif edge.edge_type == TemporalEdgeType.REPEALS:
+        elif edge.edge_type in {
+            TemporalEdgeType.REPEALS,
+            TemporalEdgeType.REPEALS_UPON_COMMENCEMENT,
+        }:
             cur = self._repeal_dates_by_node.get(edge.target_id)
             if cur is None or edge.effective_date < cur:
                 self._repeal_dates_by_node[edge.target_id] = edge.effective_date

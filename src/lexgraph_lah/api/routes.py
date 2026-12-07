@@ -357,6 +357,7 @@ def _cache_key(
     *,
     tenant_id: str = "default-tenant",
     playbook_digest: str = "",
+    statutory_graph_digest: str = "",
 ) -> str:
     scope_val = (
         req.territorial_scope.value
@@ -366,8 +367,14 @@ def _cache_key(
     ref_d = req.as_of_date or req.reference_date or "TODAY"
     end_d = req.contract_end_date.isoformat() if req.contract_end_date else "NONE"
     regimes_str = ",".join(normalize_regimes(req.regimes)) if req.regimes else "DEFAULT"
+    thresh_str = (
+        f"{req.abstention_threshold:.4f}"
+        if req.abstention_threshold is not None
+        else "DEFAULT"
+    )
     payload = (
-        f"{tenant_id}|{playbook_digest}|{req.raw_text.strip()}|{ref_d}|{end_d}|"
+        f"{tenant_id}|{playbook_digest}|{statutory_graph_digest}|"
+        f"{thresh_str}|{req.raw_text.strip()}|{ref_d}|{end_d}|"
         f"{req.act_filter or 'ALL'}|{regimes_str}|{scope_val}|{req.persona.value}|{req.language}"
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -630,8 +637,6 @@ async def _execute_compliance_check(
     playbook_digest = default_precedent_playbook_store.get_tenant_playbook_digest(
         tenant_id
     )
-    key = _cache_key(payload, tenant_id=tenant_id, playbook_digest=playbook_digest)
-
     regimes_norm = normalize_regimes(payload.regimes) if payload.regimes else None
     reg_hash = compute_regime_set_hash(regimes_norm)
     stat_digest = compute_statutory_graph_digest(
@@ -639,6 +644,12 @@ async def _execute_compliance_check(
         as_of_date=effective_date,
         territorial_scope=scope,
         regimes=regimes_norm,
+    )
+    key = _cache_key(
+        payload,
+        tenant_id=tenant_id,
+        playbook_digest=playbook_digest,
+        statutory_graph_digest=stat_digest,
     )
     ast_graph, _ = build_contract_ast(
         document_id=payload.document_id,

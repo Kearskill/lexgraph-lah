@@ -72,6 +72,7 @@ def evaluate_fiscal_aige_clauses(
     as_of_date: date,
     store: TemporalGraphStore,
     active_statute_ids: set[str] | None = None,
+    doc_role: str | None = None,
 ) -> list[ClauseAudit]:
     """
     Evaluates a ContractASTGraph (including `<w:tbl>` `Jadual` / `Lampiran` tables) against
@@ -966,6 +967,26 @@ def evaluate_fiscal_aige_clauses(
         store=store,
         findings=findings,
         fired_rules=fired_rules,
+    )
+    from lexgraph_lah.compliance.bo_scanner import evaluate_bo_clauses
+    from lexgraph_lah.compliance.cybercrimes_scanner import evaluate_cybercrimes_clauses
+
+    findings.extend(
+        evaluate_bo_clauses(
+            ast_graph=ast_graph,
+            as_of_date=as_of_date,
+            regimes=regimes,
+            store=store,
+            doc_role=doc_role,
+        )
+    )
+    findings.extend(
+        evaluate_cybercrimes_clauses(
+            ast_graph=ast_graph,
+            as_of_date=as_of_date,
+            regimes=regimes,
+            store=store,
+        )
     )
 
     return findings

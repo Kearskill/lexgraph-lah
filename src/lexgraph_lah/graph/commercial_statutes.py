@@ -72,12 +72,17 @@ def _add_pair(
 
 
 def seed_commercial_statutes(store: TemporalGraphStore) -> None:
-    """Seeds bilingual EN/BM provisions and edges for 5 commercial statutes into `store`."""
+    """Seeds bilingual EN/BM provisions and edges for 7 commercial/cyber statutes into `store`."""
+    from lexgraph_lah.graph.bo_statutes import seed_act777_bo
+    from lexgraph_lah.graph.cybercrimes_statutes import seed_cybercrimes_bill_2026
+
     _seed_act877_expansion(store)
     _seed_act694_macc(store)
     _seed_act712_competition(store)
     _seed_act758_fsa(store)
     _seed_act599_cpa_part_iiia(store)
+    seed_act777_bo(store)
+    seed_cybercrimes_bill_2026(store)
 
 
 # ---------------------------------------------------------------------------

@@ -17,6 +17,8 @@ from lexgraph_lah.deal_room.ingestor import (
 )
 from lexgraph_lah.deal_room.models import (
     AnalyzedDealDoc,
+    ClauseRoundDelta,
+    ConcessionMargin,
     ConflictWitness,
     ConflictWitnessStep,
     DealRoomCoherenceReport,
@@ -30,13 +32,40 @@ from lexgraph_lah.deal_room.models import (
     DealRoomPacketRecord,
     DealRoomPacketSummary,
     DealRoomPrecedenceEdge,
+    DealRoomRoundDiffReport,
+    DealRoomRoundDiffRequest,
     DealRoomVerifyRequest,
     DefinedTermEntry,
+    EvasionKind,
+    EvasionWitness,
+    PersistedClauseSnapshot,
+    RoundDeltaClassification,
+    SignOffAuthority,
+    SignOffAuthorityRequirement,
+    SignOffMatrix,
+    SignOffMemoPayload,
 )
 from lexgraph_lah.deal_room.precedence_dag import (
     EffectiveDocTerms,
     PrecedenceDAG,
     build_precedence_dag,
+)
+from lexgraph_lah.deal_room.round_diff import (
+    DealRoomRoundDiffSolver,
+    diff_deal_room_rounds,
+)
+from lexgraph_lah.deal_room.round_diff_presets import (
+    get_fintech_corguar_round_diff_preset,
+)
+from lexgraph_lah.deal_room.round_diff_snapshots import (
+    build_clause_snapshots,
+    compute_clause_fingerprint,
+)
+from lexgraph_lah.deal_room.signoff_gate import (
+    SignOffMatrixResolver,
+    compute_clause_concession_headroom,
+    compute_concession_margins,
+    resolve_signoff_matrix,
 )
 from lexgraph_lah.deal_room.store import (
     DealRoomStore,
@@ -49,6 +78,8 @@ from lexgraph_lah.deal_room.store import (
 
 __all__ = [
     "AnalyzedDealDoc",
+    "ClauseRoundDelta",
+    "ConcessionMargin",
     "ConflictWitness",
     "ConflictWitnessStep",
     "DealRoomCoherenceReport",
@@ -62,24 +93,43 @@ __all__ = [
     "DealRoomPacketRecord",
     "DealRoomPacketSummary",
     "DealRoomPrecedenceEdge",
+    "DealRoomRoundDiffReport",
+    "DealRoomRoundDiffRequest",
+    "DealRoomRoundDiffSolver",
     "DealRoomStore",
     "DealRoomStoreBackend",
     "DealRoomVerifyRequest",
     "DefinedTermEntry",
     "EffectiveDocTerms",
+    "EvasionKind",
+    "EvasionWitness",
     "InMemoryDealRoomBackend",
+    "PersistedClauseSnapshot",
     "PostgresDealRoomBackend",
     "PrecedenceDAG",
+    "RoundDeltaClassification",
     "SQLiteDealRoomBackend",
+    "SignOffAuthority",
+    "SignOffAuthorityRequirement",
+    "SignOffMatrix",
+    "SignOffMatrixResolver",
+    "SignOffMemoPayload",
+    "build_clause_snapshots",
     "build_precedence_dag",
     "classify_deal_room_role",
+    "compute_clause_concession_headroom",
+    "compute_clause_fingerprint",
+    "compute_concession_margins",
     "compute_minimal_unsat_core",
     "default_deal_room_store",
+    "diff_deal_room_rounds",
     "extract_deal_room_docs_from_zip",
     "extract_defined_terms",
     "get_fintech_5doc_deal_room_packet",
+    "get_fintech_corguar_round_diff_preset",
     "get_sample_deal_room_packet",
     "ingest_deal_room_packet",
     "normalize_defined_term",
+    "resolve_signoff_matrix",
     "verify_deal_room_coherence",
 ]

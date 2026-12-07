@@ -81,11 +81,20 @@ def compute_statutory_graph_digest(
     )
     if active_nodes is None:
         graph_store = store or get_default_temporal_store()
-        nodes = graph_store.query_point_in_time(
-            as_of_date=as_of_date,
-            include_citations=False,
-            include_translations=False,
-            territorial_scope=scope,
+        nodes = list(
+            graph_store.query_point_in_time(
+                as_of_date=as_of_date,
+                include_citations=False,
+                include_translations=False,
+                territorial_scope=scope,
+            )
+        ) + list(
+            graph_store.query_pending_commencement(
+                as_of_date=as_of_date,
+                territorial_scope=scope,
+                include_containers=False,
+                include_translations=False,
+            )
         )
     else:
         nodes = active_nodes
@@ -101,8 +110,19 @@ def compute_statutory_graph_digest(
                 if n.effective_from
                 else None,
                 "effective_to": n.effective_to.isoformat() if n.effective_to else None,
+                "gazette_date": n.gazette_date.isoformat() if n.gazette_date else None,
+                "status": n.status.value,
                 "is_in_force": n.is_in_force,
                 "regime_code": n.regime_code,
+                "constraints": sorted(
+                    (
+                        c.metric_key,
+                        c.operator,
+                        str(c.threshold_value),
+                        c.modality,
+                    )
+                    for c in n.deontic_constraints
+                ),
             }
             for n in nodes
             if not regime_set

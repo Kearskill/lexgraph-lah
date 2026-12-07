@@ -171,6 +171,7 @@ def infer_clause_archetype(
     if (
         "ACT-53" in stat_blob
         or "ACT-378" in stat_blob
+        or metrics.get("myinvois_consolidated_billing") is not None
         or metrics.get("myinvois_consolidated_claim") is not None
         or metrics.get("stamp_duty_payment_days") is not None
         or metrics.get("stamp_duty_excluded")
@@ -185,6 +186,7 @@ def infer_clause_archetype(
         "BNM-" in stat_blob
         or metrics.get("bnm_crypto_key_owned_by_vendor")
         or metrics.get("bnm_subcontractor_unrestricted")
+        or metrics.get("regulator_audit_access") is False
         or metrics.get("bnm_audit_right_excluded")
         or any(k in low for k in ("rmit", "bnm", "cryptographic key", "outsourcing"))
     ):
@@ -514,7 +516,10 @@ def validate_against_statutory_floor(
         ),
         (
             "regulator_audit_access",
-            bool(metrics.get("bnm_audit_right_excluded")),
+            bool(
+                metrics.get("regulator_audit_access") is False
+                or metrics.get("bnm_audit_right_excluded")
+            ),
             "Clause excludes mandatory BNM/regulator right-of-audit.",
         ),
     )

@@ -148,6 +148,23 @@ BM_TO_EN_PHRASES: dict[str, list[str]] = {
     "tadbir urus ai": ["ai governance", "mosti", "aige", "human-in-the-loop"],
     "penyumberan luar": ["outsourcing", "bnm", "sub-contractor", "cryptographic key"],
     "kunci kriptografi": ["cryptographic key", "byok", "bnm outsourcing"],
+    "akta 777": [
+        "act 777",
+        "act a1701",
+        "companies act 2016",
+        "beneficial owner",
+        "e-bos",
+    ],
+    "akta a1701": ["act a1701", "act 777", "division 8a", "beneficial owner"],
+    "pemunya benefisial": ["beneficial owner", "act 777", "s. 60a", "s. 60b", "e-bos"],
+    "penama korporat": ["corporate nominee", "nominee shield", "act 777", "s. 60a"],
+    "jenayah siber 2026": ["cybercrimes bill 2026", "clause 61", "mydigital id"],
+    "mydigital id": [
+        "mydigital id",
+        "cybercrimes bill 2026",
+        "biometric credential",
+        "delegation",
+    ],
 }
 
 EN_TO_BM_PHRASES: dict[str, list[str]] = {
@@ -254,6 +271,21 @@ EN_TO_BM_PHRASES: dict[str, list[str]] = {
     "aige": ["aige", "mosti", "tadbir urus ai", "etika ai"],
     "outsourcing": ["penyumberan luar", "bnm", "sub-kontrak"],
     "cryptographic key": ["kunci kriptografi", "bnm", "penyumberan luar"],
+    "act 777": [
+        "akta 777",
+        "akta a1701",
+        "akta syarikat 2016",
+        "pemunya benefisial",
+        "e-bos",
+    ],
+    "act a1701": ["akta a1701", "akta 777", "bahagian 8a", "pemunya benefisial"],
+    "beneficial owner": ["pemunya benefisial", "akta 777", "seksyen 60a", "e-bos"],
+    "corporate nominee": ["penama korporat", "akta 777", "seksyen 60a"],
+    "cybercrimes bill 2026": [
+        "rang undang-undang jenayah siber 2026",
+        "klausa 61",
+        "mydigital id",
+    ],
 }
 
 STATUTE_CROSSWALK_ALIASES: dict[str, tuple[str, ...]] = {
@@ -374,6 +406,22 @@ STATUTE_CROSSWALK_ALIASES: dict[str, tuple[str, ...]] = {
         "aige",
         "national guidelines on ai governance and ethics",
         "garis panduan tadbir urus dan etika ai",
+    ),
+    "act 777": (
+        "act 777",
+        "akta 777",
+        "act a1701",
+        "companies act 2016",
+        "akta syarikat 2016",
+        "beneficial owner",
+        "pemunya benefisial",
+        "e-bos",
+    ),
+    "cybercrimes bill 2026": (
+        "cybercrimes bill 2026",
+        "rang undang-undang jenayah siber 2026",
+        "jenayah siber 2026",
+        "mydigital id",
     ),
 }
 

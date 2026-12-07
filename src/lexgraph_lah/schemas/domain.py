@@ -27,6 +27,7 @@ class StatutoryStatus(str, Enum):
     AMENDED = "AMENDED"
     REPEALED = "REPEALED"
     GAZETTED_PENDING_COMMENCEMENT = "GAZETTED_PENDING_COMMENCEMENT"
+    PASSED_PENDING_COMMENCEMENT = "PASSED_PENDING_COMMENCEMENT"
 
 
 class TemporalEdgeType(str, Enum):
@@ -34,6 +35,7 @@ class TemporalEdgeType(str, Enum):
     VALID_TO = "VALID_TO"
     AMENDED_BY = "AMENDED_BY"
     REPEALED_BY = "REPEALED_BY"
+    REPEALS_UPON_COMMENCEMENT = "REPEALS_UPON_COMMENCEMENT"
     CITES = "CITES"
     AMENDS = "AMENDS"
     REPEALS = "REPEALS"
@@ -479,6 +481,7 @@ class StatutoryNode(BaseModel):
             StatutoryStatus.AMENDED,
             StatutoryStatus.REPEALED,
             StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+            StatutoryStatus.PASSED_PENDING_COMMENCEMENT,
         }:
             self.is_in_force = False
         if not self.amendment_act_ref and self.gazette_ref:
@@ -525,8 +528,11 @@ class StatutoryNode(BaseModel):
         return self.valid_to is None or as_of_date < self.valid_to
 
     def is_gazetted_pending_on(self, as_of_date: date) -> bool:
-        """True when provision is gazetted as GAZETTED_PENDING_COMMENCEMENT and as_of_date precedes commencement."""
-        if self.status != StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT:
+        """True when provision is gazetted/passed pending commencement and as_of_date precedes commencement."""
+        if self.status not in {
+            StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+            StatutoryStatus.PASSED_PENDING_COMMENCEMENT,
+        }:
             return False
         if self.gazette_date is None:
             return False
@@ -965,6 +971,10 @@ class ClauseAudit(BaseModel):
     ) = Field(
         default=None,
         description="Negotiation playbook tier applied to recommended_redline.",
+    )
+    concession_headroom: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional numeric concession margin vs statutory floor for UI/Word Add-in badges.",
     )
 
 
@@ -2236,6 +2246,8 @@ class DealRoomVerifyRequest(BaseModel):
     regimes: list[str] | None = None
     territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
     audit_session_id: str | None = None
+    round_number: int | None = Field(default=None, ge=1)
+    previous_packet_id: str | None = None
 
 
 class DealRoomCoherenceReport(BaseModel):
@@ -2277,7 +2289,10 @@ class DealRoomPacketRecord(BaseModel):
     conflict_count: int
     overall_risk: RiskSeverity
     is_coherent: bool
+    round_number: int = Field(default=1, ge=1)
+    previous_packet_id: str | None = None
     documents: list[DealRoomDocumentInput] = Field(default_factory=list)
+    clause_snapshots: list[dict[str, Any]] = Field(default_factory=list)
     report: DealRoomCoherenceReport
 
 
@@ -2292,6 +2307,8 @@ class DealRoomPacketSummary(BaseModel):
     is_coherent: bool
     document_count: int
     conflict_count: int
+    round_number: int = Field(default=1, ge=1)
+    previous_packet_id: str | None = None
     updated_at: str
 
 

@@ -4,6 +4,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from lexgraph_lah.deal_room.round_diff_models import (
+    ClauseRoundDelta,
+    ConcessionMargin,
+    DealRoomRoundDiffReport,
+    DealRoomRoundDiffRequest,
+    EvasionKind,
+    EvasionWitness,
+    PersistedClauseSnapshot,
+    RoundDeltaClassification,
+    SignOffAuthority,
+    SignOffAuthorityRequirement,
+    SignOffMatrix,
+    SignOffMemoPayload,
+)
 from lexgraph_lah.schemas.domain import (
     ConflictWitness,
     ConflictWitnessStep,
@@ -49,6 +63,8 @@ class AnalyzedDealDoc:
 
 __all__ = [
     "AnalyzedDealDoc",
+    "ClauseRoundDelta",
+    "ConcessionMargin",
     "ConflictWitness",
     "ConflictWitnessStep",
     "DealRoomCoherenceReport",
@@ -62,6 +78,16 @@ __all__ = [
     "DealRoomPacketRecord",
     "DealRoomPacketSummary",
     "DealRoomPrecedenceEdge",
+    "DealRoomRoundDiffReport",
+    "DealRoomRoundDiffRequest",
     "DealRoomVerifyRequest",
     "DefinedTermEntry",
+    "EvasionKind",
+    "EvasionWitness",
+    "PersistedClauseSnapshot",
+    "RoundDeltaClassification",
+    "SignOffAuthority",
+    "SignOffAuthorityRequirement",
+    "SignOffMatrix",
+    "SignOffMemoPayload",
 ]

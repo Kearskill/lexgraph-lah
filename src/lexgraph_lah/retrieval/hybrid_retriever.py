@@ -660,6 +660,37 @@ _CONCEPT_CLUSTERS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], str], ...]
         ),
         "interpretation acts 1948 and 1967 act 388 section 63 national language bahasa melayu authoritative text prevails",
     ),
+    (
+        "CONCEPT_ACT777_BO",
+        ("ACT-777", "SSM-BO", "SSM-PD-7"),
+        (
+            "beneficial owner",
+            "pemunya benefisial",
+            "act 777",
+            "akta 777",
+            "act a1701",
+            "e-bos",
+            "ebos",
+            "nominee shield",
+            "penama korporat",
+            "mbrs",
+            "pd 7/2021",
+        ),
+        "companies act 2016 act 777 division 8a act a1701 beneficial ownership ssm e-bos 14 days 7 years retention nominee disclosure",
+    ),
+    (
+        "CONCEPT_CYBERCRIMES_2026",
+        ("CYBER-2026",),
+        (
+            "cybercrimes bill 2026",
+            "jenayah siber 2026",
+            "mydigital id",
+            "clause 61",
+            "digital evidence preservation",
+            "bukti digital",
+        ),
+        "cybercrimes bill 2026 clauses 10 12 18 19 61 mydigital id credential delegation digital evidence repeals act 563",
+    ),
 )
 
 _FOREIGN_LAW_MARKERS: tuple[str, ...] = (
@@ -756,6 +787,15 @@ _MALAYSIAN_NEXUS_MARKERS: tuple[str, ...] = (
     "perolehan kerajaan",
     "government procurement",
     "procurement appeal tribunal",
+    "act 777",
+    "akta 777",
+    "a1701",
+    "e-bos",
+    "pemunya benefisial",
+    "beneficial owner",
+    "mydigital id",
+    "cybercrimes bill",
+    "jenayah siber",
 )
 
 _LIGATURE_MAP = str.maketrans(
@@ -1215,18 +1255,28 @@ def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
 
 # Content-addressed immutable statutory caches (zero tenant/contract state)
 _NODE_BM25_FIELDS_CACHE: dict[
-    tuple[str, str, str, str, str, str, int],
+    tuple[str, str, str, str, str, str, tuple[tuple[str, str, str, str], ...]],
     tuple[dict[str, Counter[str]], dict[str, int], frozenset[str]],
 ] = {}
 _BM25_SNAPSHOT_CACHE: dict[tuple[tuple[str, str, str], ...], BM25FIndex] = {}
 _SHARED_SUBWORD_VEC_CACHE: dict[
-    tuple[str, int, str, str, str, str, str, int], tuple[float, ...]
+    tuple[str, int, str, str, str, str, str, tuple[tuple[str, str, str, str], ...]],
+    tuple[float, ...],
 ] = {}
+
+
+def _constraint_sig(node: StatutoryNode) -> tuple[tuple[str, str, str, str], ...]:
+    return tuple(
+        sorted(
+            (c.metric_key, c.operator, str(c.threshold_value), c.modality)
+            for c in node.deontic_constraints
+        )
+    )
 
 
 def _node_content_key(
     node: StatutoryNode, partner: StatutoryNode | None
-) -> tuple[str, str, str, str, str, str, int]:
+) -> tuple[str, str, str, str, str, str, tuple[tuple[str, str, str, str], ...]]:
     return (
         node.node_id,
         node.content_hash,
@@ -1234,7 +1284,7 @@ def _node_content_key(
         node.act_name,
         node.section_code,
         node.gazette_ref or "",
-        len(node.deontic_constraints),
+        _constraint_sig(node),
     )
 
 
@@ -1419,7 +1469,7 @@ class HybridStatutoryRetriever:
             embedder if embedder is not None else build_embedding_provider()
         )
         self._rrf_k = max(1, int(rrf_k))
-        self._doc_vec_cache: dict[tuple[str, str], Sequence[float]] = {}
+        self._doc_vec_cache: dict[tuple[str, str, str], Sequence[float]] = {}
 
     def _get_store(self) -> TemporalGraphStore:
         if self._store is None:
@@ -1430,7 +1480,9 @@ class HybridStatutoryRetriever:
 
     def _subword_cache_key(
         self, node: StatutoryNode, *, node_lookup: dict[str, StatutoryNode]
-    ) -> tuple[str, int, str, str, str, str, str, int]:
+    ) -> tuple[
+        str, int, str, str, str, str, str, tuple[tuple[str, str, str, str], ...]
+    ]:
         partner = (
             node_lookup.get(node.translation_node_id)
             if node.translation_node_id
@@ -1444,13 +1496,13 @@ class HybridStatutoryRetriever:
             partner.content_hash if partner is not None else "",
             node.act_name,
             node.section_code,
-            len(node.deontic_constraints),
+            _constraint_sig(node),
         )
 
     def _get_node_vector(
         self, node: StatutoryNode, *, node_lookup: dict[str, StatutoryNode]
     ) -> Sequence[float]:
-        cache_key = (self._embedder.provider_name, node.node_id)
+        cache_key = (self._embedder.provider_name, node.node_id, node.content_hash)
         cached = self._doc_vec_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -1459,6 +1511,8 @@ class HybridStatutoryRetriever:
             s_key = self._subword_cache_key(node, node_lookup=node_lookup)
             shared_vec = _SHARED_SUBWORD_VEC_CACHE.get(s_key)
             if shared_vec is not None:
+                if len(self._doc_vec_cache) >= 4096:
+                    self._doc_vec_cache.clear()
                 self._doc_vec_cache[cache_key] = shared_vec
                 return shared_vec
         text = _node_embedding_text(node, node_lookup=node_lookup)
@@ -1469,6 +1523,8 @@ class HybridStatutoryRetriever:
             _SHARED_SUBWORD_VEC_CACHE[
                 self._subword_cache_key(node, node_lookup=node_lookup)
             ] = vec
+        if len(self._doc_vec_cache) >= 4096:
+            self._doc_vec_cache.clear()
         self._doc_vec_cache[cache_key] = vec
         return vec
 
@@ -1478,13 +1534,15 @@ class HybridStatutoryRetriever:
         use_shared = self._embedder.provider_name == "subword-deterministic-v1"
         missing: list[StatutoryNode] = []
         for n in nodes:
-            inst_key = (self._embedder.provider_name, n.node_id)
+            inst_key = (self._embedder.provider_name, n.node_id, n.content_hash)
             if inst_key in self._doc_vec_cache:
                 continue
             if use_shared:
                 s_key = self._subword_cache_key(n, node_lookup=node_lookup)
                 shared_vec = _SHARED_SUBWORD_VEC_CACHE.get(s_key)
                 if shared_vec is not None:
+                    if len(self._doc_vec_cache) >= 4096:
+                        self._doc_vec_cache.clear()
                     self._doc_vec_cache[inst_key] = shared_vec
                     continue
             missing.append(n)
@@ -1494,7 +1552,11 @@ class HybridStatutoryRetriever:
         vecs = self._embedder.embed_texts(texts)
         for n, v in zip(missing, vecs, strict=False):
             vec_tup = tuple(v)
-            self._doc_vec_cache[(self._embedder.provider_name, n.node_id)] = vec_tup
+            if len(self._doc_vec_cache) >= 4096:
+                self._doc_vec_cache.clear()
+            self._doc_vec_cache[
+                (self._embedder.provider_name, n.node_id, n.content_hash)
+            ] = vec_tup
             if use_shared:
                 if len(_SHARED_SUBWORD_VEC_CACHE) >= 4096:
                     _SHARED_SUBWORD_VEC_CACHE.clear()

@@ -481,6 +481,7 @@ def verify_deal_room_coherence(
     ledger: AttestationLedger | None = None,
     pii_store: EncryptedPIISessionStore | None = None,
     record_telemetry: bool = True,
+    out_analyzed: list[AnalyzedDealDoc] | None = None,
 ) -> DealRoomCoherenceReport:
     """
     Executes zero-token cross-document Deal-Room coherence verification across `2..15`
@@ -511,6 +512,8 @@ def verify_deal_room_coherence(
             session_id=session_id,
             pii_store=pii_store,
         )
+        if out_analyzed is not None:
+            out_analyzed.extend(analyzed)
         dag = build_precedence_dag(analyzed)
         docs_by_id = dag.docs_by_id
 

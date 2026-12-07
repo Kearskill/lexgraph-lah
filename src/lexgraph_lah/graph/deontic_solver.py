@@ -43,6 +43,8 @@ ALL_SUPPORTED_REGIMES: tuple[str, ...] = (
     "ACT_712",
     "ACT_758",
     "ACT_599",
+    "ACT_777_BO",
+    "CYBERCRIMES_BILL_2026",
 )
 
 _REGIME_ALIASES: dict[str, str] = {
@@ -254,6 +256,30 @@ _REGIME_ALIASES: dict[str, str] = {
     "akta perlindungan pengguna 1999": "ACT_599",
     "part iiia": "ACT_599",
     "unfair contract terms": "ACT_599",
+    "act_777_bo": "ACT_777_BO",
+    "act_777": "ACT_777_BO",
+    "act 777": "ACT_777_BO",
+    "act777": "ACT_777_BO",
+    "akta 777": "ACT_777_BO",
+    "act a1701": "ACT_777_BO",
+    "a1701": "ACT_777_BO",
+    "companies act 2016": "ACT_777_BO",
+    "akta syarikat 2016": "ACT_777_BO",
+    "division 8a": "ACT_777_BO",
+    "beneficial ownership": "ACT_777_BO",
+    "beneficial owner": "ACT_777_BO",
+    "pemunya benefisial": "ACT_777_BO",
+    "e-bos": "ACT_777_BO",
+    "ebos": "ACT_777_BO",
+    "pd 7/2021": "ACT_777_BO",
+    "cybercrimes_bill_2026": "CYBERCRIMES_BILL_2026",
+    "cybercrimes bill 2026": "CYBERCRIMES_BILL_2026",
+    "cybercrimes bill": "CYBERCRIMES_BILL_2026",
+    "cybercrime bill": "CYBERCRIMES_BILL_2026",
+    "cybercrimes 2026": "CYBERCRIMES_BILL_2026",
+    "ruu jenayah siber": "CYBERCRIMES_BILL_2026",
+    "jenayah siber 2026": "CYBERCRIMES_BILL_2026",
+    "mydigital id": "CYBERCRIMES_BILL_2026",
 }
 
 
@@ -293,6 +319,35 @@ def normalize_regime_key(raw: str) -> str:
         or "tandatangan digital" in cleaned
     ):
         return "ACT_562"
+    if any(
+        k in cleaned
+        for k in (
+            "cybercrimes_bill_2026",
+            "cybercrimes bill",
+            "cybercrime bill",
+            "cybercrimes 2026",
+            "ruu jenayah siber",
+            "jenayah siber 2026",
+            "mydigital id",
+        )
+    ):
+        return "CYBERCRIMES_BILL_2026"
+    if any(
+        k in cleaned
+        for k in (
+            "777",
+            "a1701",
+            "companies act",
+            "akta syarikat",
+            "division 8a",
+            "beneficial owner",
+            "pemunya benefisial",
+            "e-bos",
+            "ebos",
+            "pd 7/2021",
+        )
+    ):
+        return "ACT_777_BO"
     if (
         "563" in cleaned
         or "computer crimes" in cleaned
