@@ -1,0 +1,180 @@
+"""Safe OpenXML .xlsx workbook loader respecting pre-AST firewall quarantine."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+
+from lexgraph_lah.spreadsheet.xlsx_coords import (
+    col_letters_to_index,
+    expand_range_ref,
+    index_to_col_letters,
+    parse_cell_ref,
+)
+from lexgraph_lah.spreadsheet.xlsx_firewall import (
+    _resolve_sheet_targets,
+    inspect_xlsx_security,
+)
+from lexgraph_lah.spreadsheet.xlsx_firewall_rules import (
+    MAIN_NS,
+    XlsxFirewallResult,
+    parse_safe_xml,
+)
+
+
+@dataclass(slots=True)
+class ParsedCell:
+    """Visible spreadsheet cell parsed after firewall quarantine checks."""
+
+    ref: str
+    col: int
+    row: int
+    raw_value: Decimal | str | bool | None = None
+    formula: str | None = None
+    cached_value: Decimal | str | bool | None = None
+
+
+@dataclass(slots=True)
+class ParsedSheet:
+    """Single visible worksheet containing row-indexed and coordinate-indexed cells."""
+
+    name: str
+    cells: dict[str, ParsedCell] = field(default_factory=dict)
+    max_row: int = 0
+    max_col: int = 0
+
+    def grid_rows(self) -> list[list[ParsedCell | None]]:
+        rows: list[list[ParsedCell | None]] = []
+        for r in range(1, self.max_row + 1):
+            row_cells = [
+                self.cells.get(f"{index_to_col_letters(c)}{r}")
+                for c in range(1, self.max_col + 1)
+            ]
+            if any(cell is not None for cell in row_cells):
+                rows.append(row_cells)
+        return rows
+
+
+@dataclass(slots=True)
+class ParsedWorkbook:
+    """Collection of visible parsed sheets plus pre-AST firewall diagnostics."""
+
+    sheets: dict[str, ParsedSheet] = field(default_factory=dict)
+    sheet_order: list[str] = field(default_factory=list)
+    firewall: XlsxFirewallResult | None = None
+
+
+def _coerce_scalar(raw: str | None, ctype: str) -> Decimal | str | bool | None:
+    if raw is None:
+        return None
+    if ctype == "b":
+        return raw.strip() in {"1", "true", "TRUE"}
+    if ctype in {"s", "inlineStr", "str", "e"}:
+        return raw
+    txt = raw.strip()
+    if not txt:
+        return None
+    try:
+        return Decimal(txt)
+    except InvalidOperation:
+        return raw
+
+
+def parse_xlsx_workbook(
+    xlsx_bytes: bytes, *, firewall: XlsxFirewallResult | None = None
+) -> ParsedWorkbook:
+    """Parses visible worksheets/cells strictly excluding firewall-quarantined targets."""
+    fw = firewall or inspect_xlsx_security(xlsx_bytes)
+    wb = ParsedWorkbook(firewall=fw)
+    if any(f.category == "ZIP_BOMB_OR_MALFORMED_ARCHIVE" for f in fw.findings):
+        return wb
+
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
+        names = set(zf.namelist())
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in names:
+            ss_root = parse_safe_xml(
+                zf.read("xl/sharedStrings.xml"), "xl/sharedStrings.xml"
+            )
+            for si in ss_root.findall(f"{{{MAIN_NS}}}si"):
+                shared_strings.append(
+                    "".join(t.text or "" for t in si.iter(f"{{{MAIN_NS}}}t"))
+                )
+
+        for sheet_name, state, target in _resolve_sheet_targets(zf, names):
+            if (
+                sheet_name in fw.hidden_sheets
+                or state.lower() in {"hidden", "veryhidden"}
+                or target not in names
+            ):
+                continue
+            sroot = parse_safe_xml(zf.read(target), target)
+            sheet = ParsedSheet(name=sheet_name)
+            h_rows = fw.hidden_rows.get(sheet_name, set())
+            h_cols = fw.hidden_cols.get(sheet_name, set())
+            b_cells = fw.blocked_cells.get(sheet_name, set())
+
+            for row_el in sroot.findall(f".//{{{MAIN_NS}}}row"):
+                for c_el in row_el.findall(f"{{{MAIN_NS}}}c"):
+                    ref = (c_el.get("r") or "").upper()
+                    if not ref or ref in b_cells:
+                        continue
+                    try:
+                        col_i, row_i = parse_cell_ref(ref)
+                    except ValueError:
+                        continue
+                    if row_i in h_rows or col_i in h_cols:
+                        continue
+                    ctype = c_el.get("t", "")
+                    f_el = c_el.find(f"{{{MAIN_NS}}}f")
+                    v_el = c_el.find(f"{{{MAIN_NS}}}v")
+                    is_el = c_el.find(f"{{{MAIN_NS}}}is")
+                    formula = (
+                        (f_el.text or "").strip()
+                        if f_el is not None and f_el.text
+                        else None
+                    )
+                    raw_scalar: Decimal | str | bool | None = None
+                    if (
+                        ctype == "s"
+                        and v_el is not None
+                        and (v_el.text or "").isdigit()
+                    ):
+                        idx = int(v_el.text or "0")
+                        raw_scalar = (
+                            shared_strings[idx] if idx < len(shared_strings) else ""
+                        )
+                    elif ctype == "inlineStr" and is_el is not None:
+                        raw_scalar = "".join(
+                            t.text or "" for t in is_el.iter(f"{{{MAIN_NS}}}t")
+                        )
+                    elif v_el is not None:
+                        raw_scalar = _coerce_scalar(v_el.text, ctype)
+                    sheet.cells[ref] = ParsedCell(
+                        ref=ref,
+                        col=col_i,
+                        row=row_i,
+                        raw_value=None if formula else raw_scalar,
+                        formula=formula,
+                        cached_value=raw_scalar if formula else None,
+                    )
+                    sheet.max_row = max(sheet.max_row, row_i)
+                    sheet.max_col = max(sheet.max_col, col_i)
+
+            wb.sheets[sheet_name] = sheet
+            wb.sheet_order.append(sheet_name)
+    return wb
+
+
+__all__ = [
+    "ParsedCell",
+    "ParsedSheet",
+    "ParsedWorkbook",
+    "col_letters_to_index",
+    "expand_range_ref",
+    "index_to_col_letters",
+    "parse_cell_ref",
+    "parse_xlsx_workbook",
+]

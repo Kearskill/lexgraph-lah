@@ -818,7 +818,7 @@ class ShadowOverrideTrap(BaseModel):
 
 class ContractASTGraph(BaseModel):
     document_id: str
-    source_format: Literal["text", "docx", "pdf"] = "text"
+    source_format: Literal["text", "docx", "pdf", "xlsx"] = "text"
     scrubbed_text: str
     raw_sha256: str = ""
     clauses: list[ContractClauseNode] = Field(default_factory=list)
@@ -844,9 +844,13 @@ class DocumentSecurityFinding(BaseModel):
         "UNICODE_BIDI_OVERRIDE",
         "ZERO_WIDTH_STEGANOGRAPHY",
         "UNICODE_HOMOGLYPH_SPOOFING",
+        "HIDDEN_XLSX_SHEET",
+        "HIDDEN_XLSX_ROW_COL",
+        "EXTERNAL_WORKBOOK_LINK",
+        "FORMULA_INJECTION",
     ]
     severity: RiskSeverity
-    source_format: Literal["docx", "pdf", "text"]
+    source_format: Literal["docx", "pdf", "text", "xlsx"]
     location: str
     excerpt: str
     rationale: str
@@ -858,7 +862,7 @@ SecurityFinding = DocumentSecurityFinding
 
 class DocumentSecurityReport(BaseModel):
     document_id: str
-    source_format: Literal["docx", "pdf", "text"]
+    source_format: Literal["docx", "pdf", "text", "xlsx"]
     passed: bool
     risk_level: RiskSeverity = RiskSeverity.LOW
     blocked_injection_count: int = 0
@@ -2192,6 +2196,7 @@ class DealRoomDocumentInput(BaseModel):
     raw_text: str | None = None
     docx_base64: str | None = None
     pdf_base64: str | None = None
+    xlsx_base64: str | None = None
     filename: str | None = None
     table_rows: list[list[str]] = Field(default_factory=list)
 

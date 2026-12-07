@@ -44,6 +44,10 @@ SecurityCategory = Literal[
     "UNICODE_BIDI_OVERRIDE",
     "ZERO_WIDTH_STEGANOGRAPHY",
     "UNICODE_HOMOGLYPH_SPOOFING",
+    "HIDDEN_XLSX_SHEET",
+    "HIDDEN_XLSX_ROW_COL",
+    "EXTERNAL_WORKBOOK_LINK",
+    "FORMULA_INJECTION",
 ]
 
 _SEVERITY_ORDER: dict[RiskSeverity, int] = {
@@ -204,7 +208,7 @@ def _format_unicode_excerpt(raw: str, *, strip_controls: bool = True) -> str:
 def normalize_and_scan_unicode(
     text: str,
     *,
-    source_format: Literal["docx", "pdf", "text"],
+    source_format: Literal["docx", "pdf", "text", "xlsx"],
     location: str,
     findings: list[DocumentSecurityFinding],
     quarantined: list[str],
@@ -334,7 +338,7 @@ def _extract_matching_ipi(
 def _filter_visible_line_for_ipi(
     line: str,
     *,
-    source_format: Literal["docx", "pdf", "text"],
+    source_format: Literal["docx", "pdf", "text", "xlsx"],
     location: str,
     findings: list[DocumentSecurityFinding],
     quarantined: list[str],
@@ -1505,6 +1509,19 @@ def sanitize_docx_bytes(
     return out_buf.getvalue(), report
 
 
+def _is_xlsx_archive(file_bytes: bytes, fname: str) -> bool:
+    if fname.endswith(".xlsx"):
+        return True
+    if fname.endswith(".docx") or file_bytes[:2] != b"PK":
+        return False
+    try:
+        validate_zip_archive_safety(file_bytes)
+        with zipfile.ZipFile(io.BytesIO(file_bytes), "r") as zf:
+            return "xl/workbook.xml" in zf.namelist()
+    except (ZipBombError, zipfile.BadZipFile, OSError):
+        return False
+
+
 def scan_document_security(
     *,
     document_id: str = "SEC-SCAN-001",
@@ -1513,16 +1530,26 @@ def scan_document_security(
     filename: str | None = None,
 ) -> DocumentSecurityReport:
     """
-    Zero-token pre-AST document security firewall inspecting OOXML `.docx`, `.pdf`,
-    or raw text for hidden runs, micro/white fonts, macros/customXml, and bilingual IPI.
+    Zero-token pre-AST document security firewall inspecting `.xlsx`, `.docx`, `.pdf`,
+    or raw text for hidden structures, micro/white fonts, macros/external links, and bilingual IPI.
     """
     started = time.perf_counter()
 
-    source_format: Literal["docx", "pdf", "text"] = "text"
+    source_format: Literal["docx", "pdf", "text", "xlsx"] = "text"
     findings: list[DocumentSecurityFinding]
     if file_bytes is not None:
         fname = (filename or "").lower()
-        if fname.endswith(".docx") or file_bytes[:2] == b"PK":
+        if _is_xlsx_archive(file_bytes, fname):
+            from lexgraph_lah.spreadsheet.xlsx_firewall import inspect_xlsx_security
+
+            source_format = "xlsx"
+            xres = inspect_xlsx_security(file_bytes)
+            sanitized_text, findings, quarantined = (
+                xres.sanitized_text,
+                xres.findings,
+                xres.quarantined,
+            )
+        elif fname.endswith(".docx") or file_bytes[:2] == b"PK":
             source_format = "docx"
             sanitized_text, findings, quarantined = _inspect_docx_security(file_bytes)
         elif fname.endswith(".pdf") or file_bytes.startswith(b"%PDF"):

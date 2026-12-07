@@ -7,7 +7,7 @@
 ## `v2.0.0` Phase Checklist
 - [x] Phase 0: Chesterton's Fence audit, baseline benchmark (`110` scenarios / `550` runs), LOC census, and `ADR-012` blueprint (`v1.3.0` preserved)
 - [x] Phase 1: Symbolic monetary, `Act 378` stamp duty, penalty lattice, and `CapIllusionWitness` solver (`exposure/`)
-- [ ] Phase 2: OpenXML `.xlsx` firewall, `Decimal` formula DAG evaluator, trap scanner, and closed-loop compiler (`spreadsheet/`)
+- [x] Phase 2: OpenXML `.xlsx` firewall, `Decimal` formula DAG evaluator, trap scanner, and closed-loop compiler (`spreadsheet/`)
 - [ ] Phase 3: Post-signing obligation automaton, 16-territory `Act 388 s. 54` calendar, CAS store, and RFC 5545 `.ics` exporter (`runtime/`)
 - [ ] Phase 4: Zero-dependency JSON-RPC 2.0 LSP (`lsp/`) + REST, CLI (`SARIF`/`JUnit`), and `24`-tool MCP wiring
 - [ ] Phase 5: Institutional Legal Workbench `.xlsx` / waterfall / automaton simulator & Word Add-in badges + Playwright visual gate
@@ -38,6 +38,17 @@
 - **Verified Phase 1 Judges:**
   - `ruff check` (`0` issues), `ruff format --check` (`201` files formatted), `mypy src tests evals` (`Success: no issues found in 198 source files`)
   - `pytest -q`: `211 passed, 2 skipped in 100.29s`
+  - Phase 1 commit: `144f63a`
+
+## Phase 2 — OpenXML `.xlsx` Firewall, Safe Formula Engine & Compiler (`spreadsheet/`)
+
+- **Modules Created (`src/lexgraph_lah/spreadsheet/`, all `< 200` LOC):**
+  - `xlsx_firewall_rules.py` (`105`), `xlsx_styles_strings.py` (`116`), `xlsx_sheet_guard.py` (`157`), `xlsx_firewall.py` (`132`), `xlsx_coords.py` (`38`), `xlsx_parser.py` (`157`), `formula_funcs.py` (`150`), `formula_parser.py` (`73`), `formula_eval.py` (`173`), `xlsx_models.py` (`47`), `xlsx_trap_sheet_checks.py` (`179`), `xlsx_trap_rules.py` (`139`), `xlsx_scanner.py` (`140`), `xlsx_xml_helpers.py` (`121`), `xlsx_remediate.py` (`85`), `xlsx_compiler.py` (`166`), `__init__.py` (`41`)
+- **Modified:** `src/lexgraph_lah/schemas/domain.py` (`+xlsx` format/fields), `src/lexgraph_lah/security/doc_firewall.py` (`.xlsx` ZIP-safe pre-AST routing)
+- **Tests Created:** [test_xlsx_engine.py](../tests/test_xlsx_engine.py)
+- **Verified Phase 2 Judges:**
+  - `ruff check` (`0` issues), `ruff format --check` (`219` files formatted), `mypy src tests evals` (`Success: no issues found in 216 source files`)
+  - `pytest -q`: `215 passed, 2 skipped in 102.39s`
 
 ---
 

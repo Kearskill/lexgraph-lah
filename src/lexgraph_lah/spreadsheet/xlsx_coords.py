@@ -1,0 +1,49 @@
+"""Excel column/row coordinate conversion and range-expansion primitives."""
+
+from __future__ import annotations
+
+import re
+
+_CELL_REF_RE = re.compile(r"^\$?([A-Z]{1,3})\$?([1-9][0-9]*)$")
+
+
+def col_letters_to_index(col: str) -> int:
+    """Converts Excel column letters (`A`->1, `Z`->26, `AA`->27) to 1-based index."""
+    acc = 0
+    for ch in col.strip().upper():
+        acc = acc * 26 + (ord(ch) - ord("A") + 1)
+    return acc
+
+
+def index_to_col_letters(idx: int) -> str:
+    """Converts 1-based column index (`1`->`A`, `27`->`AA`) to column letters."""
+    if idx < 1:
+        raise ValueError(f"Column index must be >= 1, got {idx}")
+    chars: list[str] = []
+    n = idx
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        chars.append(chr(ord("A") + rem))
+    return "".join(reversed(chars))
+
+
+def parse_cell_ref(ref: str) -> tuple[int, int]:
+    """Parses `'C12'` or `'$C$12'` into `(col_idx, row_idx)` (both 1-based)."""
+    m = _CELL_REF_RE.match(ref.strip().upper())
+    if not m:
+        raise ValueError(f"Invalid Excel cell reference: {ref!r}")
+    return col_letters_to_index(m.group(1)), int(m.group(2))
+
+
+def expand_range_ref(range_expr: str) -> list[tuple[int, int]]:
+    """Expands `'A1:C3'` into row-major `(col_idx, row_idx)` coordinates."""
+    if ":" not in range_expr:
+        return [parse_cell_ref(range_expr)]
+    left, right = range_expr.split(":", 1)
+    c1, r1 = parse_cell_ref(left)
+    c2, r2 = parse_cell_ref(right)
+    return [
+        (c, r)
+        for r in range(min(r1, r2), max(r1, r2) + 1)
+        for c in range(min(c1, c2), max(c1, c2) + 1)
+    ]
