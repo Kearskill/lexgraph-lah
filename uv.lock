@@ -1408,7 +1408,7 @@ wheels = [
 
 [[package]]
 name = "openinference-instrumentation-langchain"
-version = "0.1.88"
+version = "0.1.91"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "openinference-instrumentation" },
@@ -1418,9 +1418,9 @@ dependencies = [
     { name = "opentelemetry-semantic-conventions" },
     { name = "wrapt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/28/8e/f3c7f77b67c29ed43745077d24ebd4243161bb4d21324435c205360ee3ed/openinference_instrumentation_langchain-0.1.88.tar.gz", hash = "sha256:03c7a40701caf02733137749bb4bea0b3c6419f6523b314fd9fa42533e6dd558", size = 81443, upload-time = "2026-11-19T08:28:31.091Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fd/a4/af42c0c255f659c462cf9359b3b3a2573a9c5cef76a89cbaaad089bd31d1/openinference_instrumentation_langchain-0.1.91.tar.gz", hash = "sha256:2068e6cf5c8ab3eb1b00859068297af4e8a6b2e93f7d10752ef9ccf5314068f9", size = 84327, upload-time = "2026-12-03T04:51:54.514Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9e/de/998ee9eecc676472bde9b8012707d51684cf1840eb847fdd84f8f1096f9e/openinference_instrumentation_langchain-0.1.88-py3-none-any.whl", hash = "sha256:dbd5d2b893758728b4f635a8bb6287f8b22289b726426ac1561a90ee411f77cc", size = 25491, upload-time = "2026-11-19T08:28:30.007Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/c9/e86be60d9efb535a6aaa1b41175606bcb55bec6c113eac640f9717f22377/openinference_instrumentation_langchain-0.1.91-py3-none-any.whl", hash = "sha256:e175ab1e83442881118eeb23e569df5ac6f3452710fff9255acfe697785a24a4", size = 25897, upload-time = "2026-12-03T04:51:53.078Z" },
 ]
 
 [[package]]
