@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from hypothesis import given
 from hypothesis import settings as hyp_settings
@@ -111,9 +112,9 @@ def test_signoff_gate_hard_blocks_strictly_on_breached_margin(
     current: float, floor: float
 ) -> None:
     hr = round(floor - current, 2)
-    status = (
-        "BREACHED_FLOOR" if hr < 0 else ("AT_FLOOR" if hr == 0 else "WITHIN_FALLBACK")
-    )
+    status: Literal[
+        "WITHIN_PREFERRED", "WITHIN_FALLBACK", "AT_FLOOR", "BREACHED_FLOOR"
+    ] = "BREACHED_FLOOR" if hr < 0 else ("AT_FLOOR" if hr == 0 else "WITHIN_FALLBACK")
     margin = ConcessionMargin(
         metric_key="incident_notice_max_hours",
         regime_id="ACT_709",
