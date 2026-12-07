@@ -1,3 +1,36 @@
+# `lexgraph-lah` Overnight Execution Log (`v2.0.0` Executable Obligations)
+
+- **Branch:** `feat/v2.0-executable-obligations`
+- **Base Commit:** `224e90c` (carrying forward `v1.3.0` commit `e2dfe0d` + `a8e01cc`)
+- **Session Start:** `2026-12-07 22:45 MYT`
+
+## `v2.0.0` Phase Checklist
+- [x] Phase 0: Chesterton's Fence audit, baseline benchmark (`110` scenarios / `550` runs), LOC census, and `ADR-012` blueprint (`v1.3.0` preserved)
+- [ ] Phase 1: Symbolic monetary, `Act 378` stamp duty, penalty lattice, and `CapIllusionWitness` solver (`exposure/`)
+- [ ] Phase 2: OpenXML `.xlsx` firewall, `Decimal` formula DAG evaluator, trap scanner, and closed-loop compiler (`spreadsheet/`)
+- [ ] Phase 3: Post-signing obligation automaton, 16-territory `Act 388 s. 54` calendar, CAS store, and RFC 5545 `.ics` exporter (`runtime/`)
+- [ ] Phase 4: Zero-dependency JSON-RPC 2.0 LSP (`lsp/`) + REST, CLI (`SARIF`/`JUnit`), and `24`-tool MCP wiring
+- [ ] Phase 5: Institutional Legal Workbench `.xlsx` / waterfall / automaton simulator & Word Add-in badges + Playwright visual gate
+- [ ] Phase 6: Deterministic AST mutation gate (`>= 92.0%` kill rate) & `10,000+` Hypothesis marathon property verification
+- [ ] Phase 7: `135`-scenario / 6-way ablation benchmark (`p50 < 5 ms`, `p95 < 35 ms`), latency profiling, and `v2.0.0` ship
+
+---
+
+## Phase 0 — Chesterton's Fence Audit & Baseline Metrics
+
+### Reconciled Baseline & Architectural Constraints
+- **Repository Baseline (`224e90c`):** `src/lexgraph_lah/` = `118` files / `57,620` LOC; `tests/` = `58` files / `16,686` LOC; `evals/` = `10` files / `8,327` LOC; `scripts/` = `3` files / `1,097` LOC.
+- **Preserved `v1.3.0` Reconciliation:** Existing tree already holds `ADR-011` (`v1.3.0`), `20` MCP tools, and `110` benchmark scenarios; therefore `v2.0.0` adds `ADR-012` in [ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md), grows MCP tools `20 -> 24`, and expands scenarios `110 -> 135` (`6`-way ablation).
+- **Environment Check (`Asia/Kuala_Lumpur`):** Windows Python 3.12 venv lacks `tzdata`; `runtime/calendar_my.py` uses `ZoneInfo("Asia/Kuala_Lumpur")` with `timezone(timedelta(hours=8), name="Asia/Kuala_Lumpur")` fallback (Malaysia fixed `UTC+08:00` year-round).
+- **Verified Phase 0 Judges:**
+  - `ruff check src tests evals scripts`: `0` issues
+  - `ruff format --check src tests evals scripts`: `189` files formatted
+  - `mypy src tests evals`: `Success: no issues found in 186 source files`
+  - `pytest -q`: `204 passed, 2 skipped in 102.92s`
+  - `evals.run_benchmark --mode mock --trials 5`: `110` scenarios (`550` runs), `100.00%` Verdict Acc, `100.00%` Determinism, `0.00%` Temporal Contamination, **`p50 = 2.78 ms`**, **`p95 = 27.83 ms`**.
+
+---
+
 # `lexgraph-lah` Overnight Execution Log (`v1.1.0` Systems & Calibration Mastery)
 
 - **Branch:** `feat/v1.1-systems-and-hardening`
