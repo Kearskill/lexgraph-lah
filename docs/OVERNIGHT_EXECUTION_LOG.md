@@ -6,7 +6,7 @@
 
 ## `v2.0.0` Phase Checklist
 - [x] Phase 0: Chesterton's Fence audit, baseline benchmark (`110` scenarios / `550` runs), LOC census, and `ADR-012` blueprint (`v1.3.0` preserved)
-- [ ] Phase 1: Symbolic monetary, `Act 378` stamp duty, penalty lattice, and `CapIllusionWitness` solver (`exposure/`)
+- [x] Phase 1: Symbolic monetary, `Act 378` stamp duty, penalty lattice, and `CapIllusionWitness` solver (`exposure/`)
 - [ ] Phase 2: OpenXML `.xlsx` firewall, `Decimal` formula DAG evaluator, trap scanner, and closed-loop compiler (`spreadsheet/`)
 - [ ] Phase 3: Post-signing obligation automaton, 16-territory `Act 388 s. 54` calendar, CAS store, and RFC 5545 `.ics` exporter (`runtime/`)
 - [ ] Phase 4: Zero-dependency JSON-RPC 2.0 LSP (`lsp/`) + REST, CLI (`SARIF`/`JUnit`), and `24`-tool MCP wiring
@@ -28,6 +28,16 @@
   - `mypy src tests evals`: `Success: no issues found in 186 source files`
   - `pytest -q`: `204 passed, 2 skipped in 102.92s`
   - `evals.run_benchmark --mode mock --trials 5`: `110` scenarios (`550` runs), `100.00%` Verdict Acc, `100.00%` Determinism, `0.00%` Temporal Contamination, **`p50 = 2.78 ms`**, **`p95 = 27.83 ms`**.
+  - Phase 0 commit: `d81d199`
+
+## Phase 1 — Symbolic Monetary, Stamp Duty & Liability-Cap Solver (`exposure/`)
+
+- **Modules Created (`src/lexgraph_lah/exposure/`, all `< 200` LOC):**
+  - `models.py` (`143` LOC), `fx.py` (`44` LOC), `cap_patterns.py` (`138` LOC), `cap_parser.py` (`154` LOC), `rule78.py` (`51` LOC), `penalty_lattice.py` (`174` LOC), `stamp_duty.py` (`145` LOC), `witnesses.py` (`140` LOC), `solver.py` (`155` LOC), `__init__.py` (`42` LOC)
+- **Tests Created:** [test_module_loc_budget.py](../tests/test_module_loc_budget.py), [test_exposure_solver.py](../tests/test_exposure_solver.py)
+- **Verified Phase 1 Judges:**
+  - `ruff check` (`0` issues), `ruff format --check` (`201` files formatted), `mypy src tests evals` (`Success: no issues found in 198 source files`)
+  - `pytest -q`: `211 passed, 2 skipped in 100.29s`
 
 ---
 
