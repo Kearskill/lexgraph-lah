@@ -25,7 +25,9 @@ from evals.calibration import (
     format_calibration_markdown,
 )
 from evals.models import BenchmarkCase, BenchmarkSummary, CaseTrialResult
+from evals.round_diff_runner import evaluate_v13_round_diff_case
 from evals.scenarios_v1 import get_v1_expansion_scenarios
+from evals.scenarios_v13 import get_v13_expansion_scenarios
 from lexgraph_lah.agents.graph import build_compliance_graph
 from lexgraph_lah.attestation.bundle import (
     build_lexpack_bundle,
@@ -1419,7 +1421,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             mock_attempts=[],
         ),
     ]
-    return base_cases + get_v1_expansion_scenarios()
+    return base_cases + get_v1_expansion_scenarios() + get_v13_expansion_scenarios()
 
 
 def _build_mock_llm_for_case(case: BenchmarkCase) -> MagicMock:
@@ -1449,6 +1451,15 @@ async def _run_single_trial(
     ablate_deontic_lattice: bool = False,
     ablate_precedence_dag: bool = False,
 ) -> CaseTrialResult:
+    if case.check_kind == "deal_room_round_diff":
+        return evaluate_v13_round_diff_case(
+            case,
+            trial_index=trial_index,
+            store=get_default_temporal_store(),
+            ledger=_get_bench_ledger(),
+            ablate_temporal=ablate_temporal,
+            ablate_precedence_dag=ablate_precedence_dag,
+        )
     if case.check_kind == "territorial_rerank":
         store = get_default_temporal_store()
         with measure_latency_ms() as elapsed_holder:
@@ -4517,7 +4528,7 @@ def main() -> None:
         "--suite",
         choices=["canonical", "oblique_stress", "all"],
         default="canonical",
-        help="Evaluation suite to execute: 'canonical' (100-case state machine), 'oblique_stress' (18 adversarial/OCR cases), or 'all'.",
+        help="Evaluation suite to execute: 'canonical' (110-case state machine), 'oblique_stress' (18 adversarial/OCR cases), or 'all'.",
     )
     parser.add_argument(
         "--calibration-report",

@@ -1,6 +1,6 @@
 [project]
 name = "lexgraph-lah"
-version = "1.0.0"
+version = "1.3.0"
 description = "Deterministic Multi-Agent Legal Compliance Engine with Point-in-Time Graph-RAG, Arize Phoenix OpenTelemetry, and FinOps MYR/USD Cost Tracking"
 readme = "README.md"
 authors = [

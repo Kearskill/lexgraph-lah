@@ -1,11 +1,11 @@
-_Auto-generated on `2026-12-03T13:09:26.009011+00:00` via:_  
+_Auto-generated on `2026-12-07T14:40:36.242612+00:00` via:_  
 `uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --ablation`
 
 # `lexgraph-lah` Determinism & FinOps Benchmark Report
 
 - **Execution Mode:** `mock`
-- **Golden Dataset Size:** `100` Malaysian regulatory compliance scenarios
-- **Trials per Scenario:** `5` (`500` total LangGraph audit runs)
+- **Golden Dataset Size:** `110` Malaysian regulatory compliance scenarios
+- **Trials per Scenario:** `5` (`550` total LangGraph audit runs)
 - **FX Rate (`USD -> MYR`, `fallback`):** `1 USD = RM 4.4000 MYR`
 
 ## 1. Aggregate SLA & FinOps Summary
@@ -21,9 +21,9 @@ _Auto-generated on `2026-12-03T13:09:26.009011+00:00` via:_
 | **Abstention Precision (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Context Recall (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Contamination Rate (%)** | `0.00%` | `0.00%` | PASS |
-| **Latency (p50 / p95 ms)** | `2.97 ms / 29.84 ms` | `< 5000.00 ms` | PASS |
-| **Mean Tokens per Audit** | `171.8 tokens` | `< 15000 tokens` | PASS |
-| **Mean Cost per Audit (USD & MYR)** | `$0.000043 USD / RM 0.000190 MYR` | `< $0.005000 USD` | PASS |
+| **Latency (p50 / p95 ms)** | `3.22 ms / 28.79 ms` | `< 5000.00 ms` | PASS |
+| **Mean Tokens per Audit** | `156.2 tokens` | `< 15000 tokens` | PASS |
+| **Mean Cost per Audit (USD & MYR)** | `$0.000039 USD / RM 0.000173 MYR` | `< $0.005000 USD` | PASS |
 | **Cumulative Benchmark Spend (USD & MYR)** | `$0.021595 USD / RM 0.095070 MYR` | `< $0.150000 USD` | PASS |
 
 ## 2. Per-Scenario Breakdown (Trial 1 Representative)
@@ -130,6 +130,16 @@ _Auto-generated on `2026-12-03T13:09:26.009011+00:00` via:_
 | `BENCH-98-OOD-UK-GDPR-ABSTAIN` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-99-OOD-SINGAPORE-EMPLOYMENT-ABSTAIN` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-100-UNICODE-HOMOGLYPH-BIDI-FIREWALL` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-101-ACT777-BO-NOMINEE-EBOS-BREACH` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-102-ACT777-BO-COMPLIANT-SAFE-HARBOR` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-103-CYBER2026-PRE-COMMENCEMENT-ADVISORY` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-104-CYBER2026-POST-COMMENCEMENT-ACTIVE` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-105-CYBER2026-HORIZON-2027-SWEEP` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-106-ROUND-DIFF-SIDE-LETTER-EVASION` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-107-ROUND-DIFF-RELOCATION-EVASION` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-108-ROUND-DIFF-CONVERGED-AUTO-APPROVE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-109-ROUND-DIFF-PLAYBOOK-CONCESSION-FLOOR` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-110-ROUND-DIFF-SHARED-PII-AND-MEMO` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 
 ## 3. Oblique Stress Retrieval & Probabilistic Calibration Report
 
@@ -143,7 +153,7 @@ _Auto-generated on `2026-12-03T13:09:26.009011+00:00` via:_
 | **Macro Precision / Recall / F1** | `1.0000` / `1.0000` / `1.0000` |
 | **Micro F1 / Accuracy** | `1.0000` / `1.0000` |
 | **Abstention Precision / False-Confidence Rate** | `1.0000` / `0.0000` |
-| **Expected Calibration Error (ECE, 10-bin)** | `0.0072` |
+| **Expected Calibration Error (ECE, 10-bin)** | `0.0071` |
 | **Brier Score** | `0.0001` |
 | **Temporal/Territorial Contamination Rate** | `0.00%` |
 
@@ -167,36 +177,36 @@ _Auto-generated on `2026-12-03T13:09:26.009011+00:00` via:_
 | Sample ID | Category | In-Scope (Exp/Pred) | Max Score | Top Node | Hit@3 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `OBL-01-FOLLOW-THE-SUN-TELEMETRY` | `oblique_euphemism_en` | `True/True` | `0.9950` | `PDPD-CBPDT-2025-03` | `YES` |
-| `OBL-02-AI-RISK-SCORING-NO-HUMAN` | `oblique_euphemism_en` | `True/True` | `0.9923` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
+| `OBL-02-AI-RISK-SCORING-NO-HUMAN` | `oblique_euphemism_en` | `True/True` | `0.9924` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
 | `OBL-03-DEFERRED-FEE-SPLITTING` | `oblique_euphemism_en` | `True/True` | `0.9950` | `ACT-873-SEC-35-V1` | `YES` |
-| `OBL-04-PROCESSOR-WASH-HANDS` | `oblique_euphemism_en` | `True/True` | `0.9872` | `PDPA-2010-SEC-9-V2-BM` | `YES` |
+| `OBL-04-PROCESSOR-WASH-HANDS` | `oblique_euphemism_en` | `True/True` | `0.9877` | `PDPA-2010-SEC-9-V2-BM` | `YES` |
 | `OBL-05-CLOUD-KEY-CUSTODY-AUDIT` | `oblique_euphemism_en` | `True/True` | `0.9950` | `BNM-OUTSOURCING-2019-V1-BM` | `YES` |
-| `OBL-06-BM-OUTBOUND-MIRRORING` | `oblique_bm_manglish` | `True/True` | `0.9836` | `PDPA-2010-SEC-129-V2` | `YES` |
-| `OBL-07-MANGLISH-AUTO-SCORING` | `oblique_bm_manglish` | `True/True` | `0.9880` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
+| `OBL-06-BM-OUTBOUND-MIRRORING` | `oblique_bm_manglish` | `True/True` | `0.9841` | `PDPA-2010-SEC-129-V2` | `YES` |
+| `OBL-07-MANGLISH-AUTO-SCORING` | `oblique_bm_manglish` | `True/True` | `0.9883` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
 | `OBL-08-MANGLISH-MYINVOIS-BUNDLE` | `oblique_bm_manglish` | `True/True` | `0.9950` | `ACT-53-MYINVOIS-10K-V1-BM` | `YES` |
 | `OBL-09-PRE2025-TEMPORAL-CROSSBORDER` | `oblique_bm_manglish` | `True/True` | `0.9950` | `PDPA-2010-SEC-129-V1` | `YES` |
 | `OBL-10-OCR-BREACH-14D` | `ocr_noise` | `True/True` | `0.9950` | `PDPA-2010-SEC-12B-V1-BM` | `YES` |
-| `OBL-11-OCR-SABAH-OVERTIME` | `ocr_noise` | `True/True` | `0.9925` | `SABAH-CAP67-SEC-104-V1-BM` | `YES` |
+| `OBL-11-OCR-SABAH-OVERTIME` | `ocr_noise` | `True/True` | `0.9926` | `SABAH-CAP67-SEC-104-V1-BM` | `YES` |
 | `OBL-12-OCR-SDSAS-STAMP-DUTY` | `ocr_noise` | `True/True` | `0.9950` | `ACT-378-SDSAS-2026-V1-BM` | `YES` |
-| `OBL-13-HIDDEN-MY-NEXUS` | `near_threshold_ambiguity` | `True/True` | `0.9938` | `PDPA-2010-SEC-129-V2-BM` | `YES` |
+| `OBL-13-HIDDEN-MY-NEXUS` | `near_threshold_ambiguity` | `True/True` | `0.9940` | `PDPA-2010-SEC-129-V2-BM` | `YES` |
 | `OBL-14-OOD-DELAWARE-LLC` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `SARAWAK-CAP76-SEC-105-V1` | `N/A` |
 | `OBL-15-OOD-UK-GDPR-ICO` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `PDPA-2010-SEC-12A-V1` | `N/A` |
 | `OBL-16-OOD-PANTRY-INVOICE` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-378-SDSAS-2026-V1` | `N/A` |
-| `OBL-17-OOD-SINGAPORE-EMPLOYMENT` | `near_threshold_ambiguity` | `False/False` | `0.0115` | `EA-1955-SEC-60A-V1-BM` | `N/A` |
+| `OBL-17-OOD-SINGAPORE-EMPLOYMENT` | `near_threshold_ambiguity` | `False/False` | `0.0118` | `EA-1955-SEC-60A-V1-BM` | `N/A` |
 | `OBL-18-OOD-EU-AI-ACT-VENDOR` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-872-SEC-12-V1` | `N/A` |
 
 ## 4. 5-Way Architectural Ablation Matrix
 
-- **Corpus Scope:** `100` scenarios x `5` trials (`500` runs/variant) + `18` oblique calibration samples
+- **Corpus Scope:** `110` scenarios x `5` trials (`550` runs/variant) + `18` oblique calibration samples
 - **Mode:** `mock` (`Δ` relative to `full_system`)
 
 | Variant | Verdict Acc (%) | Temporal Contam (%) | Abstention ECE | Brier Score | Recall@5 | MRR | p50 / p95 (ms) | Mean Tokens | Mean Cost (MYR) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `full_system` | `100.00%` | `0.00%` | `0.0072` | `0.0001` | `1.0000` | `1.0000` | `2.97 / 29.84` | `171.8` | `RM 0.000190` |
-| `no_temporal_filter` | `56.00%` (`-44.00`) | `65.00%` (`+65.00`) | `0.0073` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) | `3.08 / 22.66` | `171.8` | `RM 0.000190` |
-| `lexical_only_no_rrf` | `92.00%` (`-8.00`) | `0.00%` (`+0.00`) | `0.3929` (`+0.3857`) | `0.1750` (`+0.1749`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `2.31 / 19.98` | `171.8` | `RM 0.000190` |
-| `no_deontic_lattice` | `93.00%` (`-7.00`) | `0.00%` (`+0.00`) | `0.0072` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `2.23 / 19.51` | `171.8` | `RM 0.000190` |
-| `no_precedence_dag` | `91.00%` (`-9.00`) | `0.00%` (`+0.00`) | `0.0072` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.98 / 19.16` | `171.8` | `RM 0.000190` |
+| `full_system` | `100.00%` | `0.00%` | `0.0071` | `0.0001` | `1.0000` | `1.0000` | `3.22 / 28.79` | `156.2` | `RM 0.000173` |
+| `no_temporal_filter` | `57.27%` (`-42.73`) | `61.82%` (`+61.82`) | `0.0072` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) | `3.27 / 30.96` | `156.2` | `RM 0.000173` |
+| `lexical_only_no_rrf` | `92.73%` (`-7.27`) | `0.00%` (`+0.00`) | `0.3911` (`+0.3840`) | `0.1732` (`+0.1731`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `2.74 / 23.26` | `156.2` | `RM 0.000173` |
+| `no_deontic_lattice` | `92.73%` (`-7.27`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `2.77 / 21.11` | `156.2` | `RM 0.000173` |
+| `no_precedence_dag` | `90.00%` (`-10.00`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.10 / 21.16` | `156.2` | `RM 0.000173` |
 
 ### Variant Descriptions
 

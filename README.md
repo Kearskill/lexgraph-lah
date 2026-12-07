@@ -10,15 +10,15 @@
 
 ## 60-Second Executive Architecture Summary
 
-- **The Problem:** Auditing Malaysian commercial contracts across overlapping 2025–2026 statutes (`Act 709` PDPA A1727, `Act 854` Cyber Security, `BNM RMiT`, `Act 378` Stamp SDSAS, `Act 53` MyInvois `>RM10k`, `Act 872` Gig Workers, `Act 873` Consumer Credit, `Act 877` Cross-Border Insolvency, `Act 882` Government Procurement `GAZETTED_PENDING_COMMENCEMENT`, `Act 694 s. 17A`, `Act 712`, `Act 758 s. 133`, `Act 599 Part IIIA`, `MOSTI AIGE`) breaks flat vector RAG: pre/post-amendment provisions leak across dates, stochastic LLMs fail numeric deadline arithmetic (`1h` vs `6h` vs `72h` vs `7d`), single-doc reviewers miss cross-contract DPA/SOW precedence traps, and hidden OOXML/PDF prompt injections or Unicode bidi overrides bypass naive parsers.
-- **Neuro-Symbolic Unit Economics:** Deterministic $O(V + E)$ symbolic engines handle document firewalling, PII scrubbing (`<50ms`, AES-256-GCM AAD vault), Contract AST trap detection, deontic envelope solving, multi-doc Deal-Room DAG & Minimal Unsatisfiable Conflict Core solving, bilingual `lxml` OOXML Omnibus Addendum & Regulator Filing Pack compilation, OOXML track-changes diffing & counter-redline `.docx` compilation, 3-tier tenant playbooks, and SLA cascades at **`$0.00 USD` (`0` LLM tokens)**, while full `100`-scenario benchmark execution maintains `ClauseASTCache` hits at **`$0.00`**.
+- **The Problem:** Auditing Malaysian commercial contracts across overlapping 2025–2027 statutes (`Act 709` PDPA A1727, `Act 854` Cyber Security, `BNM RMiT`, `Act 777` Div. 8A Beneficial Ownership A1701, `Cybercrimes Bill 2026` `PASSED_PENDING_COMMENCEMENT`, `Act 378` Stamp SDSAS, `Act 53` MyInvois `>RM10k`, `Act 872` Gig Workers, `Act 873` Consumer Credit, `Act 877` Cross-Border Insolvency, `Act 882` Government Procurement `GAZETTED_PENDING_COMMENCEMENT`, `Act 694 s. 17A`, `Act 712`, `Act 758 s. 133`, `Act 599 Part IIIA`, `MOSTI AIGE`) breaks flat vector RAG: pre/post-amendment provisions leak across dates, stochastic LLMs fail numeric deadline arithmetic (`1h` vs `6h` vs `72h` vs `7d` vs `14d`), single-doc reviewers miss cross-contract DPA/SOW/side-letter evasion traps, and hidden OOXML/PDF prompt injections or Unicode bidi overrides bypass naive parsers.
+- **Neuro-Symbolic Unit Economics:** Deterministic $O(V + E)$ symbolic engines handle document firewalling, PII scrubbing (`<50ms`, AES-256-GCM AAD vault), Contract AST trap detection, deontic envelope solving, multi-doc Deal-Room DAG & Minimal Unsatisfiable Conflict Core solving, multi-round convergence & evasion diffing (`DealRoomRoundDiffSolver`), `SignOffMatrixResolver`, bilingual `lxml` OOXML Omnibus Addendum, Closing Sign-Off Memo & Regulator Filing Pack compilation, OOXML track-changes diffing & counter-redline `.docx` compilation, 3-tier tenant playbooks, and SLA cascades at **`$0.00 USD` (`0` LLM tokens)**, while full `110`-scenario benchmark execution maintains `ClauseASTCache` hits at **`$0.00`**.
 - **Zero Temporal Leakage & Calibrated Retrieval:** Bi-temporal (`as_of_date`) and 5-tier territorial (`Sabah`, `Sarawak`, `Labuan`, `Peninsular`, `Federal`) filters execute **before** bilingual `BM25F + Subword/Dense + RRF (k=60)` retrieval (`0.00%` temporal contamination, `0.78` calibrated abstention gate).
 - **3-Line Zero-Config Quickstart:**
   ```bash
   uv sync --all-extras --dev --frozen && uv run lexgraph-lah
   # Open http://localhost:8000/demo -> click any 1-click "Load Sample Scenario" preset
   ```
-- **Deep Dives:** [Staff Architecture Decisions (ADR-001..010)](./docs/ARCHITECTURE_DECISIONS.md) &bull; [Benchmark & 5-Way Ablation Report](./docs/BENCHMARK_REPORT.md) &bull; [Evaluation & Limitations](./docs/EVALUATION_AND_LIMITATIONS.md) &bull; [Word Add-in Simulator (`http://localhost:8000/word-addin/simulator`)](./docs/ui-preview/08-word-safe-harbor-studio.png)
+- **Deep Dives:** [Staff Architecture Decisions (ADR-001..011)](./docs/ARCHITECTURE_DECISIONS.md) &bull; [Benchmark & 5-Way Ablation Report](./docs/BENCHMARK_REPORT.md) &bull; [Evaluation & Limitations](./docs/EVALUATION_AND_LIMITATIONS.md) &bull; [Word Add-in Simulator (`http://localhost:8000/word-addin/simulator`)](./docs/ui-preview/08-word-safe-harbor-studio.png)
 
 ---
 
@@ -41,6 +41,8 @@
   - **Stamp Act 1949 [Act 378] & Tax Measures Act 2025 (SDSAS, eff. `2026-01-01`):** Section 52 evidentiary inadmissibility, 30-day SDSAS self-assessment return & payment window, employment contract stamp duty exemption threshold shift from `RM300` to `RM3,000/month`, and `8%` foreign residential property transfer duty tier.
   - **Income Tax Act 1967 [Act 53] s. 82C & s. 120(1)(d) (LHDN `MyInvois` e-Invoicing):** Phased commencement (`2024-08-01`, `2025-01-01`, `2025-07-01`, `2026-01-01`), `> RM10,000` single-transaction consolidated e-invoice prohibition (eff. `2026-01-01`), `RM3,000,000` annual revenue exemption update (eff. `2026-08-30` with related/holding-company non-exemption carve-out), `72-hour` UIN cancellation/rejection window, self-billed foreign import duties, `<w:tbl>` `Jadual Pembayaran` checks, and `s. 120(1)(d)` penalties (`RM200–RM20,000` / `6m`).
   - **MOSTI National Guidelines on AI Governance & Ethics (`AIGE`, eff. `2024-09-20`):** Modeled distinctly under `VOLUNTARY_GUIDELINE` deontic modality covering the 7 principles, human-in-the-loop oversight, AI audit trail retention, and PDPA `s. 9` / `s. 129` cross-links alongside **BNM Outsourcing + RMiT** cryptographic key ownership (BYOK), sub-contractor prior approval, and regulator right-of-audit mandates.
+  - **Companies Act 2016 [Act 777] Division 8A (`ss. 60A–60E` via Act A1701), SSM BO Guidelines (rev. `2025-01-10`) & Practice Directive 7/2021 (rev. `2026-08-05`):** Enforces natural-person beneficial ownership (`>= 20%` shares/voting rights or effective control; corporate nominee shields invalid including `<w:tbl>` shareholding annexes), `14-day` Register of BO updates & SSM `e-BOS` change-lodgements (with `Act 388 s. 54` holiday rollover and MBRS pre-lodgement interlock), `7-year` post-cessation BO retention floor (`RM20,000 + RM500/day`), and bilateral `s. 60C`/`60D` disclosure warranties (`RM50,000` ceiling).
+  - **Cybercrimes Bill 2026 (`PASSED_PENDING_COMMENCEMENT`):** Passed Dewan Rakyat `2026-07-01` & Dewan Negara `2026-08-04`; linked via `REPEALS_UPON_COMMENCEMENT` edge from `Computer Crimes Act 1997 [Act 563]` Clause 61 (`CYBERCRIMES_BILL_2026_COMMENCEMENT_DATE`, default `2027-03-01`). Emits `PRE_COMMENCEMENT_ADVISORY` pre-cutover and active Clauses 10–12 (unauthorized access/interception & forensic preservation) + Clauses 18–19 (MyDigital ID non-delegation) post-cutover, with automatic `horizon_sweep.py` transition detection.
   - **Digital Signature Act 1997 [Act 562]** and **Computer Crimes Act 1997 [Act 563]**.
 - **Interpretation Acts 1948 and 1967 [Act 388]** (`s. 54` computation of time & weekend/weekly-holiday rollover, `s. 63` bilingual prevalence) and 5-way East/West/Offshore territorial statutes (`Act 265`, `Sabah Cap. 67`, `Sarawak Cap. 76`, `Labuan Act 704`, `Act 136`, `Act 658`, `Act 574`).
 
@@ -53,8 +55,8 @@
 2. **Adversarial OOXML/PDF Firewall, Zip-Bomb Guards & Counterparty Track-Changes Critic (`doc_firewall.py`, `docx_redline_critic.py`):**
    - Zero-token inspection (`$0.00 USD`) of `.docx` (including `word/comments.xml`, `word/commentsExtended.xml`, `word/footnotes.xml`, `word/endnotes.xml`, and `DOCX_MAX_XML_PART_BYTES` per-part ceilings), `.pdf`, and raw text **before** AST parsing: enforces `validate_zip_archive_safety`, quarantines `<w:vanish/>`, `<w:webHidden/>`, micro/near-white fonts, macros, `customXml`, PDF `3 Tr` / off-page `Tm`/`Td` layers, and bilingual EN/BM IPI/statutory-spoofing directives.
    - Parses counterparty OOXML track-changes (`<w:ins>`, `<w:del>`, `<w:moveFrom>`, `<w:moveTo>`) and comment threads (`<w:commentRangeStart>`, `word/comments.xml`) into `CounterpartyRedlineDiff`, classifying baseline-vs-proposed clauses against `DeonticEnvelopeResolver` as `COMPLIANT_ACCEPT`, `DEONTIC_REGRESSION`, `COMMENT_CONFLICT`, or `NEUTRAL_EDIT` with PII vaulting and Ed25519 attestation in `0` LLM tokens.
-3. **Dual-Backend Temporal Graph Store & Gazette CLI (`temporal_store.py`, `commercial_statutes.py`, `gazette_ingestor.py`):**
-   - Zero-dependency `InMemoryGraphBackend` (`GRAPH_BACKEND=memory`, seeding `232` statutory nodes and `943` edges across `24` regimes, including `2026-12-01` Act A1800/A1801 cutovers) alongside parameterized Cypher `Neo4jGraphBackend` (`GRAPH_BACKEND=neo4j` against Neo4j 5), plus idempotent JSON/XML Federal Gazette validation & CLI ingestion.
+3. **Dual-Backend Temporal Graph Store & Gazette CLI (`temporal_store.py`, `commercial_statutes.py`, `bo_statutes.py`, `cybercrimes_statutes.py`, `gazette_ingestor.py`):**
+   - Zero-dependency `InMemoryGraphBackend` (`GRAPH_BACKEND=memory`, seeding `254` statutory nodes and `1042` edges across `26` regimes, including `2026-12-01` Act A1800/A1801, Act 777 Div. 8A, and passed-pending-commencement Cybercrimes Bill 2026 Clause 61 transition) alongside parameterized Cypher `Neo4jGraphBackend` (`GRAPH_BACKEND=neo4j` against Neo4j 5), plus idempotent JSON/XML Federal Gazette validation & CLI ingestion.
 4. **Structured OOXML Table Schedules, Sub-Processor SLA Cascade Verifier, Incident Playbooks & Expanded PII Vault:**
    - Parses `<w:tbl>` schedules (`Jadual` / `Lampiran`) into structured `SCHEDULE` `ContractClauseNode`s with `table_rows` and evaluates 2026 Act 378/Act 53/AIGE/BNM Outsourcing rules in `0` tokens (`fiscal_aige_scanner.py`).
    - Verifies upstream-vs-downstream sub-processor notice windows across `DATA_USER_CONTROLLER`, `NCII_ENTITY`, `BNM_FINANCIAL_INSTITUTION`, and `PUBLIC_SECTOR_AGENCY_ACT_864` (`sla_cascade.py`), flagging `SLA_CASCADE_BREACH` on impossible windows or `< 25%` operational triage buffers, generating bilingual EN/BM redlines, and compiling chronological UTC + `Asia/Kuala_Lumpur` incident deadline playbooks with `Act 388 s. 54` metadata.
@@ -162,9 +164,10 @@ uv run lexgraph-lah audit ./contracts \
   --output lexgraph.sarif \
   --fail-on BREACH
 
-# Multi-document Deal-Room audit (folder or raw .zip) + JUnit XML / signed .lexpack.zip + Omnibus Addendum:
+# Multi-document Deal-Room audit, Multi-Round Evasion Diff & Closing Sign-Off gate:
 uv run lexgraph-lah deal-room ./deal_packet --as-of 2026-09-15 --format junit --compile-addendum omnibus.docx
 uv run lexgraph-lah deal-room ./deal_packet.zip --as-of 2026-09-15 --format lexpack --output deal_packet.lexpack.zip
+uv run lexgraph-lah diff-rounds --baseline ./round1 --incoming ./round2 --as-of 2026-12-07 --format sarif --output round_diff.sarif --fail-on-evasion
 
 # Bi-temporal statutory diff, multi-year cutover horizon sweep & offline regulator filing pack:
 uv run lexgraph-lah diff-statute --act PDPA-2010-SEC-9-V2 --from 2024-06-15 --to 2026-09-15
@@ -187,11 +190,15 @@ uv run lexgraph-lah regulatory-pack --incident-json incident.json --format lexpa
 | `/api/v1/negotiation/diff-docx` | `POST` | Zero-token counterparty OOXML track-changes & comment-thread negotiation critic returning `CounterpartyRedlineDiff` + attestation. |
 | `/api/v1/negotiation/compile-counter-docx` | `POST` | Zero-token round-trip `.docx` compiler (`<w:del>`/`<w:ins>` + `word/comments.xml` + tenant playbook + strict PII re-hydration + Ed25519). |
 | `/api/v1/deal-room/sample-packet` | `GET` | Returns canonical Malaysian Cloud & 5-doc FinTech Deal Packets for UI/CLI verification. |
-| `/api/v1/deal-room/verify` | `POST` | Zero-token multi-document Deal-Room Coherence Verifier (`2..15` instruments, MUS `ConflictWitness`) & tenant persistence. |
+| `/api/v1/deal-room/round-diff-preset` | `GET` | Returns FinTech/Corporate Guarantee Round 1 vs Round 2 evasion & BO convergence preset. |
+| `/api/v1/deal-room/verify` | `POST` | Zero-token multi-document Deal-Room Coherence Verifier (`2..15` instruments, MUS `ConflictWitness`, optional `previous_packet_id` round linkage) & tenant persistence. |
+| `/api/v1/deal-room/diff-rounds` | `POST` | Zero-token Multi-Round Deal-Room Convergence, Evasion Witness Critic (`CROSS_DOCUMENT_EVASION`), `ConcessionMargin`, & `SignOffMatrix` solver (JSON IDs/docs or multipart `.zip`/`.docx`). |
 | `/api/v1/deal-room/upload-zip` | `POST` | Zero-token raw `.zip` Deal-Room upload with zip-bomb/traversal firewall, deal-wide shared PII scrubbing, and `format=json\|lexpack` output. |
 | `/api/v1/deal-room` | `GET` | Lists tenant-scoped persisted Deal-Room packets with pagination (`limit`, `offset`). |
 | `/api/v1/deal-room/{packet_id}` | `GET` | Retrieves a tenant-scoped persisted `DealRoomPacketRecord` & coherence report. |
+| `/api/v1/deal-room/{packet_id}/history` | `GET` | Returns chronological multi-round packet lineage isolated to caller `tenant_id`. |
 | `/api/v1/deal-room/{packet_id}/compile-omnibus-addendum` | `POST` | Compiles deterministic bilingual EN/BM Omnibus Remediation Addendum `.docx` (`lxml` + Ed25519 + PII rehydration). |
+| `/api/v1/deal-room/{packet_id}/compile-signoff-memo` | `POST` | Compiles deterministic bilingual EN/BM Closing Sign-Off Gate Memorandum (`format=json\|docx\|lexpack` + `doc_firewall` + tenant PII rehydration). |
 | `/api/v1/deontic/envelope` | `GET` | Zero-token `DeonticEnvelopeResolver` returning strictest bounds, `VOLUNTARY_GUIDELINE` separation, and `recipient_obligations`. |
 | `/api/v1/deontic/incident-playbook` | `POST` | Zero-token multi-regulator incident timeline compiler (`UTC` + `Asia/Kuala_Lumpur`, `Act 388 s. 54`) + SLA cascade warnings. |
 | `/api/v1/deontic/regulatory-pack` | `POST` | Zero-token Regulator Notification & Closing Readiness Pack compiler (`format=json\|docx\|lexpack`) with tenant-scoped PII rehydration & Ed25519. |
@@ -221,7 +228,7 @@ uv run lexgraph-lah regulatory-pack --incident-json incident.json --format lexpa
 | `/word-addin/taskpane` | `GET` | Compact `350px` Institutional Word Task Pane with `Audit Findings` & `Safe-Harbor Studio` tabs and SSE progress. |
 | `/word-addin/safe-harbor-clauses` | `GET` | Returns curated bilingual EN/BM Safe-Harbor Statutory Clauses filterable by regime code. |
 | `/word-addin/simulator` | `GET` | Split-screen browser Word Simulator (paper contract canvas + margin comments rail + Safe-Harbor Studio + `350px` task pane). |
-| `/mcp` | `POST` | Streamable HTTP JSON-RPC 2.0 MCP server (`18` tools including `verify_deal_room_coherence`, `compile_deal_room_omnibus_addendum`, & `compile_regulatory_filing_pack`; stdio via `python -m lexgraph_lah.mcp.jsonrpc --stdio`). |
+| `/mcp` | `POST` | Streamable HTTP JSON-RPC 2.0 MCP server (`20` tools including `diff_deal_room_rounds`, `resolve_signoff_matrix`, `verify_deal_room_coherence`, `compile_deal_room_omnibus_addendum`, & `compile_regulatory_filing_pack`; stdio via `python -m lexgraph_lah.mcp.jsonrpc --stdio`). |
 
 ---
 
@@ -252,11 +259,11 @@ HYPOTHESIS_PROFILE=marathon uv run pytest -q
 uv run python scripts/verify_prod_config.py
 ```
 
-### 2. Run the 100-Scenario Determinism, Oblique Stress & 5-Way Ablation Benchmarks
+### 2. Run the 110-Scenario Determinism, Oblique Stress & 5-Way Ablation Benchmarks
 
 ```bash
 uv run python -m evals.run_benchmark --mode mock --trials 5
-# Full 100-Scenario x 5-Trial (500-Run) + Oblique Calibration + 5-Way Ablation Matrix (writes docs/BENCHMARK_REPORT.md):
+# Full 110-Scenario x 5-Trial (550-Run) + Oblique Calibration + 5-Way Ablation Matrix (writes docs/BENCHMARK_REPORT.md):
 uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --ablation
 # Include HITL-exported golden JSONL regression cases:
 uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --extra-jsonl hitl_golden.jsonl
@@ -264,11 +271,11 @@ uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --extra-
 uv run python -m evals.run_benchmark --mode live --trials 3
 ```
 
-See [docs/BENCHMARK_REPORT.md](./docs/BENCHMARK_REPORT.md) for the live-generated `100`-scenario / `500`-run tables, `ECE`/`Brier`/`Recall@K` sweep, and 5-way ablation deltas.
+See [docs/BENCHMARK_REPORT.md](./docs/BENCHMARK_REPORT.md) for the live-generated `110`-scenario / `550`-run tables, `ECE`/`Brier`/`Recall@K` sweep, and 5-way ablation deltas.
 
 | Metric | Observed (`--suite all --mode mock --trials 5`) | SLA Target | Status |
 | :--- | :--- | :--- | :--- |
-| **Scenarios x Trials** | `100 scenarios x 5 trials (500 runs)` | `>= 18 scenarios` | PASS |
+| **Scenarios x Trials** | `110 scenarios x 5 trials (550 runs)` | `>= 18 scenarios` | PASS |
 | **Determinism Consistency (%)** | `100.00%` | `100.00%` | PASS |
 | **Cross-Trial Verdict Stability (%)** | `100.00%` | `100.00%` | PASS |
 | **Verdict Accuracy (%)** | `100.00%` | `>= 95.00%` | PASS |
@@ -278,17 +285,17 @@ See [docs/BENCHMARK_REPORT.md](./docs/BENCHMARK_REPORT.md) for the live-generate
 | **Abstention Precision (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Context Recall (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Contamination Rate (%)** | `0.00%` | `0.00%` | PASS |
-| **Latency p50 / p95 (ms)** | `2.97 ms / 29.84 ms` | `< 5000.00 ms` | PASS |
-| **Mean Tokens per Audit** | `171.8 tokens` | `< 15000 tokens` | PASS |
-| **Mean Cost per Audit (USD & MYR)** | `$0.000043 USD / RM 0.000190 MYR` | `< $0.005000 USD` | PASS |
+| **Latency p50 / p95 (ms)** | `3.22 ms / 28.79 ms` | `< 5000.00 ms` | PASS |
+| **Mean Tokens per Audit** | `156.2 tokens` | `< 15000 tokens` | PASS |
+| **Mean Cost per Audit (USD & MYR)** | `$0.000039 USD / RM 0.000173 MYR` | `< $0.005000 USD` | PASS |
 
-| Ablation Variant (`100 x 5 = 500 runs` + `18` oblique) | Verdict Acc (%) | Temporal Contam (%) | Abstention ECE | Brier Score | Recall@5 | MRR |
+| Ablation Variant (`110 x 5 = 550 runs` + `18` oblique) | Verdict Acc (%) | Temporal Contam (%) | Abstention ECE | Brier Score | Recall@5 | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `full_system` | `100.00%` | `0.00%` | `0.0072` | `0.0001` | `1.0000` | `1.0000` |
-| `no_temporal_filter` | `56.00%` (`-44.00`) | `65.00%` (`+65.00`) | `0.0073` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) |
-| `lexical_only_no_rrf` | `92.00%` (`-8.00`) | `0.00%` (`+0.00`) | `0.3929` (`+0.3857`) | `0.1750` (`+0.1749`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) |
-| `no_deontic_lattice` | `93.00%` (`-7.00`) | `0.00%` (`+0.00`) | `0.0072` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) |
-| `no_precedence_dag` | `91.00%` (`-9.00`) | `0.00%` (`+0.00`) | `0.0072` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) |
+| `full_system` | `100.00%` | `0.00%` | `0.0071` | `0.0001` | `1.0000` | `1.0000` |
+| `no_temporal_filter` | `57.27%` (`-42.73`) | `61.82%` (`+61.82`) | `0.0072` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) |
+| `lexical_only_no_rrf` | `92.73%` (`-7.27`) | `0.00%` (`+0.00`) | `0.3911` (`+0.3840`) | `0.1732` (`+0.1731`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) |
+| `no_deontic_lattice` | `92.73%` (`-7.27`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) |
+| `no_precedence_dag` | `90.00%` (`-10.00`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) |
 
 ---
 

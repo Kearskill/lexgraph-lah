@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -221,6 +222,14 @@ def validate_env_example_text(env_text: str) -> list[str]:
         if bad_tok in low_text:
             errors.append(
                 f"Forbidden default/weak secret token '{bad_tok}' found in .env.prod.example."
+            )
+    comm_val = defined.get("CYBERCRIMES_BILL_2026_COMMENCEMENT_DATE", "")
+    if comm_val:
+        try:
+            date.fromisoformat(comm_val)
+        except ValueError:
+            errors.append(
+                f"CYBERCRIMES_BILL_2026_COMMENCEMENT_DATE='{comm_val}' must be ISO YYYY-MM-DD."
             )
     return errors
 

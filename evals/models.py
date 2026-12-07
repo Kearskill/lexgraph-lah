@@ -48,6 +48,7 @@ class BenchmarkCase(BaseModel):
         "hitl_golden",
         "commercial_statute_ast",
         "deal_room_scenario",
+        "deal_room_round_diff",
         "omnibus_addendum_ooxml",
         "deontic_lattice_case",
         "retrieval_abstention",

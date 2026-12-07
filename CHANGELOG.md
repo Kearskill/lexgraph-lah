@@ -2,6 +2,23 @@
 
 All notable changes to `lexgraph-lah` are documented in this file using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [1.3.0] - 2026-12-07
+
+### Added
+- **26-Regime Statutory Graph & Scanners (`src/lexgraph_lah/graph/bo_statutes*.py`, `bo_guidelines_data.py`, `cybercrimes_statutes*.py`, `compliance/bo_*.py`, `compliance/cybercrimes_scanner.py`)**:
+  - Added **Companies Act 2016 [Act 777] Division 8A (`ss. 60A–60E` via Act A1701)** + **SSM BO Guidelines (rev. `2025-01-10`)** + **Practice Directive 7/2021 (rev. `2026-08-05`)** across `InMemoryGraphBackend` and `Neo4jGraphBackend` (`254` nodes, `1042` edges across `26` regimes), enforcing natural-person `>= 20%` BO identification, corporate nominee shield prohibition (`<w:tbl>` shareholding annexes), `14-day` SSM `e-BOS` & MBRS pre-lodgement interlock with Act 388 s. 54 holiday rollover, `7-year` retention floor, and bilateral `s. 60C`/`60D` warranties.
+  - Added **Cybercrimes Bill 2026** under `PASSED_PENDING_COMMENCEMENT` linked via `REPEALS_UPON_COMMENCEMENT` to `Act 563` Clause 61 (`CYBERCRIMES_BILL_2026_COMMENCEMENT_DATE`, default `2027-03-01`): emits strict `PRE_COMMENCEMENT_ADVISORY` pre-commencement, enforces Clauses 10–12 (unauthorized access / digital evidence preservation) & Clauses 18–19 (MyDigital ID non-delegation) post-commencement, and auto-surfaces in `horizon_sweep.py`.
+- **Zero-Token Multi-Round Convergence, Cross-Document Evasion Critic & Sign-Off Gate (`src/lexgraph_lah/deal_room/round_diff*.py`, `concession_margins.py`, `signoff_gate.py`)**:
+  - Added `DealRoomRoundDiffSolver` aligning clauses across consecutive rounds (`DealRoomPacketRecord` parent-linked history, directories, `.zip`, `.docx`) via shared AES-256-GCM PII vault tokens, classifying `CONVERGED_COMPLIANT`, `DIRECT_DEONTIC_REGRESSION`, `CROSS_DOCUMENT_EVASION` ("whack-a-mole" side-letter / SLA / SOW / defined-term overrides emitting `EvasionWitness`), `PLAYBOOK_CONCESSION_WITHIN_FLOOR`, and `STALLED_UNRESOLVED` at `$0.00 USD` (`0` tokens).
+  - Added `SignOffMatrixResolver` routing approvals across `AUTO_APPROVE`, `DPO_ACT_709`, `CISO_ACT_854`, `BNM_RMIT_RISK`, `COMPANY_SECRETARY_ACT_777`, `GENERAL_COUNSEL_PLAYBOOK_EXCEPTION`, and `HARD_BLOCK_STATUTORY_FLOOR` plus quantitative `ConcessionMargin` headroom calculations.
+- **Bilingual OOXML Sign-Off Memo, REST/CLI/GitHub Action & 20-Tool MCP Server (`src/lexgraph_lah/drafting/signoff_memo*.py`, `api/round_diff_routes.py`, `api/signoff_routes.py`, `cli/diff_rounds_cli.py`, `mcp/round_diff_tools.py`, `.github/actions/lexgraph-contract-gate/action.yml`)**:
+  - Added `POST /api/v1/deal-room/diff-rounds`, `GET /api/v1/deal-room/round-diff-preset`, `GET /api/v1/deal-room/{packet_id}/history`, `POST /api/v1/deal-room/{packet_id}/compile-signoff-memo` (`json|docx|lexpack` + `doc_firewall` + PII rehydration), and `/word-addin/safe-harbor-clauses` alias.
+  - Added `lexgraph-lah diff-rounds` (`table|json|sarif|junit|lexpack`, `--fail-on`, `--fail-on-evasion`) + GitHub Action `mode: diff-rounds`, and expanded `/mcp` to `20` tools (`diff_deal_room_rounds`, `resolve_signoff_matrix`) with authenticated tenant spoofing rejection (`-32003`).
+- **Institutional Workbench & Word Add-in Phase 3 UI (`src/lexgraph_lah/ui/`, `routes.py`)**:
+  - Added 1-click Round 1 vs Round 2 preset diff panel, Sign-Off Authority Gate badge strip, Sign-Off Memo `.docx` export, `ACT_777_BO` & `CYBERCRIMES_BILL_2026` regime chips + curated bilingual Safe-Harbor clauses, and `concession_headroom` badges at `350px` zero-overflow.
+- **110-Scenario Benchmark (`550` Runs) & Formal v1.3.0 Verification (`evals/scenarios_v13.py`, `evals/round_diff_runner.py`, `tests/test_v13_*.py`, `tests/property/test_round_diff_properties.py`)**:
+  - Expanded benchmark to `110` scenarios x `5` trials (`550` runs): `100.00%` determinism, verdict accuracy, and grounding, `0.00%` temporal contamination, and `3.22 ms / 28.79 ms` (`p50 / p95`).
+
 ## [1.2.0] - 2026-12-03
 
 ### Added

@@ -2994,7 +2994,7 @@ async def get_health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "lexgraph-lah",
-        "version": "1.0.0",
+        "version": "1.3.0",
         "model_name": settings.model_name,
         "usd_to_myr_rate": settings.usd_to_myr_rate,
         "phoenix_collector_endpoint": settings.phoenix_collector_endpoint,
