@@ -150,6 +150,10 @@ def main(argv: list[str] | None = None) -> None:
         "diff-statute",
         "horizon",
         "regulatory-pack",
+        "exposure",
+        "xlsx-audit",
+        "obligations",
+        "lsp",
     }:
         from lexgraph_lah.cli.commands import dispatch_cli_subcommand
 

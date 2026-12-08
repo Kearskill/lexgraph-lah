@@ -1954,7 +1954,7 @@ async def _run_single_trial(
             == "lexgraph-lah"
             and isinstance(ping_res, dict)
             and ping_res.get("result") == {}
-            and len(tools_payload) == 20
+            and len(tools_payload) == 24
             and rpc_sec.get("passed") is False
             and sec_rep.telemetry.total_tokens == 0
         )

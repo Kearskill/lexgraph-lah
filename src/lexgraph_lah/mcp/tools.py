@@ -27,6 +27,7 @@ from lexgraph_lah.mcp.round_diff_tools import (
     dispatch_round_diff_mcp_tool,
     resolve_mcp_tenant,
 )
+from lexgraph_lah.mcp.v2_tools import V2_MCP_TOOL_DEFINITIONS, dispatch_v2_mcp_tool
 from lexgraph_lah.middleware.pii_scrubber import (
     default_pii_session_store,
     scrub_malaysian_pii,
@@ -570,6 +571,7 @@ MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
     },
     *ROUND_DIFF_MCP_TOOL_DEFINITIONS,
+    *V2_MCP_TOOL_DEFINITIONS,
 ]
 
 _SEVERITY_RANK: dict[RiskSeverity, int] = {
@@ -971,6 +973,10 @@ def _dispatch_sync_only(
         if artifact is not None:
             payload["artifact_base64"] = base64.b64encode(artifact).decode("ascii")
         return payload
+
+    v2_result = dispatch_v2_mcp_tool(tool_name, arguments)
+    if v2_result is not None:
+        return v2_result
 
     return dispatch_round_diff_mcp_tool(tool_name, arguments)
 

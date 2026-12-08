@@ -13,7 +13,9 @@ _V2_PACKAGES: tuple[str, ...] = (
 )
 _V2_EXACT_MODULES: tuple[str, ...] = (
     "src/lexgraph_lah/api/v2_routes.py",
+    "src/lexgraph_lah/api/v2_xlsx_routes.py",
     "src/lexgraph_lah/cli/v2_commands.py",
+    "src/lexgraph_lah/cli/v2_exposure_cli.py",
     "src/lexgraph_lah/mcp/v2_schemas.py",
     "src/lexgraph_lah/mcp/v2_tools.py",
     "scripts/mutation_gate.py",

@@ -29,6 +29,7 @@ from lexgraph_lah.cli.sarif import (
     filter_baseline_findings,
     load_baseline_fingerprints,
 )
+from lexgraph_lah.cli.v2_commands import V2_SUBCOMMAND_HANDLERS
 from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.deal_room import (
     DealRoomDocumentInput,
@@ -624,6 +625,7 @@ SUBCOMMAND_HANDLERS: dict[str, Any] = {
     "diff-statute": run_diff_statute_cli,
     "horizon": run_horizon_cli,
     "regulatory-pack": run_regulatory_pack_cli,
+    **V2_SUBCOMMAND_HANDLERS,
 }
 
 

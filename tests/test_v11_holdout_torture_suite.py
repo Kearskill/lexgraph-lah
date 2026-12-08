@@ -145,7 +145,7 @@ async def test_enterprise_rbac_tenant_isolation_mcp_and_offline_lexpack_cli(
             json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
         )
         assert r_tools.status_code == 200
-        assert len(r_tools.json()["result"]["tools"]) == 20
+        assert len(r_tools.json()["result"]["tools"]) == 24
 
         # 4. Cross-tenant X-Tenant-ID spoofing rejected
         assert (

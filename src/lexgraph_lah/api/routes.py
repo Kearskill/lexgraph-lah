@@ -29,6 +29,7 @@ from lexgraph_lah.api.round_diff_routes import (
     handle_packet_history,
     resolve_parent_round,
 )
+from lexgraph_lah.api.v2_routes import v2_router
 from lexgraph_lah.attestation.bundle import build_lexpack_bundle
 from lexgraph_lah.compliance.clause_cache import (
     compute_clause_ast_digest,
@@ -178,6 +179,7 @@ from lexgraph_lah.security.attestation_ledger import (
 )
 from lexgraph_lah.security.auth import get_request_tenant_id
 from lexgraph_lah.security.doc_firewall import ZipBombError, scan_document_security
+from lexgraph_lah.spreadsheet import scan_xlsx_schedule
 from lexgraph_lah.telemetry.cost_tracker import (
     compute_telemetry_summary,
     default_bnm_fx_provider,
@@ -1052,7 +1054,7 @@ def _normalize_lang_literal(raw: str) -> Literal["bm", "ms", "en", "bilingual"]:
 @router.post("/compliance/upload", response_model=ContractAuditResponse)
 async def upload_compliance_contract(request: Request) -> ContractAuditResponse:
     """
-    Multipart `.docx` / `.pdf` / `.txt` multi-regime contract audit endpoint supporting
+    Multipart `.docx` / `.pdf` / `.txt` / `.xlsx` multi-regime contract audit endpoint supporting
     pre-AST IPI firewall scanning, `regimes`, `as_of_date`, `territorial_scope`, `persona`,
     and `language`.
     """
@@ -1061,7 +1063,7 @@ async def upload_compliance_contract(request: Request) -> ContractAuditResponse:
     if not raw_text_field and file_bytes is None:
         raise HTTPException(
             status_code=422,
-            detail="Provide either a multipart 'file' (.docx/.pdf/.txt) or 'raw_text'.",
+            detail="Provide either a multipart 'file' (.docx/.pdf/.txt/.xlsx) or 'raw_text'.",
         )
 
     doc_id = fields.get("document_id") or filename or f"UPLOAD-{uuid.uuid4().hex[:6]}"
@@ -1085,6 +1087,22 @@ async def upload_compliance_contract(request: Request) -> ContractAuditResponse:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     extracted_text = sec_report.sanitized_text
+    if sec_report.source_format == "xlsx" and file_bytes is not None:
+        xlsx_rep = scan_xlsx_schedule(
+            file_bytes,
+            document_id=doc_id,
+            as_of_date=effective_date,
+            regimes=regimes,
+            tenant_id=get_request_tenant_id(request),
+            pii_store=default_pii_session_store,
+        )
+        trap_lines = [
+            f"[{f.rule_id} / {f.regime}] {f.sheet} row {f.row}: {f.summary}"
+            for f in xlsx_rep.schedule_findings
+        ]
+        extracted_text = "\n".join(
+            [p for p in (xlsx_rep.ast_graph.scrubbed_text, *trap_lines) if p]
+        )
     if not extracted_text.strip():
         if sec_report.findings:
             return ContractAuditResponse(
@@ -1537,7 +1555,7 @@ async def api_v1_security_scan(request: Request) -> DocumentSecurityReport:
         if raw_text_val is None and file_bytes is None:
             raise HTTPException(
                 status_code=422,
-                detail="Provide either multipart 'file' (.docx/.pdf/.txt) or 'raw_text'.",
+                detail="Provide either multipart 'file' (.docx/.pdf/.txt/.xlsx) or 'raw_text'.",
             )
         doc_id = fields.get("document_id") or filename or "SEC-SCAN-001"
         try:
@@ -3283,3 +3301,6 @@ DEMO_HTML = render_workbench_html("audit")
 async def get_demo_ui() -> HTMLResponse:
     """Serves the interactive Judge-Friendly Compliance & FinOps Demo UI at `/` and `/demo`."""
     return HTMLResponse(content=DEMO_HTML)
+
+
+router.include_router(v2_router)

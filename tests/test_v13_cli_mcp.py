@@ -120,7 +120,7 @@ async def test_cli_diff_rounds_and_mcp_tenant_spoofing(
         )
         names = {t["name"] for t in r_list.json()["result"]["tools"]}
         assert (
-            len(names) == 20
+            len(names) == 24
             and {"diff_deal_room_rounds", "resolve_signoff_matrix"} <= names
         )
 

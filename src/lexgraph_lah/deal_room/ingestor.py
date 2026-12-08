@@ -15,6 +15,7 @@ import binascii
 import io
 import re
 import zipfile
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -47,6 +48,7 @@ from lexgraph_lah.security.doc_firewall import (
     scan_document_security,
     validate_zip_archive_safety,
 )
+from lexgraph_lah.spreadsheet import scan_xlsx_schedule
 
 TERRITORIAL_HINT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Sabah", re.compile(r"\b(?:sabah|cap\.?\s*67)\b", re.IGNORECASE)),
@@ -281,7 +283,7 @@ def extract_deal_room_docs_from_zip(
             if name.startswith("__MACOSX/") or base.startswith("._"):
                 continue
             ext = Path(base).suffix.lower()
-            if ext not in {".docx", ".pdf", ".txt"}:
+            if ext not in {".docx", ".pdf", ".txt", ".xlsx"}:
                 continue
             if len(docs) >= max_files:
                 raise ValueError(
@@ -324,6 +326,16 @@ def extract_deal_room_docs_from_zip(
                         pdf_base64=b64,
                     )
                 )
+            elif ext == ".xlsx":
+                docs.append(
+                    DealRoomDocumentInput(
+                        doc_id=doc_id,
+                        title=base,
+                        filename=base,
+                        doc_role=override_role,
+                        xlsx_base64=b64,
+                    )
+                )
             else:
                 docs.append(
                     DealRoomDocumentInput(
@@ -337,13 +349,13 @@ def extract_deal_room_docs_from_zip(
 
     if len(docs) < 2:
         raise ValueError(
-            f"Deal-room verification requires between 2 and {max_files} supported (.docx/.pdf/.txt) files in the ZIP archive; found {len(docs)}."
+            f"Deal-room verification requires between 2 and {max_files} supported (.docx/.pdf/.txt/.xlsx) files in the ZIP archive; found {len(docs)}."
         )
     return docs
 
 
 def decode_doc_bytes(doc: DealRoomDocumentInput) -> bytes | None:
-    """Decodes optional base64 `.docx` or `.pdf` payloads with strict validation."""
+    """Decodes optional base64 `.docx`, `.pdf`, or `.xlsx` payloads with strict validation."""
     if doc.docx_base64:
         try:
             return base64.b64decode(doc.docx_base64.strip(), validate=True)
@@ -357,6 +369,13 @@ def decode_doc_bytes(doc: DealRoomDocumentInput) -> bytes | None:
         except (binascii.Error, ValueError) as exc:
             raise ValueError(
                 f"Document '{doc.doc_id}' contained invalid base64 in pdf_base64."
+            ) from exc
+    if doc.xlsx_base64:
+        try:
+            return base64.b64decode(doc.xlsx_base64.strip(), validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError(
+                f"Document '{doc.doc_id}' contained invalid base64 in xlsx_base64."
             ) from exc
     return None
 
@@ -496,7 +515,38 @@ def ingest_deal_room_packet(
 
         table_text_lines: list[str] = []
         extracted_tbl_amounts: list[float] = []
-        if file_bytes is not None:
+        xlsx_redactions = 0
+        if file_bytes is not None and sec_report.source_format == "xlsx":
+            if packet_vault.token_map:
+                active_pii_store.merge_session(
+                    tenant_id, session_id, packet_vault.token_map
+                )
+            xlsx_rep = scan_xlsx_schedule(
+                file_bytes,
+                document_id=raw_doc.doc_id,
+                as_of_date=req.as_of_date or date(2026, 9, 15),
+                regimes=req.regimes,
+                tenant_id=tenant_id,
+                audit_session_id=session_id,
+                pii_store=active_pii_store,
+            )
+            xlsx_redactions = xlsx_rep.pii_scrub.redaction_count
+            merged_map = active_pii_store.load_session(tenant_id, session_id)
+            if merged_map:
+                packet_vault = ReversiblePIIVault(
+                    initial_mapping=merged_map,
+                    token_style="vault",
+                )
+            for sname, srows in xlsx_rep.evaluated_sheets.items():
+                for srow in srows:
+                    row_line = " | ".join(srow)
+                    table_text_lines.append(f"[{sname}] {row_line}")
+                    extracted_tbl_amounts.extend(_extract_rm_amounts(row_line))
+            for trap in xlsx_rep.schedule_findings:
+                table_text_lines.append(
+                    f"[TRAP {trap.rule_id} {trap.regime}] {trap.summary}"
+                )
+        elif file_bytes is not None:
             _, _, _, doc_tables, _ = extract_contract_paragraphs(
                 raw_text=sec_report.sanitized_text or raw_doc.raw_text,
                 file_bytes=file_bytes,
@@ -520,9 +570,12 @@ def ingest_deal_room_packet(
             ).strip()
 
         scrubbed_text, doc_scrub = packet_vault.scrub(combined_safe)
+        eff_redactions = max(doc_scrub.redaction_count, xlsx_redactions)
+        if eff_redactions > doc_scrub.redaction_count:
+            doc_scrub = doc_scrub.model_copy(update={"redaction_count": eff_redactions})
         total_orig_len += doc_scrub.original_length
         total_scrub_ms += doc_scrub.scrub_latency_ms
-        total_redactions += doc_scrub.redaction_count
+        total_redactions += eff_redactions
         for ek, ev in doc_scrub.entity_counts.items():
             agg_entity_counts[ek] = agg_entity_counts.get(ek, 0) + ev
 

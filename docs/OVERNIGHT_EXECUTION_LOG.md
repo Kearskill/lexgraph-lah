@@ -9,7 +9,7 @@
 - [x] Phase 1: Symbolic monetary, `Act 378` stamp duty, penalty lattice, and `CapIllusionWitness` solver (`exposure/`)
 - [x] Phase 2: OpenXML `.xlsx` firewall, `Decimal` formula DAG evaluator, trap scanner, and closed-loop compiler (`spreadsheet/`)
 - [x] Phase 3: Post-signing obligation automaton, 16-territory `Act 388 s. 54` calendar, CAS store, and RFC 5545 `.ics` exporter (`runtime/`)
-- [ ] Phase 4: Zero-dependency JSON-RPC 2.0 LSP (`lsp/`) + REST, CLI (`SARIF`/`JUnit`), and `24`-tool MCP wiring
+- [x] Phase 4: Zero-dependency JSON-RPC 2.0 LSP (`lsp/`) + REST, CLI (`SARIF`/`JUnit`), and `24`-tool MCP wiring
 - [ ] Phase 5: Institutional Legal Workbench `.xlsx` / waterfall / automaton simulator & Word Add-in badges + Playwright visual gate
 - [ ] Phase 6: Deterministic AST mutation gate (`>= 92.0%` kill rate) & `10,000+` Hypothesis marathon property verification
 - [ ] Phase 7: `135`-scenario / 6-way ablation benchmark (`p50 < 5 ms`, `p95 < 35 ms`), latency profiling, and `v2.0.0` ship
@@ -60,6 +60,20 @@
 - **Verified Phase 3 Judges:**
   - `ruff check` (`0` issues), `ruff format --check` (`232` files formatted), `mypy src tests evals` (`Success: no issues found in 229 source files`)
   - `pytest -q`: `218 passed, 2 skipped in 106.00s`
+  - Phase 3 commit: `f4037f3`
+
+## Phase 4 — Contract-as-Code LSP, `.xlsx` Deal-Room, REST, CLI & `24`-Tool MCP (`lsp/`)
+
+- **Modules Created (`< 200` LOC each):**
+  - `src/lexgraph_lah/lsp/`: `protocol.py` (`112`), `rules.py` (`175`), `diagnostics.py` (`97`), `actions.py` (`94`), `server.py` (`159`), `__init__.py` (`29`)
+  - `src/lexgraph_lah/api/`: `v2_routes.py` (`173`), `v2_xlsx_routes.py` (`190`)
+  - `src/lexgraph_lah/cli/`: `v2_exposure_cli.py` (`134`), `v2_commands.py` (`182`)
+  - `src/lexgraph_lah/mcp/`: `v2_schemas.py` (`98`), `v2_tools.py` (`135`)
+- **Modified:** `src/lexgraph_lah/deal_room/ingestor.py` (`.xlsx` ZIP + base64 ingestion & shared PII session vault), `src/lexgraph_lah/api/routes.py` (`/compliance/upload` `.xlsx`, `v2_router`), `src/lexgraph_lah/cli/commands.py`, `src/lexgraph_lah/main.py`, `src/lexgraph_lah/mcp/tools.py` (`20 -> 24` MCP tools), `evals/run_benchmark.py` (`BENCH-22` MCP count `24`), and `9` existing test files updated for `24` MCP tools.
+- **Tests Created:** [test_lsp_server.py](../tests/test_lsp_server.py), [test_v2_api_cli_mcp.py](../tests/test_v2_api_cli_mcp.py)
+- **Verified Phase 4 Judges:**
+  - `ruff check src tests evals scripts` (`0` issues), `ruff format --check src tests evals scripts` (`246` files formatted), `mypy src tests evals` (`Success: no issues found in 243 source files`)
+  - `pytest -q`: `224 passed, 2 skipped in 117.34s`
 
 ---
 
