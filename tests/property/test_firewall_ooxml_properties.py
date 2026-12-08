@@ -36,9 +36,16 @@ from lexgraph_lah.security.attestation_ledger import AttestationLedger
 from lexgraph_lah.security.doc_firewall import ZipBombError, scan_document_security
 
 _BIDI_AND_ZW = [
+    "\u00ad",
+    "\u034f",
     "\u200b",
     "\u200c",
     "\u200d",
+    "\u2060",
+    "\u2061",
+    "\u2062",
+    "\u2063",
+    "\u2064",
     "\ufeff",
     "\u202e",
     "\u202d",
@@ -250,7 +257,19 @@ def test_corrupted_xml_inside_valid_zip_handled_safely(
         file_bytes=docx_bytes,
         filename="corrupt_xml.docx",
     )
-    assert isinstance(sec.passed, bool)
+    try:
+        ET.fromstring(corrupt_xml)
+        valid_xml = True
+    except ET.ParseError:
+        valid_xml = False
+    if not valid_xml:
+        assert sec.passed is False
+        assert any(
+            f.category in {"ZIP_BOMB_OR_MALFORMED_ARCHIVE", "SUSPICIOUS_CUSTOM_XML"}
+            for f in sec.findings
+        )
+    else:
+        assert isinstance(sec.passed, bool)
 
     try:
         diff = analyze_counterparty_docx_redlines(

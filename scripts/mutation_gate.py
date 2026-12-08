@@ -122,10 +122,28 @@ def _probe(task: tuple[str, str, int, str, str]) -> tuple[str, str, str]:
         return ("TIMEOUT", src_rel, lbl)
 
 
+def _get_targets(suite: str) -> list[tuple[str, str, str]]:
+    specs = list(_SPECS) if suite in {"v2", "all"} else []
+    if suite in {"archeology", "all"}:
+        sys.path.insert(0, str(ROOT))
+        from tests.property.archeology_mutants import ARCHEOLOGY_SPECS
+
+        specs.extend(ARCHEOLOGY_SPECS)
+    return [
+        (
+            f"lexgraph_lah.{m}",
+            f"src/lexgraph_lah/{m.replace('.', '/')}.py",
+            f"tests/{t}",
+        )
+        for m, t in specs
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="mutation_gate")
     ap.add_argument("--child", nargs=4, default=None)
     ap.add_argument("--threshold", type=float, default=92.0)
+    ap.add_argument("--suite", choices=("v2", "archeology", "all"), default="all")
     ap.add_argument("--json-out", type=Path, default=None)
     args = ap.parse_args(argv)
     if args.child:
@@ -135,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
 
     tasks = [
         (mod, src, idx, lbl, tst)
-        for mod, src, tst in TARGETS
+        for mod, src, tst in _get_targets(args.suite)
         for idx, (_, lbl) in enumerate(
             _iter_fn_nodes(ast.parse((ROOT / src).read_text(encoding="utf-8")))
         )
@@ -162,21 +180,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  SURVIVED: {s}")
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(
-            json.dumps(
-                {
-                    "killed": killed,
-                    "survived": survived,
-                    "timeout": timeout,
-                    "total": total,
-                    "kill_rate_pct": rate,
-                    "survivors": sorted(survivors),
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+        payload = {
+            "killed": killed,
+            "survived": survived,
+            "timeout": timeout,
+            "total": total,
+            "kill_rate_pct": rate,
+            "survivors": sorted(survivors),
+        }
+        args.json_out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return 0 if rate >= args.threshold else 1
 
 

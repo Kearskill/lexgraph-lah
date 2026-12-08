@@ -56,7 +56,7 @@ def test_point_in_time_zero_temporal_or_repeal_leakage(
         assert eff_from <= as_of
         if node.effective_to is not None:
             assert as_of <= node.effective_to
-        elif node.valid_to is not None:
+        if node.valid_to is not None:
             assert as_of < node.valid_to
         assert not default_store._is_repealed_on_or_before(node.node_id, as_of)
         assert not node.is_gazetted_pending_on(as_of)

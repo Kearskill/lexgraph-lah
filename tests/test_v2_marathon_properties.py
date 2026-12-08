@@ -239,8 +239,24 @@ def test_prop_formula_dag_deterministic_sum(a: int, b: int) -> None:
     assert ev1.values == ev2.values
 
 
-@given(amt=st.integers(min_value=10_001, max_value=250_000))
-def test_prop_compiled_xlsx_self_verified_zero_breaches(amt: int) -> None:
+@given(
+    amt=st.integers(min_value=10_001, max_value=250_000),
+    r78_phrase=st.sampled_from(
+        [
+            "Rule-of-78",
+            "rule of 78",
+            "sum of digits",
+            "peraturan 78",
+            "Flat rate",
+            "flat-rate",
+            "kadar rata",
+            "flat add-on",
+        ]
+    ),
+)
+def test_prop_compiled_xlsx_self_verified_zero_breaches(
+    amt: int, r78_phrase: str
+) -> None:
     raw = assemble_xlsx_bytes(
         [
             (
@@ -248,7 +264,7 @@ def test_prop_compiled_xlsx_self_verified_zero_breaches(amt: int) -> None:
                 [
                     ["Item", "Amount MYR", "Notes"],
                     ["Consolidated Billing", amt, "Consolidated monthly bill"],
-                    ["Interest", "Rule-of-78", "Flat rate"],
+                    ["Interest", r78_phrase, r78_phrase.upper()],
                 ],
             )
         ]
@@ -499,9 +515,38 @@ def test_prop_lsp_content_length_framing_roundtrip(msg_id: int, text: str) -> No
     assert decoded == payload
 
 
-@given(amt=st.integers(min_value=10_001, max_value=999_999))
-def test_prop_lsp_quickfix_eliminates_act53_diag(amt: int) -> None:
-    txt = f"Clause 1: Supplier shall issue consolidated invoice RM {amt} monthly."
+@given(
+    amt=st.one_of(
+        st.sampled_from(
+            [
+                "9999.99",
+                "10000",
+                "10,000",
+                "10,000.00",
+                "10000.01",
+                "10,000.01",
+                "10001",
+                "100000",
+                "125000",
+                "1,250,000",
+            ]
+        ),
+        st.integers(min_value=1, max_value=10_000).map(str),
+        st.integers(min_value=10_001, max_value=9_999_999).map(str),
+    ),
+    lang=st.sampled_from(["en", "bm"]),
+)
+def test_prop_lsp_quickfix_eliminates_act53_diag(amt: str, lang: str) -> None:
+    numeric_val = float(amt.replace(",", ""))
+    if lang == "en":
+        txt = f"Clause 1: Supplier shall issue consolidated invoice RM {amt} monthly."
+    else:
+        txt = f"Klausa 1: Pembekal mengeluarkan e-invois disatukan RM {amt} bulanan."
+    diags_pre, _, _ = analyze_document("file:///p.txt", txt)
+    has_act53 = any(d["code"] == "LEX-ACT53-10K" for d in diags_pre)
+    assert has_act53 == (numeric_val > 10_000.0)
+    if not has_act53:
+        return
     srv = ContractLSPServer()
     srv.handle_message(
         {
@@ -519,7 +564,7 @@ def test_prop_lsp_quickfix_eliminates_act53_diag(amt: int) -> None:
                 "textDocument": {"uri": "file:///p.txt"},
                 "range": {
                     "start": {"line": 0, "character": 0},
-                    "end": {"line": 0, "character": 80},
+                    "end": {"line": 0, "character": 120},
                 },
             },
         }
