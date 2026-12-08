@@ -1,0 +1,272 @@
+"""Unit & backend differential tests for Phase 3 Malaysian ObligationAutomaton runtime."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Self
+
+import pytest
+
+from lexgraph_lah.runtime import (
+    MALAYSIA_TERRITORIES,
+    MYT_TZ,
+    ConcurrencyConflictError,
+    InMemoryObligationBackend,
+    ObligationEvent,
+    ObligationStore,
+    PostgresObligationBackend,
+    SQLiteObligationBackend,
+    apply_obligation_event,
+    compile_obligations,
+    compute_statutory_deadline,
+    export_obligations_ics,
+    verify_obligation_receipt_chain,
+)
+
+
+class _PgSQLiteAdapterCursor:
+    def __init__(self, cur: sqlite3.Cursor) -> None:
+        self._cur = cur
+
+    def execute(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
+        return self._cur.execute(sql.replace("%s", "?"), params)
+
+    def fetchone(self) -> Any:
+        return self._cur.fetchone()
+
+    def fetchall(self) -> list[Any]:
+        return self._cur.fetchall()
+
+    @property
+    def rowcount(self) -> int:
+        return self._cur.rowcount
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self._cur.close()
+
+
+class _PgSQLiteAdapterConn:
+    def __init__(self, path: str) -> None:
+        self._conn = sqlite3.connect(path)
+
+    def cursor(self) -> _PgSQLiteAdapterCursor:
+        return _PgSQLiteAdapterCursor(self._conn.cursor())
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self._conn.close()
+
+
+def test_16_territories_fri_sat_vs_sat_sun_and_exact_hour_clocks() -> None:
+    assert len(MALAYSIA_TERRITORIES) == 16
+    # 2026-08-31 is Monday (Merdeka Day!). Trigger 2026-08-29 + 2d = 2026-08-31 (Merdeka) -> 2026-09-01
+    # Also test 2026-08-24 + 4d = 2026-08-28 (Friday): Kelantan (fri_sat) rolls Fri(28)+Sat(29) -> Sun 2026-08-30; KL stays Fri 2026-08-28
+    trig = datetime(2026, 8, 24, 10, 30, tzinfo=MYT_TZ)
+    kl_dl = compute_statutory_deadline(trig, amount=4, unit="days", territory="KL")
+    kel_dl = compute_statutory_deadline(
+        trig, amount=4, unit="days", territory="Kelantan"
+    )
+    joh_fri = compute_statutory_deadline(
+        trig, amount=4, unit="days", territory="Johor", weekend_override="fri_sat"
+    )
+    assert kl_dl.effective_due_at.date() == date(2026, 8, 28)
+    assert kl_dl.rolled_over is False
+    assert kel_dl.effective_due_at.date() == date(2026, 8, 30)
+    assert kel_dl.rolled_over is True
+    assert joh_fri.effective_due_at.date() == date(2026, 8, 30)
+
+    # State-specific holiday: Sabah Kaamatan (2026-05-30/31) -> KL doesn't extend, Sabah does!
+    sabah_trig = datetime(2026, 5, 29, 9, 0, tzinfo=MYT_TZ)
+    sab_dl = compute_statutory_deadline(
+        sabah_trig, amount=1, unit="days", territory="Sabah"
+    )
+    # 2026-05-30 (Sat + Kaamatan) & 2026-05-31 (Sun + Kaamatan + Wesak) & 2026-06-01 (Agong) -> 2026-06-02
+    assert sab_dl.effective_due_at.date() == date(2026, 6, 2)
+    assert sab_dl.rollover_days == 3
+
+    # Exact wall-clock hour clocks (1h BNM, 6h NACSA, 72h PDPA) MUST NOT roll over on holidays!
+    hol_trig = datetime(2026, 8, 30, 23, 30, tzinfo=MYT_TZ)
+    hr_1 = compute_statutory_deadline(hol_trig, amount=1, unit="hours", territory="KL")
+    hr_6 = compute_statutory_deadline(
+        hol_trig, amount=6, unit="hours", territory="Kelantan"
+    )
+    hr_72 = compute_statutory_deadline(
+        hol_trig, amount=72, unit="hours", territory="Sabah"
+    )
+    assert hr_1.effective_due_at == datetime(2026, 8, 31, 0, 30, tzinfo=MYT_TZ)
+    assert hr_6.effective_due_at == datetime(2026, 8, 31, 5, 30, tzinfo=MYT_TZ)
+    assert hr_72.effective_due_at == datetime(2026, 9, 2, 23, 30, tzinfo=MYT_TZ)
+    assert hr_1.rolled_over is False and hr_72.rolled_over is False
+
+    # Leap-year Feb 29 + 1 year -> Feb 28 (or rolled if weekend: 2025-02-28 is Friday; KL keeps Feb 28)
+    leap_dl = compute_statutory_deadline(
+        datetime(2024, 2, 29, 8, 0, tzinfo=MYT_TZ),
+        amount=1,
+        unit="years",
+        territory="KL",
+    )
+    assert leap_dl.effective_due_at.date() == date(2025, 2, 28)
+
+
+def test_automaton_12_obligations_7_states_6_events_and_ics_export() -> None:
+    rec = compile_obligations(
+        document_id="CONTRACT-2026-MY",
+        territory="Johor",
+        weekend_override="fri_sat",
+        as_of_date=date(2026, 8, 1),
+        tenant_id="tenant-a",
+        include_all_12=True,
+    )
+    assert len(rec.obligations) == 12
+    assert all(o.state == "DORMANT" for o in rec.obligations)
+
+    # 1. CONTRACT_SIGNED (2026-07-29 + 30d = 2026-08-28 Fri -> rolls to 2026-08-30 Sun, but 2026-08-31 Merdeka; Sun 08-30 is active work day in Johor fri_sat!)
+    rec, r1 = apply_obligation_event(
+        rec,
+        ObligationEvent(
+            event_id="EV-SIGN",
+            event_type="CONTRACT_SIGNED",
+            occurred_at=datetime(2026, 7, 29, 11, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    by_k = {o.kind: o for o in rec.obligations}
+    assert by_k["EXECUTION_STAMP_SDSAS_30D"].state == "ACT_388_HOLIDAY_EXTENDED"
+    assert by_k["MACC_ANNUAL_TRUST_AUDIT"].state == "ARMED"
+    assert len(r1.deltas) >= 5
+
+    # 2. INCIDENT_DECLARED
+    rec, _ = apply_obligation_event(
+        rec,
+        ObligationEvent(
+            event_id="EV-INC",
+            event_type="INCIDENT_DECLARED",
+            occurred_at=datetime(2026, 8, 10, 10, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    # 3. INVOICE_REJECTED
+    rec, _ = apply_obligation_event(
+        rec,
+        ObligationEvent(
+            event_id="EV-INV",
+            event_type="INVOICE_REJECTED",
+            occurred_at=datetime(2026, 8, 10, 12, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    # 4. EVIDENCE_ATTESTED on BNM 1H before tick
+    rec, _ = apply_obligation_event(
+        rec,
+        ObligationEvent(
+            event_id="EV-ATT",
+            event_type="EVIDENCE_ATTESTED",
+            occurred_at=datetime(2026, 8, 10, 10, 40, tzinfo=MYT_TZ),
+            target_obligation_ids=["INCIDENT_BNM_1H"],
+        ),
+    )
+    # 5. CLOCK_TICK at +5h (NACSA 6H has 1h left = 16.6% <= 25% -> DUE_SOON; later tick at +8h -> BREACHED_OVERDUE)
+    rec, _ = apply_obligation_event(
+        rec,
+        ObligationEvent(
+            event_id="EV-TICK-1",
+            event_type="CLOCK_TICK",
+            occurred_at=datetime(2026, 8, 10, 15, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    assert {o.kind: o.state for o in rec.obligations}["INCIDENT_NACSA_6H"] == "DUE_SOON"
+    rec, _ = apply_obligation_event(
+        rec,
+        ObligationEvent(
+            event_id="EV-TICK-2",
+            event_type="CLOCK_TICK",
+            occurred_at=datetime(2026, 8, 10, 18, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    assert {o.kind: o.state for o in rec.obligations}[
+        "INCIDENT_NACSA_6H"
+    ] == "BREACHED_OVERDUE"
+    # 6. GAZETTE_APPLIED superseding ACT_882
+    rec, _ = apply_obligation_event(
+        rec,
+        ObligationEvent(
+            event_id="EV-GAZ",
+            event_type="GAZETTE_APPLIED",
+            occurred_at=datetime(2026, 8, 11, 9, 0, tzinfo=MYT_TZ),
+            target_regimes=["ACT_882"],
+            gazette_ref="P.U. (B) 999/2026",
+        ),
+    )
+    by_k = {o.kind: o for o in rec.obligations}
+    assert by_k["INCIDENT_BNM_1H"].state == "SATISFIED"
+    assert by_k["HORIZON_CUTOVER_REVIEW"].state == "SUPERSEDED"
+    assert verify_obligation_receipt_chain(rec) is True
+
+    # Tamper detection
+    tampered = rec.model_copy(deep=True)
+    tampered.receipts[0].event_id = "TAMPERED"
+    assert verify_obligation_receipt_chain(tampered) is False
+
+    # RFC 5545 .ics export verification
+    ics = export_obligations_ics(rec)
+    assert "\r\n" in ics
+    assert "BEGIN:VTIMEZONE\r\nTZID:Asia/Kuala_Lumpur" in ics
+    assert "BEGIN:VALARM" in ics
+    for raw_ln in ics.split("\r\n"):
+        assert len(raw_ln.encode("utf-8")) <= 75
+
+
+def test_cas_concurrency_and_multi_backend_tenant_isolation(tmp_path: Path) -> None:
+    pg_db = str(tmp_path / "pg_sim.db")
+    sq_db = str(tmp_path / "wal.db")
+    stores = [
+        ObligationStore(backend=InMemoryObligationBackend()),
+        ObligationStore(backend=SQLiteObligationBackend(sq_db)),
+        ObligationStore(
+            backend=PostgresObligationBackend(
+                "mock://pg", connection_factory=lambda: _PgSQLiteAdapterConn(pg_db)
+            )
+        ),
+    ]
+    hashes: list[str] = []
+    for st in stores:
+        rec = compile_obligations(
+            document_id="CAS-DOC",
+            regimes=["ACT_378", "ACT_709"],
+            territory="KL",
+            as_of_date=date(2026, 9, 1),
+            tenant_id="tenant-1",
+            ledger_id="LEDGER-CAS-1",
+        )
+        st.save_ledger(rec)
+        # Cross-tenant isolation
+        assert st.get_ledger("LEDGER-CAS-1", tenant_id="tenant-2") is None
+        assert st.list_ledgers(tenant_id="tenant-2") == []
+
+        ev = ObligationEvent(
+            event_id="EV-1",
+            event_type="CONTRACT_SIGNED",
+            occurred_at=datetime(2026, 9, 1, 9, 0, tzinfo=MYT_TZ),
+        )
+        upd, _ = st.apply_and_persist_event(
+            "LEDGER-CAS-1", ev, tenant_id="tenant-1", expected_version=1
+        )
+        assert upd.version == 2
+        hashes.append(upd.state_hash)
+
+        with pytest.raises(ConcurrencyConflictError):
+            st.apply_and_persist_event(
+                "LEDGER-CAS-1", ev, tenant_id="tenant-1", expected_version=1
+            )
+
+    assert len(set(hashes)) == 1

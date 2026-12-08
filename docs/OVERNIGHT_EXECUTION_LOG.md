@@ -8,7 +8,7 @@
 - [x] Phase 0: Chesterton's Fence audit, baseline benchmark (`110` scenarios / `550` runs), LOC census, and `ADR-012` blueprint (`v1.3.0` preserved)
 - [x] Phase 1: Symbolic monetary, `Act 378` stamp duty, penalty lattice, and `CapIllusionWitness` solver (`exposure/`)
 - [x] Phase 2: OpenXML `.xlsx` firewall, `Decimal` formula DAG evaluator, trap scanner, and closed-loop compiler (`spreadsheet/`)
-- [ ] Phase 3: Post-signing obligation automaton, 16-territory `Act 388 s. 54` calendar, CAS store, and RFC 5545 `.ics` exporter (`runtime/`)
+- [x] Phase 3: Post-signing obligation automaton, 16-territory `Act 388 s. 54` calendar, CAS store, and RFC 5545 `.ics` exporter (`runtime/`)
 - [ ] Phase 4: Zero-dependency JSON-RPC 2.0 LSP (`lsp/`) + REST, CLI (`SARIF`/`JUnit`), and `24`-tool MCP wiring
 - [ ] Phase 5: Institutional Legal Workbench `.xlsx` / waterfall / automaton simulator & Word Add-in badges + Playwright visual gate
 - [ ] Phase 6: Deterministic AST mutation gate (`>= 92.0%` kill rate) & `10,000+` Hypothesis marathon property verification
@@ -49,6 +49,17 @@
 - **Verified Phase 2 Judges:**
   - `ruff check` (`0` issues), `ruff format --check` (`219` files formatted), `mypy src tests evals` (`Success: no issues found in 216 source files`)
   - `pytest -q`: `215 passed, 2 skipped in 102.39s`
+  - Phase 2 commit: `313ee19`
+
+## Phase 3 — Post-Signing Obligation Automaton & 16-State Calendar (`runtime/`)
+
+- **Modules Created (`src/lexgraph_lah/runtime/`, all `< 200` LOC):**
+  - `holidays_data.py` (`156`), `calendar_my.py` (`100`), `models.py` (`102`), `catalog.py` (`137`), `compiler.py` (`74`), `receipts.py` (`71`), `automaton.py` (`146`), `store_sql.py` (`126`), `store_pg.py` (`120`), `store.py` (`118`), `ics_exporter.py` (`110`), `__init__.py` (`64`)
+- **Modified:** `src/lexgraph_lah/config.py` (`OBLIGATION_STORE_BACKEND`/`DB_PATH`/`POSTGRES_DSN`), `src/lexgraph_lah/db/bootstrap.py` (`obligation_ledgers`, `obligation_events` DDL)
+- **Tests Created:** [test_obligation_runtime.py](../tests/test_obligation_runtime.py)
+- **Verified Phase 3 Judges:**
+  - `ruff check` (`0` issues), `ruff format --check` (`232` files formatted), `mypy src tests evals` (`Success: no issues found in 229 source files`)
+  - `pytest -q`: `218 passed, 2 skipped in 106.00s`
 
 ---
 

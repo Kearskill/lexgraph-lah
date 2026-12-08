@@ -121,6 +121,11 @@ class Settings(BaseSettings):
     # v1.3.0: Gazette-configurable Ministerial commencement cutover for Cybercrimes Bill 2026
     cybercrimes_bill_2026_commencement_date: str = "2027-03-01"
 
+    # v2.0.0: Post-signing Obligation Automaton Store
+    obligation_store_backend: str = "memory"
+    obligation_db_path: str = ":memory:"
+    obligation_postgres_dsn: str = ""
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

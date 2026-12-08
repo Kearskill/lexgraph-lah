@@ -175,6 +175,31 @@ POSTGRES_BOOTSTRAP_STATEMENTS: tuple[str, ...] = (
     "ALTER TABLE deal_room_packets ADD COLUMN IF NOT EXISTS previous_packet_id TEXT",
     "CREATE INDEX IF NOT EXISTS idx_deal_room_tenant_updated ON deal_room_packets (tenant_id, updated_at)",
     "CREATE INDEX IF NOT EXISTS idx_deal_room_tenant_prev ON deal_room_packets (tenant_id, previous_packet_id)",
+    """
+    CREATE TABLE IF NOT EXISTS obligation_ledgers (
+        tenant_id TEXT NOT NULL,
+        ledger_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        state_hash TEXT NOT NULL,
+        chain_tip_hash TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, ledger_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS obligation_events (
+        tenant_id TEXT NOT NULL,
+        ledger_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        event_id TEXT NOT NULL,
+        chain_hash TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        receipt_json TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, ledger_id, seq)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_obligation_ledgers_tenant_updated ON obligation_ledgers (tenant_id, updated_at)",
 )
 
 
@@ -246,6 +271,7 @@ def _collect_configured_postgres_dsns() -> list[str]:
         settings.hitl_postgres_dsn,
         settings.finops_postgres_dsn,
         settings.deal_room_postgres_dsn,
+        settings.obligation_postgres_dsn,
     )
     unique: list[str] = []
     seen: set[str] = set()
