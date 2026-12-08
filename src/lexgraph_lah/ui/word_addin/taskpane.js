@@ -354,6 +354,45 @@
     return out;
   }
 
+  function formatCompactMyr(val) {
+    const n = Number(val || 0);
+    if (!Number.isFinite(n) || n === 0) return 'RM 0';
+    if (n >= 1000000) return `RM ${(n / 1000000).toFixed(1)}M`;
+    if (n >= 1000) return `RM ${Math.round(n / 1000)}k`;
+    return `RM ${n.toFixed(0)}`;
+  }
+
+  async function tpRefreshExposure(rawText, asOfDate, regimes) {
+    try {
+      const resp = await fetch('/api/v1/exposure/calculate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          document_id: 'WORD-TP-EXPOSURE',
+          raw_text: rawText || '',
+          as_of_date: asOfDate || '2026-03-15',
+          regimes: Array.isArray(regimes) && regimes.length ? regimes : ['ACT_709', 'ACT_378'],
+          total_contract_value_myr: '500000.00'
+        })
+      });
+      if (!resp.ok) return;
+      const exp = await resp.json();
+      const gapEl = document.getElementById('tpCapGapMyr');
+      const stampEl = document.getElementById('tpStampDutyMyr');
+      const illBadge = document.getElementById('tpCapIllusionBadge');
+      if (gapEl) gapEl.textContent = formatCompactMyr(exp.unhedged_exposure_gap_myr);
+      if (stampEl && exp.stamp_duty_assessment) {
+        stampEl.textContent = formatCompactMyr(exp.stamp_duty_assessment.total_payable_myr);
+      }
+      if (illBadge) {
+        const hasWitness = Array.isArray(exp.cap_illusion_witnesses) && exp.cap_illusion_witnesses.length > 0;
+        illBadge.classList.toggle('hidden', !hasWitness);
+      }
+    } catch (_) {
+      // Non-fatal in offline/RBAC viewer mode
+    }
+  }
+
   window.tpRunAudit = async function tpRunAudit(scopeMode) {
     setBusy(scopeMode, true);
     setProgress(0, 'Running 5-node statutory graph...');
@@ -379,6 +418,7 @@
       const result = await streamComplianceAudit(payload);
       if (result) {
         renderAuditResult(result);
+        await tpRefreshExposure(payload.raw_text, payload.as_of_date, payload.regimes);
         window.__LEXGRAPH_TP_AUDIT_READY__ = true;
       }
     } catch (err) {

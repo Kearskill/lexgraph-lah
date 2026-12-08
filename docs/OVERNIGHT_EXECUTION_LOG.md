@@ -10,7 +10,7 @@
 - [x] Phase 2: OpenXML `.xlsx` firewall, `Decimal` formula DAG evaluator, trap scanner, and closed-loop compiler (`spreadsheet/`)
 - [x] Phase 3: Post-signing obligation automaton, 16-territory `Act 388 s. 54` calendar, CAS store, and RFC 5545 `.ics` exporter (`runtime/`)
 - [x] Phase 4: Zero-dependency JSON-RPC 2.0 LSP (`lsp/`) + REST, CLI (`SARIF`/`JUnit`), and `24`-tool MCP wiring
-- [ ] Phase 5: Institutional Legal Workbench `.xlsx` / waterfall / automaton simulator & Word Add-in badges + Playwright visual gate
+- [x] Phase 5: Institutional Legal Workbench `.xlsx` / waterfall / automaton simulator & Word Add-in badges + Playwright visual gate
 - [ ] Phase 6: Deterministic AST mutation gate (`>= 92.0%` kill rate) & `10,000+` Hypothesis marathon property verification
 - [ ] Phase 7: `135`-scenario / 6-way ablation benchmark (`p50 < 5 ms`, `p95 < 35 ms`), latency profiling, and `v2.0.0` ship
 
@@ -74,6 +74,20 @@
 - **Verified Phase 4 Judges:**
   - `ruff check src tests evals scripts` (`0` issues), `ruff format --check src tests evals scripts` (`246` files formatted), `mypy src tests evals` (`Success: no issues found in 243 source files`)
   - `pytest -q`: `224 passed, 2 skipped in 117.34s`
+  - Phase 4 commit: `b4339d7`
+
+## Phase 5 — Workbench & Word Add-in UI + Playwright Visual Gate
+
+- **UI Assets Updated:**
+  - [workbench.html](../src/lexgraph_lah/ui/workbench.html): `.xlsx` dropzone accept/labels, `#downloadRemediatedXlsxBtn`, `#exposureWaterfallPanel` (`MYR` Cap/Fine/Gap/Act 378 bars & `CapIllusionWitness` badges), `#obligationAutomatonPanel` (all 16 Malaysian territories + Fri-Sat/Sat-Sun schedule, Sign/Incident/Clock Tick events, RFC 5545 `.ics` export)
+  - [workbench.css](../src/lexgraph_lah/ui/workbench.css): `.exp-waterfall` horizontal progress bar styles (zero purple, `{0,2,4,6}px` radii, responsive `390px` mobile column rule)
+  - [workbench.js](../src/lexgraph_lah/ui/workbench.js): `.xlsx` remediation download, `calculateQuantitativeExposure()` (deterministic under `?visual_test=1`), and `compileObligationLedger()` / `triggerObligationEvent()` / `downloadObligationsIcs()`
+  - [taskpane.html](../src/lexgraph_lah/ui/word_addin/taskpane.html) & [taskpane.js](../src/lexgraph_lah/ui/word_addin/taskpane.js): compact `MYR` Cap Gap & Act 378 Stamp Duty pills + Cap Illusion badge at `350x820`
+  - [test_ui_and_personas.py](../tests/test_ui_and_personas.py): assertions covering v2.0 workbench and taskpane exposure/obligation DOM hooks
+- **Verified Phase 5 Judges:**
+  - `scripts/visual_regression.py` (`--update-baselines` then verify): **Layer A PASS** (`0` console/page errors, `0` horizontal overflow, `0` purple, `0` emojis, crisp radii & bounding boxes across `1600x1000`, `390x844`, `350x820`, `1440x900`); **Layer B PASS** (all `10` Retina PNGs `diff_ratio <= 0.000139`, well below `0.005`)
+  - `ruff check src tests evals scripts` (`0` issues), `ruff format --check src tests evals scripts` (`246` files formatted), `mypy src tests evals` (`Success: no issues found in 243 source files`)
+  - `pytest -q`: `224 passed, 2 skipped in 102.20s`
 
 ---
 

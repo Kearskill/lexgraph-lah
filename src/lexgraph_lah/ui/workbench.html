@@ -338,16 +338,16 @@
                 </div>
               </div>
 
-              <!-- .docx / .pdf Upload Zone -->
+              <!-- .docx / .pdf / .xlsx / .txt Upload Zone -->
               <div id="contractDropZone" class="dropzone" style="padding:var(--space-2) var(--space-3);" ondragover="event.preventDefault(); this.classList.add('is-dragover');" ondragleave="this.classList.remove('is-dragover');" ondrop="handleContractDrop(event)" onclick="document.getElementById('contractFileInput').click()">
-                <input id="contractFileInput" type="file" accept=".docx,.pdf,.txt" class="hidden" onchange="handleContractFileSelect(event)" />
+                <input id="contractFileInput" type="file" accept=".docx,.pdf,.txt,.xlsx" class="hidden" onchange="handleContractFileSelect(event)" />
                 <div class="dropzone-main">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
                   </svg>
                   <div>
-                    <div style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">Upload .docx, .pdf, or .txt Contract Stream</div>
-                    <div id="uploadStatusLabel" class="mono caption-text">OOXML / PDF local ingestion &middot; Pre-flight PII vault active</div>
+                    <div style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">Upload .docx, .pdf, .xlsx, or .txt Contract / Schedule Stream</div>
+                    <div id="uploadStatusLabel" class="mono caption-text">OOXML / PDF / SpreadsheetML local ingestion &middot; Pre-flight PII vault active</div>
                   </div>
                 </div>
                 <span class="btn btn-secondary btn-sm">Choose File</span>
@@ -385,6 +385,9 @@
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
                   </svg>
                   <span>Download Native Track-Changes .docx</span>
+                </button>
+                <button id="downloadRemediatedXlsxBtn" type="button" class="btn btn-secondary hidden" onclick="downloadRemediatedXlsx()">
+                  <span>Download Remediated .xlsx</span>
                 </button>
                 <button id="runDemoPortfolioBlastBtn" type="button" class="btn btn-ghost" onclick="runDemoPortfolioBlast()">
                   <span>Quick Portfolio Blast-Radius</span>
@@ -547,6 +550,73 @@
                 </div>
                 <div id="attestationManifestBody" class="mono caption-text">Pending compliance attestation signature.</div>
               </div>
+            </div>
+
+            <!-- Quantitative Exposure & Act 378 Stamp Duty Waterfall (v2.0) -->
+            <div id="exposureWaterfallPanel" class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Quantitative Exposure &amp; Act 378 Stamp Duty Waterfall</h2>
+                  <p class="panel-sub">Zero-token Decimal solver computing liability caps, statutory fine ceilings, SDSAS duty, and CapIllusionWitness proofs.</p>
+                </div>
+                <div class="btn-toolbar">
+                  <span id="expLatencyBadge" class="status-badge status-compliant">$0.00 &middot; 0 tok</span>
+                  <button id="runExposureBtn" type="button" class="btn btn-secondary btn-sm" onclick="calculateQuantitativeExposure()">Calculate Exposure</button>
+                </div>
+              </div>
+              <div class="grid-3">
+                <div class="field">
+                  <label for="expTcvInput" class="field-label">Total Contract Value (MYR)</label>
+                  <input id="expTcvInput" type="text" value="500000.00" class="input mono" />
+                </div>
+                <div class="field">
+                  <label for="expInstrumentSelect" class="field-label">Stamp Act 378 Instrument</label>
+                  <select id="expInstrumentSelect" class="select">
+                    <option value="service_agreement" selected>Service Agreement (Ad-Valorem / Fixed)</option>
+                    <option value="employment_contract">Employment Contract (RM3k Exemption)</option>
+                    <option value="corporate_guarantee">Corporate Guarantee</option>
+                    <option value="foreign_property_transfer">Foreign Residential Property (8%)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="expDaysLateInput" class="field-label">SDSAS Days Late (s. 47A)</label>
+                  <input id="expDaysLateInput" type="number" min="0" value="0" class="input mono" />
+                </div>
+              </div>
+              <div class="grid-4">
+                <div class="subpanel">
+                  <div class="caption-text">Effective Cap</div>
+                  <div id="expCapMyr" class="kpi-value" style="font-size:var(--text-md);margin-top:var(--space-1);">Uncapped</div>
+                </div>
+                <div class="subpanel">
+                  <div class="caption-text">Statutory Fine Ceiling</div>
+                  <div id="expFineMyr" class="kpi-value" style="font-size:var(--text-md);margin-top:var(--space-1);">RM 0.00</div>
+                </div>
+                <div class="subpanel">
+                  <div class="caption-text">Unhedged Gap</div>
+                  <div id="expGapMyr" class="kpi-value" style="font-size:var(--text-md);margin-top:var(--space-1);">RM 0.00</div>
+                </div>
+                <div class="subpanel">
+                  <div class="caption-text">Act 378 Stamp Payable</div>
+                  <div id="expStampMyr" class="kpi-value" style="font-size:var(--text-md);margin-top:var(--space-1);">RM 0.00</div>
+                </div>
+              </div>
+              <div class="exp-waterfall" aria-label="MYR Exposure Waterfall Bars">
+                <div class="exp-bar-row">
+                  <span class="exp-bar-label mono">Effective Cap</span>
+                  <div class="exp-bar-track"><div id="expBarCap" class="exp-bar-fill exp-bar-cap" style="width:0%;"></div></div>
+                </div>
+                <div class="exp-bar-row">
+                  <span class="exp-bar-label mono">Fine Ceiling</span>
+                  <div class="exp-bar-track"><div id="expBarFine" class="exp-bar-fill exp-bar-fine" style="width:0%;"></div></div>
+                </div>
+                <div class="exp-bar-row">
+                  <span class="exp-bar-label mono">Unhedged Gap</span>
+                  <div class="exp-bar-track"><div id="expBarGap" class="exp-bar-fill exp-bar-gap" style="width:0%;"></div></div>
+                </div>
+              </div>
+              <div id="expMetaFlags" class="btn-toolbar"></div>
+              <div id="expWitnessList" style="display:flex;flex-direction:column;gap:var(--space-2);"></div>
             </div>
           </div>
 
@@ -1067,6 +1137,71 @@
             </div>
 
             <div id="pbRedlineBox" class="remediation-box hidden"></div>
+          </div>
+
+          <!-- Post-Signing Obligation Automaton Simulator (v2.0) -->
+          <div id="obligationAutomatonPanel" class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Post-Signing Obligation Automaton (16-Territory Act 388 s. 54)</h2>
+                <p class="panel-sub">Deterministic Mealy state ledger with Fri-Sat vs Sat-Sun weekend rollover, CAS versioning, Ed25519 receipts, and RFC 5545 .ics export.</p>
+              </div>
+              <div class="btn-toolbar">
+                <button id="downloadOblIcsBtn" type="button" class="btn btn-secondary btn-sm" onclick="downloadObligationsIcs()">Download .ics</button>
+                <button id="compileObligationsBtn" type="button" class="btn btn-primary btn-sm" onclick="compileObligationLedger()">Compile 12 Obligations</button>
+              </div>
+            </div>
+            <div class="grid-3" style="align-items:end;">
+              <div class="field">
+                <label for="oblTerritorySelect" class="field-label">Malaysian Territory (Act 388 s. 54)</label>
+                <select id="oblTerritorySelect" class="select">
+                  <option value="W.P. Kuala Lumpur" selected>W.P. Kuala Lumpur (Sat-Sun)</option>
+                  <option value="Johor">Johor (Fri-Sat override supported)</option>
+                  <option value="Kedah">Kedah (Fri-Sat)</option>
+                  <option value="Kelantan">Kelantan (Fri-Sat)</option>
+                  <option value="Terengganu">Terengganu (Fri-Sat)</option>
+                  <option value="Selangor">Selangor (Sat-Sun)</option>
+                  <option value="Pulau Pinang">Pulau Pinang (Sat-Sun)</option>
+                  <option value="Perak">Perak (Sat-Sun)</option>
+                  <option value="Pahang">Pahang (Sat-Sun)</option>
+                  <option value="Negeri Sembilan">Negeri Sembilan (Sat-Sun)</option>
+                  <option value="Melaka">Melaka (Sat-Sun)</option>
+                  <option value="Perlis">Perlis (Sat-Sun)</option>
+                  <option value="Sabah">Sabah (Sat-Sun)</option>
+                  <option value="Sarawak">Sarawak (Sat-Sun)</option>
+                  <option value="W.P. Labuan">W.P. Labuan (Sat-Sun)</option>
+                  <option value="W.P. Putrajaya">W.P. Putrajaya (Sat-Sun)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="oblWeekendSelect" class="field-label">Weekend Schedule</label>
+                <select id="oblWeekendSelect" class="select">
+                  <option value="auto" selected>Auto (Gazetted by Territory)</option>
+                  <option value="fri_sat">Fri-Sat (Legacy Johor / KKT)</option>
+                  <option value="sat_sun">Sat-Sun (KL / Post-2025 Johor)</option>
+                </select>
+              </div>
+              <div class="btn-toolbar" style="padding-bottom:2px;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="triggerObligationEvent('CONTRACT_SIGNED')">Sign</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="triggerObligationEvent('INCIDENT_DECLARED')">Incident</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="triggerObligationEvent('CLOCK_TICK')">Clock Tick</button>
+              </div>
+            </div>
+            <div id="oblLedgerMeta" class="subpanel mono caption-text">Click Compile 12 Obligations to initialize a tenant-isolated Mealy ledger.</div>
+            <div class="table-wrap scrollable-matrix">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Obligation</th>
+                    <th>Regime</th>
+                    <th>State</th>
+                    <th>Effective Due (MYT)</th>
+                    <th>Act 388 s. 54 Rollover</th>
+                  </tr>
+                </thead>
+                <tbody id="obligationStateBody"></tbody>
+              </table>
+            </div>
           </div>
         </section>
 

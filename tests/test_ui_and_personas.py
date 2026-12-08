@@ -46,6 +46,14 @@ def test_ui_renders_disclaimer_scope_chips_persona_toggle_and_bilingual_drawer()
         assert "BAHASA MELAYU (Seksyen)" in html
         assert "Verified SourceSpan Provenance" in html
         assert "refDateInput" in html
+        assert "exposureWaterfallPanel" in html
+        assert "obligationAutomatonPanel" in html
+        assert "downloadRemediatedXlsxBtn" in html
+
+    tp_res = client.get("/word-addin/taskpane")
+    assert tp_res.status_code == 200
+    assert "tpExposureStrip" in tp_res.text
+    assert "tpCapGapMyr" in tp_res.text
 
 
 def test_compliance_check_and_scan_support_practitioner_and_rakyat_personas():

@@ -42,6 +42,9 @@ let LAST_USE_DATE = true;
 let LAST_CY_INSTANCE = null;
 let LAST_DR_CY_INSTANCE = null;
 let LAST_DEAL_ROOM_PACKET_ID = null;
+let LAST_UPLOADED_XLSX_FILE = null;
+let CURRENT_OBL_LEDGER_ID = null;
+let CURRENT_OBL_VERSION = null;
 
 const WORKSPACE_LOADED = {
   dealroom: false,
@@ -354,6 +357,7 @@ function switchView(viewName) {
     if (!WORKSPACE_LOADED.deontic) {
       WORKSPACE_LOADED.deontic = true;
       runIncidentPlaybook();
+      compileObligationLedger().catch(() => {});
     }
   } else if (target === 'portfolio') {
     refreshPortfolioAndTelemetry();
@@ -673,6 +677,11 @@ async function handleContractDrop(evt) {
 
 async function uploadContractFile(file) {
   const statusEl = document.getElementById('uploadStatusLabel');
+  const xlsxBtn = document.getElementById('downloadRemediatedXlsxBtn');
+  const isXlsx = file.name.toLowerCase().endsWith('.xlsx');
+  LAST_UPLOADED_XLSX_FILE = isXlsx ? file : null;
+  if (xlsxBtn) xlsxBtn.classList.toggle('hidden', !isXlsx);
+
   statusEl.textContent = `Uploading and parsing ${file.name}...`;
   const formData = new FormData();
   formData.append('file', file);
@@ -696,6 +705,33 @@ async function uploadContractFile(file) {
     renderAuditResponse(data);
   } catch (err) {
     statusEl.textContent = `Upload failed: ${err}`;
+  }
+}
+
+async function downloadRemediatedXlsx() {
+  if (!LAST_UPLOADED_XLSX_FILE) return;
+  const btn = document.getElementById('downloadRemediatedXlsxBtn');
+  setButtonLoading(btn, true, 'Compiling .xlsx...');
+  const formData = new FormData();
+  formData.append('file', LAST_UPLOADED_XLSX_FILE);
+  formData.append('document_id', LAST_UPLOADED_XLSX_FILE.name.replace(/\.[^.]+$/, ''));
+  formData.append('as_of_date', document.getElementById('refDateInput').value || '2026-09-15');
+  formData.append('regimes', (CURRENT_REGIMES.length ? CURRENT_REGIMES : ['ACT_709', 'ACT_53']).join(','));
+  formData.append('total_contract_value_myr', (document.getElementById('expTcvInput') || {}).value || '500000.00');
+  try {
+    const res = await apiFetch('/api/v1/spreadsheet/remediate-xlsx?format=xlsx', { method: 'POST', body: formData });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${LAST_UPLOADED_XLSX_FILE.name.replace(/\.xlsx$/i, '')}-remediated.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  } finally {
+    setButtonLoading(btn, false);
   }
 }
 
@@ -1061,6 +1097,7 @@ function renderAuditResponse(data) {
   renderDeonticEnvelope(data.deontic_envelope);
   renderShadowTraps(data.contract_ast);
   renderAttestationManifest(data.attestation_manifest);
+  calculateQuantitativeExposure().catch(() => {});
 
   const statutes = data.active_statutes || [];
   document.getElementById('trailNode0Desc').textContent = `Resolved ${statutes.length} active statute(s) as of ${data.reference_date} [${data.territorial_scope || CURRENT_SCOPE}]`;
@@ -3746,5 +3783,167 @@ document.addEventListener('keydown', evt => {
     closeTenantModal();
   }
 });
+
+/* ==========================================================================
+   v2.0 Quantitative Exposure & Post-Signing Obligation Automaton Controllers
+   ========================================================================== */
+
+function formatMyrAmount(val) {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n)) return 'RM 0.00';
+  return `RM ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+async function calculateQuantitativeExposure() {
+  const capEl = document.getElementById('expCapMyr');
+  if (!capEl) return;
+  const regimes = CURRENT_REGIMES.includes('ACT_378') ? [...CURRENT_REGIMES] : [...CURRENT_REGIMES, 'ACT_378'];
+  const payload = {
+    document_id: (document.getElementById('docIdInput') || {}).value || 'EXP-WORKBENCH-01',
+    raw_text: (document.getElementById('rawTextInput') || {}).value || '',
+    as_of_date: (document.getElementById('refDateInput') || {}).value || '2026-03-15',
+    regimes,
+    total_contract_value_myr: (document.getElementById('expTcvInput') || {}).value || '500000.00',
+    instrument_type: (document.getElementById('expInstrumentSelect') || {}).value || 'service_agreement',
+    days_late: Number((document.getElementById('expDaysLateInput') || {}).value || 0)
+  };
+  try {
+    const res = await apiFetch('/api/v1/exposure/calculate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) return;
+    const exp = await res.json();
+    const capNum = exp.effective_cap_myr == null ? 0 : Number(exp.effective_cap_myr);
+    const fineNum = Number(exp.statutory_fine_ceiling_myr || 0);
+    const gapNum = Number(exp.unhedged_exposure_gap_myr || 0);
+    const stamp = exp.stamp_duty_assessment || {};
+    const maxScale = Math.max(capNum, fineNum, gapNum, 1);
+
+    capEl.textContent = exp.effective_cap_myr == null ? 'Uncapped' : formatMyrAmount(capNum);
+    document.getElementById('expFineMyr').textContent = formatMyrAmount(fineNum);
+    document.getElementById('expGapMyr').textContent = formatMyrAmount(gapNum);
+    document.getElementById('expStampMyr').textContent = formatMyrAmount(stamp.total_payable_myr || 0);
+
+    document.getElementById('expBarCap').style.width = `${Math.round((capNum / maxScale) * 100)}%`;
+    document.getElementById('expBarFine').style.width = `${Math.round((fineNum / maxScale) * 100)}%`;
+    document.getElementById('expBarGap').style.width = `${Math.round((gapNum / maxScale) * 100)}%`;
+
+    const latMs = detVisualVal((exp.telemetry && exp.telemetry.latency_ms) || 0, '0.80');
+    document.getElementById('expLatencyBadge').textContent = `$0.00 · 0 tok · ${latMs} ms`;
+
+    const flags = [
+      stamp.inadmissible_s52
+        ? '<span class="status-badge status-breach">Act 378 s. 52 INADMISSIBLE</span>'
+        : '<span class="status-badge status-compliant">Act 378 s. 52 ADMISSIBLE</span>',
+      exp.act_136_s75_lad_risk && exp.act_136_s75_lad_risk.flagged
+        ? '<span class="status-badge status-warning">Act 136 s. 75 Punitive LAD Risk</span>'
+        : '<span class="status-badge status-neutral">Act 136 s. 75 LAD Clear</span>'
+    ];
+    if (Number(exp.advisory_exposure_myr || 0) > 0) {
+      flags.push(`<span class="status-badge status-advisory">Pre-Commencement Advisory: ${formatMyrAmount(exp.advisory_exposure_myr)}</span>`);
+    }
+    document.getElementById('expMetaFlags').innerHTML = flags.join(' ');
+
+    const wList = document.getElementById('expWitnessList');
+    const witnesses = exp.cap_illusion_witnesses || [];
+    wList.innerHTML = witnesses.map(w => `
+      <div class="subpanel">
+        <div class="kv-row" style="flex-wrap:wrap;">
+          <span class="status-badge status-breach">${escapeHtml(w.illusion_type)}</span>
+          <span class="mono caption-text">${escapeHtml(w.statutory_citation)} &middot; Shortfall ${formatMyrAmount(w.shortfall_myr)}</span>
+        </div>
+        <div class="muted-text" style="margin-top:var(--space-1);">${escapeHtml(w.proof_summary_en)}</div>
+      </div>
+    `).join('') || '<div class="caption-text">No CapIllusionWitness proofs emitted for active clause text.</div>';
+  } catch (_) {}
+}
+
+function renderObligationLedger(rec) {
+  CURRENT_OBL_LEDGER_ID = rec.ledger_id;
+  CURRENT_OBL_VERSION = rec.version;
+  const metaEl = document.getElementById('oblLedgerMeta');
+  if (metaEl) {
+    const lidDisp = detVisualVal(rec.ledger_id, 'DEMO-OBL-VISUAL');
+    const hashDisp = detVisualVal(String(rec.state_hash || '').slice(0, 12), 'DET-HASH-V2');
+    metaEl.textContent = `Ledger ${lidDisp} | v${rec.version} | Territory: ${rec.territory} | Weekend: ${rec.weekend_override} | Hash: ${hashDisp}`;
+  }
+  const tbody = document.getElementById('obligationStateBody');
+  if (!tbody) return;
+  tbody.innerHTML = (rec.obligations || []).map(o => `
+    <tr>
+      <td class="mono">${escapeHtml(o.title_en)}</td>
+      <td class="mono">${escapeHtml(o.regime_code)}</td>
+      <td><span class="${statusBadgeClass(o.state === 'SATISFIED' ? 'COMPLIANT' : (o.state === 'BREACHED_OVERDUE' ? 'BREACH' : 'WARNING'))}">${escapeHtml(o.state)}</span></td>
+      <td class="mono">${escapeHtml(o.effective_due_at || 'DORMANT')}</td>
+      <td class="caption-text">${o.rolled_over ? escapeHtml((o.rollover_reasons || ['Rolled over']).join('; ')) : 'No rollover'}</td>
+    </tr>
+  `).join('');
+}
+
+async function compileObligationLedger() {
+  const territory = (document.getElementById('oblTerritorySelect') || {}).value || 'W.P. Kuala Lumpur';
+  const wk = (document.getElementById('oblWeekendSelect') || {}).value || 'auto';
+  const payload = {
+    document_id: (document.getElementById('docIdInput') || {}).value || 'OBL-WORKBENCH-01',
+    regimes: CURRENT_REGIMES.length ? [...CURRENT_REGIMES] : ['ACT_709', 'ACT_854', 'ACT_378', 'ACT_53'],
+    territory,
+    weekend_override: wk,
+    as_of_date: (document.getElementById('refDateInput') || {}).value || '2026-09-15',
+    ledger_id: window.__LEXGRAPH_VISUAL_TEST__ ? 'DEMO-OBL-VISUAL' : null,
+    include_all_12: true
+  };
+  try {
+    const res = await apiFetch('/api/v1/runtime/obligations/compile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) renderObligationLedger(await res.json());
+  } catch (_) {}
+}
+
+async function triggerObligationEvent(eventType) {
+  if (!CURRENT_OBL_LEDGER_ID) {
+    await compileObligationLedger();
+  }
+  if (!CURRENT_OBL_LEDGER_ID) return;
+  const occ = window.__LEXGRAPH_VISUAL_TEST__ ? '2026-08-27T10:00:00+08:00' : new Date().toISOString();
+  try {
+    const res = await apiFetch(`/api/v1/runtime/obligations/${encodeURIComponent(CURRENT_OBL_LEDGER_ID)}/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event_id: window.__LEXGRAPH_VISUAL_TEST__ ? `UI-${eventType}-VISUAL` : null,
+        event_type: eventType,
+        occurred_at: occ,
+        expected_version: CURRENT_OBL_VERSION
+      })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.ledger) renderObligationLedger(data.ledger);
+    }
+  } catch (_) {}
+}
+
+async function downloadObligationsIcs() {
+  if (!CURRENT_OBL_LEDGER_ID) {
+    await compileObligationLedger();
+  }
+  if (!CURRENT_OBL_LEDGER_ID) return;
+  const res = await apiFetch(`/api/v1/runtime/obligations/${encodeURIComponent(CURRENT_OBL_LEDGER_ID)}/calendar.ics`);
+  if (!res.ok) return;
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${CURRENT_OBL_LEDGER_ID}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
 
 initWorkbench();

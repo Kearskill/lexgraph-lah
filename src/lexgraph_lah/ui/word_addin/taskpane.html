@@ -99,6 +99,12 @@
         <span class="tp-tele-pill mono">Sig: <strong id="tpAttestationHash">PENDING</strong></span>
       </div>
 
+      <div id="tpExposureStrip" class="tp-telemetry-strip" aria-label="MYR Exposure &amp; Stamp Duty">
+        <span class="tp-tele-pill mono">Cap Gap: <strong id="tpCapGapMyr">RM 0</strong></span>
+        <span class="tp-tele-pill mono">Stamp: <strong id="tpStampDutyMyr">RM 0</strong></span>
+        <span id="tpCapIllusionBadge" class="tp-badge tp-badge-warning mono hidden">CAP ILLUSION</span>
+      </div>
+
       <div class="tp-mode-tabs" role="tablist" aria-label="Taskpane Mode Tabs">
         <button id="tpTabFindingsBtn" type="button" class="tp-mode-tab is-active" role="tab" aria-selected="true" onclick="tpSwitchTab('findings')">Audit Findings</button>
         <button id="tpTabSafeHarborBtn" type="button" class="tp-mode-tab" role="tab" aria-selected="false" onclick="tpSwitchTab('safeharbor')">Safe-Harbor Studio</button>
