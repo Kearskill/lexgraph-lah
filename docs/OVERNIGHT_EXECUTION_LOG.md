@@ -12,7 +12,7 @@
 - [x] Phase 4: Zero-dependency JSON-RPC 2.0 LSP (`lsp/`) + REST, CLI (`SARIF`/`JUnit`), and `24`-tool MCP wiring
 - [x] Phase 5: Institutional Legal Workbench `.xlsx` / waterfall / automaton simulator & Word Add-in badges + Playwright visual gate
 - [x] Phase 6: Deterministic AST mutation gate (`>= 92.0%` kill rate) & `10,000+` Hypothesis marathon property verification
-- [ ] Phase 7: `135`-scenario / 6-way ablation benchmark (`p50 < 5 ms`, `p95 < 35 ms`), latency profiling, and `v2.0.0` ship
+- [x] Phase 7: `135`-scenario / 6-way ablation benchmark (`p50 < 5 ms`, `p95 < 35 ms`), latency profiling, and `v2.0.0` ship
 
 ---
 
@@ -102,6 +102,32 @@
   - `HYPOTHESIS_PROFILE=marathon uv run pytest -q tests/test_v2_marathon_properties.py --hypothesis-show-statistics`: **`24 passed in 29.59s`** (`11,884` passing test cases, `0` failing)
   - `ruff check src tests evals scripts` (`0` issues), `ruff format --check src tests evals scripts` (`248` files formatted), `mypy src tests evals` (`Success: no issues found in 244 source files`)
   - `pytest -q`: `252 passed, 2 skipped in 106.40s`
+  - Phase 6 commit: `b2b27ae`
+
+## Phase 7 — `135`-Scenario 6-Way Ablation Benchmark & `v2.0.0` Ship
+
+- **Benchmark & Ablation Wiring:**
+  - Created [scenarios_v20.py](../evals/scenarios_v20.py) (`BENCH-111`..`BENCH-135`, `25` v2.0 scenarios across `exposure/`, `spreadsheet/`, `runtime/`, `lsp/`) and [v20_runner.py](../evals/v20_runner.py).
+  - Updated [models.py](../evals/models.py), [run_benchmark.py](../evals/run_benchmark.py), [ablation.py](../evals/ablation.py) (added 6th variant `no_exposure_cap_solver` and `run_6way_ablation = run_5way_ablation`), [test_benchmark_runner.py](../tests/eval/test_benchmark_runner.py) (`135` cases, `270` runs, `6` variants), and [test_hitl_reviews_and_demo_workbench.py](../tests/test_hitl_reviews_and_demo_workbench.py) (`139` total cases w/ extra JSONL).
+- **Release `v1.3.0 -> v2.0.0` & Production Config/Docs Sync:**
+  - Updated version strings across [pyproject.toml](../pyproject.toml), [main.py](../src/lexgraph_lah/main.py), [routes.py](../src/lexgraph_lah/api/routes.py), [sarif.py](../src/lexgraph_lah/cli/sarif.py), [jsonrpc.py](../src/lexgraph_lah/mcp/jsonrpc.py), [workbench.html](../src/lexgraph_lah/ui/workbench.html) (`v2.0.0 · MY`), and [test_cli_sarif_junit_epic4.py](../tests/test_cli_sarif_junit_epic4.py).
+  - Synced [uv.lock](../uv.lock) (`Resolved 98 packages`, `Updated lexgraph-lah v1.3.0 -> v2.0.0`, zero third-party package additions), updated `.env.example`, `.env.prod.example`, and [verify_prod_config.py](../scripts/verify_prod_config.py) (`OBLIGATION_STORE_BACKEND`, `OBLIGATION_DB_PATH`, empty `OBLIGATION_POSTGRES_DSN`), regenerated [docs/ui-preview/](ui-preview/00-full-overview-composite.png) Retina golden baselines, and updated [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md), [README.md](../README.md), [CHANGELOG.md](../CHANGELOG.md), and [SECURITY.md](../SECURITY.md).
+- **6-Way Architectural Ablation Report (`--suite all --mode mock --trials 5 --ablation`, `675` runs/variant + `18` oblique):**
+  - `full_system`: `100.00%` Acc, `0.00%` Contam, `ECE 0.0071`, `Brier 0.0001`, `Recall@5 1.0000`, `MRR 1.0000`, `p50/p95 = 1.12 ms / 21.27 ms`, `127.3` tokens, `RM 0.000141`
+  - `no_temporal_filter`: `63.70%` (`-36.30`), `51.11%` Contam (`+51.11`), `MRR 0.8718` (`-0.1282`)
+  - `lexical_only_no_rrf`: `94.07%` (`-5.93`), `ECE 0.3911` (`+0.3840`), `Brier 0.1732` (`+0.1731`)
+  - `no_deontic_lattice`: `94.07%` (`-5.93`)
+  - `no_precedence_dag`: `91.85%` (`-8.15`)
+  - `no_exposure_cap_solver`: `91.11%` (`-8.89`)
+- **Verified All 8 Final Phase 7 Exit Gates:**
+  1. `uv run ruff check src tests evals scripts`: `All checks passed!`
+  2. `uv run ruff format --check src tests evals scripts`: `250 files already formatted`
+  3. `uv run mypy src tests evals`: `Success: no issues found in 246 source files`
+  4. `uv run pytest -q`: **`252 passed, 2 skipped in 105.41s (0:01:45)`** (`2` skipped are gated live Postgres/Neo4j integration tests in [test_live_backends_integration.py](../tests/test_live_backends_integration.py))
+  5. `uv run python scripts/mutation_gate.py`: **`killed=126 survived=5 timeout=0 total=131 rate=96.18%`**
+  6. `uv run python -m evals.run_benchmark --mode mock --trials 5`: **`135` scenarios / `675` runs**, **`100.00%` Determinism & Verdict Accuracy**, **`0.00%` Temporal Contamination**, **`p50 = 1.21 ms`** (`< 5 ms`), **`p95 = 22.11 ms`** (`< 35 ms`), `127.3` mean tokens, `$0.000032 USD / RM 0.000141 MYR`
+  7. `uv run --with playwright --with pillow python scripts/visual_regression.py`: **`LAYER A PASS`** + **`LAYER B PASS`** (all `10` Retina PNGs `diff_ratio <= 0.000127`)
+  8. `uv run python scripts/verify_prod_config.py`: `PASS: Dockerfile, docker-compose.prod.yml, and .env.prod.example satisfy all hardening invariants.`
 
 ---
 

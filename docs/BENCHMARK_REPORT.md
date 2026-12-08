@@ -1,11 +1,11 @@
-_Auto-generated on `2026-12-07T14:40:36.242612+00:00` via:_  
+_Auto-generated on `2026-12-08T13:39:38.744513+00:00` via:_  
 `uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --ablation`
 
 # `lexgraph-lah` Determinism & FinOps Benchmark Report
 
 - **Execution Mode:** `mock`
-- **Golden Dataset Size:** `110` Malaysian regulatory compliance scenarios
-- **Trials per Scenario:** `5` (`550` total LangGraph audit runs)
+- **Golden Dataset Size:** `135` Malaysian regulatory compliance scenarios
+- **Trials per Scenario:** `5` (`675` total LangGraph audit runs)
 - **FX Rate (`USD -> MYR`, `fallback`):** `1 USD = RM 4.4000 MYR`
 
 ## 1. Aggregate SLA & FinOps Summary
@@ -21,9 +21,9 @@ _Auto-generated on `2026-12-07T14:40:36.242612+00:00` via:_
 | **Abstention Precision (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Context Recall (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Contamination Rate (%)** | `0.00%` | `0.00%` | PASS |
-| **Latency (p50 / p95 ms)** | `3.22 ms / 28.79 ms` | `< 5000.00 ms` | PASS |
-| **Mean Tokens per Audit** | `156.2 tokens` | `< 15000 tokens` | PASS |
-| **Mean Cost per Audit (USD & MYR)** | `$0.000039 USD / RM 0.000173 MYR` | `< $0.005000 USD` | PASS |
+| **Latency (p50 / p95 ms)** | `1.12 ms / 21.27 ms` | `< 5000.00 ms` | PASS |
+| **Mean Tokens per Audit** | `127.3 tokens` | `< 15000 tokens` | PASS |
+| **Mean Cost per Audit (USD & MYR)** | `$0.000032 USD / RM 0.000141 MYR` | `< $0.005000 USD` | PASS |
 | **Cumulative Benchmark Spend (USD & MYR)** | `$0.021595 USD / RM 0.095070 MYR` | `< $0.150000 USD` | PASS |
 
 ## 2. Per-Scenario Breakdown (Trial 1 Representative)
@@ -140,6 +140,31 @@ _Auto-generated on `2026-12-07T14:40:36.242612+00:00` via:_
 | `BENCH-108-ROUND-DIFF-CONVERGED-AUTO-APPROVE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-109-ROUND-DIFF-PLAYBOOK-CONCESSION-FLOOR` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-110-ROUND-DIFF-SHARED-PII-AND-MEMO` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-111-EXPOSURE-CAP-ILLUSION-EN` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-112-EXPOSURE-CAP-ILLUSION-BM` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-113-EXPOSURE-USD-FX-CONVERSION` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-114-EXPOSURE-PCT-TCV-SUPERCAP` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-115-ACT136-S75-PUNITIVE-LAD` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-116-ACT882-PRECOMMENCEMENT-RM0` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-117-MOSTI-AIGE-VOLUNTARY-RM0` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-118-ACT873-RULE78-OVERCHARGE` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-119-ACT378-EMP-EXEMPT-CUTOVER` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-120-ACT378-S47A-90D-AND-S52` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-121-ACT378-S47A-OVER90D-CORPGUAR` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-122-ACT378-FOREIGN-RESIDENTIAL-8PCT` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-123-XLSX-FIREWALL-ADVERSARIAL` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-124-XLSX-DECIMAL-DAG-AND-CYCLES` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-125-XLSX-ACT53-10K-SPLIT-TRAPS` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-126-XLSX-MULTI-STATUTE-RATE-TRAPS` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-127-XLSX-CLOSED-LOOP-COMPILATION-PII` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-128-RUNTIME-JOHOR-VS-KL-ACT388` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-129-RUNTIME-KKT-STATE-HOLIDAYS` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-130-RUNTIME-SABAH-SARAWAK-TERRITORIES` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-131-RUNTIME-EXACT-HOUR-CLOCKS` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-132-RUNTIME-CAS-RECEIPTS-AND-ICS` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-133-LSP-FRAMING-UTF16-EMOJI` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-134-LSP-HOVER-ACT388-MYR` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-135-LSP-QUICKFIX-ACT53-100K-CLEAN` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 
 ## 3. Oblique Stress Retrieval & Probabilistic Calibration Report
 
@@ -195,18 +220,19 @@ _Auto-generated on `2026-12-07T14:40:36.242612+00:00` via:_
 | `OBL-17-OOD-SINGAPORE-EMPLOYMENT` | `near_threshold_ambiguity` | `False/False` | `0.0118` | `EA-1955-SEC-60A-V1-BM` | `N/A` |
 | `OBL-18-OOD-EU-AI-ACT-VENDOR` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-872-SEC-12-V1` | `N/A` |
 
-## 4. 5-Way Architectural Ablation Matrix
+## 4. 6-Way Architectural Ablation Matrix
 
-- **Corpus Scope:** `110` scenarios x `5` trials (`550` runs/variant) + `18` oblique calibration samples
+- **Corpus Scope:** `135` scenarios x `5` trials (`675` runs/variant) + `18` oblique calibration samples
 - **Mode:** `mock` (`Δ` relative to `full_system`)
 
 | Variant | Verdict Acc (%) | Temporal Contam (%) | Abstention ECE | Brier Score | Recall@5 | MRR | p50 / p95 (ms) | Mean Tokens | Mean Cost (MYR) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `full_system` | `100.00%` | `0.00%` | `0.0071` | `0.0001` | `1.0000` | `1.0000` | `3.22 / 28.79` | `156.2` | `RM 0.000173` |
-| `no_temporal_filter` | `57.27%` (`-42.73`) | `61.82%` (`+61.82`) | `0.0072` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) | `3.27 / 30.96` | `156.2` | `RM 0.000173` |
-| `lexical_only_no_rrf` | `92.73%` (`-7.27`) | `0.00%` (`+0.00`) | `0.3911` (`+0.3840`) | `0.1732` (`+0.1731`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `2.74 / 23.26` | `156.2` | `RM 0.000173` |
-| `no_deontic_lattice` | `92.73%` (`-7.27`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `2.77 / 21.11` | `156.2` | `RM 0.000173` |
-| `no_precedence_dag` | `90.00%` (`-10.00`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.10 / 21.16` | `156.2` | `RM 0.000173` |
+| `full_system` | `100.00%` | `0.00%` | `0.0071` | `0.0001` | `1.0000` | `1.0000` | `1.12 / 21.27` | `127.3` | `RM 0.000141` |
+| `no_temporal_filter` | `63.70%` (`-36.30`) | `51.11%` (`+51.11`) | `0.0072` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) | `1.39 / 22.65` | `127.3` | `RM 0.000141` |
+| `lexical_only_no_rrf` | `94.07%` (`-5.93`) | `0.00%` (`+0.00`) | `0.3911` (`+0.3840`) | `0.1732` (`+0.1731`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.85 / 19.04` | `127.3` | `RM 0.000141` |
+| `no_deontic_lattice` | `94.07%` (`-5.93`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.83 / 19.35` | `127.3` | `RM 0.000141` |
+| `no_precedence_dag` | `91.85%` (`-8.15`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.79 / 17.96` | `127.3` | `RM 0.000141` |
+| `no_exposure_cap_solver` | `91.11%` (`-8.89`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.87 / 19.52` | `127.3` | `RM 0.000141` |
 
 ### Variant Descriptions
 
@@ -215,3 +241,4 @@ _Auto-generated on `2026-12-07T14:40:36.242612+00:00` via:_
 - **`lexical_only_no_rrf`:** Raw unstemmed BM25 only (disabled subword dense, concept clusters, 1-hop graph & RRF)
 - **`no_deontic_lattice`:** Single-regime first-match fallback (disabled multi-regime intersection & modality separation)
 - **`no_precedence_dag`:** Independent per-document Deal-Room audit (disabled cross-doc DAG, flow-down, drift & split SOW)
+- **`no_exposure_cap_solver`:** Disabled symbolic MYR liability-cap / Act 378 / Act 873 / Act 53 quantitative exposure & schedule checks

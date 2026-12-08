@@ -1,10 +1,10 @@
 """
-5-Way Architectural Ablation Matrix & Reproducible Benchmark Report Generator (`evals/ablation.py`).
+6-Way Architectural Ablation Matrix & Reproducible Benchmark Report Generator (`evals/ablation.py`).
 
-Executes the 100-scenario golden suite + 18-sample oblique calibration suite across 5 real
+Executes the 135-scenario golden suite + 18-sample oblique calibration suite across 6 real
 architectural configurations (`full_system`, `no_temporal_filter`, `lexical_only_no_rrf`,
-`no_deontic_lattice`, `no_precedence_dag`) without mocked or hardcoded deltas, and
-auto-generates `docs/BENCHMARK_REPORT.md`.
+`no_deontic_lattice`, `no_precedence_dag`, `no_exposure_cap_solver`) without mocked or
+hardcoded deltas, and auto-generates `docs/BENCHMARK_REPORT.md`.
 """
 
 from __future__ import annotations
@@ -185,8 +185,8 @@ async def run_5way_ablation(
     base_store: TemporalGraphStore | None = None,
 ) -> AblationMatrixReport:
     """
-    Executes 5 architectural configurations (`full_system` plus 4 real ablations)
-    across the 100-scenario suite and 18-sample oblique stress calibration suite.
+    Executes 6 architectural configurations (`full_system` plus 5 real ablations)
+    across the 135-scenario suite and 18-sample oblique stress calibration suite.
     """
     from evals.run_benchmark import run_benchmark_async
 
@@ -258,6 +258,22 @@ async def run_5way_ablation(
             "ablate_lexical_only": False,
             "ablate_deontic_lattice": False,
             "ablate_precedence_dag": True,
+            "ablate_exposure_cap_solver": False,
+            "retriever": _AblatedHybridRetriever(
+                store=shared_store,
+                enable_temporal_filter=True,
+                enable_rrf_dense=True,
+            ),
+        },
+        {
+            "name": "no_exposure_cap_solver",
+            "desc": "Disabled symbolic MYR liability-cap / Act 378 / Act 873 / Act 53 quantitative exposure & schedule checks",
+            "store_override": shared_store,
+            "ablate_temporal": False,
+            "ablate_lexical_only": False,
+            "ablate_deontic_lattice": False,
+            "ablate_precedence_dag": False,
+            "ablate_exposure_cap_solver": True,
             "retriever": _AblatedHybridRetriever(
                 store=shared_store,
                 enable_temporal_filter=True,
@@ -282,6 +298,9 @@ async def run_5way_ablation(
                 ablate_lexical_only=bool(cfg["ablate_lexical_only"]),
                 ablate_deontic_lattice=bool(cfg["ablate_deontic_lattice"]),
                 ablate_precedence_dag=bool(cfg["ablate_precedence_dag"]),
+                ablate_exposure_cap_solver=bool(
+                    cfg.get("ablate_exposure_cap_solver", False)
+                ),
             )
         cal = evaluate_oblique_stress_suite(retriever=cfg["retriever"])
         raw_rows.append((cfg, summary, cal))
@@ -330,9 +349,9 @@ async def run_5way_ablation(
 
 
 def format_ablation_markdown(report: AblationMatrixReport) -> str:
-    """Formats the 5-way architectural ablation matrix into Markdown tables."""
+    """Formats the 6-way architectural ablation matrix into Markdown tables."""
     lines = [
-        "## 4. 5-Way Architectural Ablation Matrix",
+        "## 4. 6-Way Architectural Ablation Matrix",
         "",
         f"- **Corpus Scope:** `{report.total_scenarios}` scenarios x `{report.trials_per_scenario}` trials (`{report.total_runs_per_variant}` runs/variant) + `{report.oblique_samples}` oblique calibration samples",
         "- **Mode:** `" + report.mode + "` (`Δ` relative to `full_system`)",
@@ -400,3 +419,6 @@ def write_benchmark_report_md(
     )
     target.write_text(header_note + body + "\n", encoding="utf-8")
     return target
+
+
+run_6way_ablation = run_5way_ablation

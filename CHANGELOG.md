@@ -2,6 +2,22 @@
 
 All notable changes to `lexgraph-lah` are documented in this file using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [2.0.0] - 2026-12-08
+
+### Added
+- **Zero-Token Symbolic Monetary, Stamp Duty & Liability-Cap Solver (`src/lexgraph_lah/exposure/`, `10` modules `< 200` LOC each):**
+  - Added bilingual EN/BM liability-cap & LAD parser (`cap_parser.py`, `cap_patterns.py`), deterministic MYR/FX converter (`fx.py`), point-in-time penalty lattice (`penalty_lattice.py`, `RM 0` active fine for pre-commencement `Act 882` & voluntary `MOSTI AIGE`), `Act 873` Rule-of-78 delta solver (`rule78.py`), `Act 378` SDSAS & `s. 47A` / `s. 52` calculator (`stamp_duty.py`, `RM300 -> RM3,000/month` eff. `2026-01-01`, `8%` foreign residential), and piecewise-linear `CapIllusionWitness` proof solver (`witnesses.py`, `solver.py`) strictly in `decimal.Decimal` (`0` LLM tokens).
+- **Zero-Token Adversarial `.xlsx` Firewall, `Decimal` Formula DAG & Closed-Loop Compiler (`src/lexgraph_lah/spreadsheet/`, `17` modules `< 200` LOC each):**
+  - Added `xlsx_firewall.py` running `validate_zip_archive_safety` + XML byte ceilings before parsing to quarantine `hidden`/`veryHidden` tabs, hidden rows/columns, near-white/zero fonts, `xl/externalLinks/`, `vbaProject.bin`, DDE/formula injections, and EN/BM IPI.
+  - Added $O(V + E)$ cycle-detecting `Decimal` formula DAG (`formula_eval.py`, `formula_funcs.py`, `formula_parser.py`), 6 statutory schedule traps (`xlsx_trap_rules.py`, `xlsx_trap_sheet_checks.py`), shared `EncryptedPIISessionStore` AAD vaulting (`xlsx_scanner.py`), and self-verified 3-sheet remediated `.xlsx` compiler (`xlsx_remediate.py`, `xlsx_compiler.py`) integrated into `/compliance/upload` and `/api/v1/deal-room/upload-zip`.
+- **Post-Signing Obligation Automaton & 16-Territory Calendar Engine (`src/lexgraph_lah/runtime/`, `12` modules `< 200` LOC each):**
+  - Added `12` post-signing obligation state machines across all `16` Malaysian states & federal territories (`calendar_my.py`, `holidays_data.py`, `Act 388 s. 54` Fri-Sat vs Sat-Sun rollover & holidays vs exact `1h`/`6h`/`72h` hour clocks), multi-backend optimistic CAS persistence (`OBLIGATION_STORE_BACKEND=memory|sqlite|postgres`), SHA-256 + Ed25519 `TransitionReceipt` chaining (`receipts.py`), and RFC 5545 `.ics` export (`ics_exporter.py`).
+- **Contract-as-Code LSP, v2 REST/CLI/MCP Surface & Workbench UI (`src/lexgraph_lah/lsp/`, `api/v2*.py`, `cli/v2*.py`, `mcp/v2*.py`, `ui/`):**
+  - Added pure stdlib `Content-Length` stdio JSON-RPC 2.0 LSP (`protocol.py`, `rules.py`, `diagnostics.py`, `actions.py`, `server.py`) with UTF-16 incremental offsets, hovers, and Quick-Fix `WorkspaceEdit`s.
+  - Added `/api/v1/exposure/calculate`, `/api/v1/spreadsheet/remediate-xlsx`, `/api/v1/runtime/obligations/compile`, `/api/v1/runtime/obligations/{ledger_id}/events`, `/api/v1/runtime/obligations/{ledger_id}/calendar.ics`, CLI subcommands (`exposure`, `xlsx-audit`, `obligations`, `lsp`), expanded MCP to `24` tools (`calculate_quantitative_exposure`, `audit_xlsx_schedule`, `compile_obligation_automaton`, `advance_obligation_event`), and added `.xlsx` remediation, MYR exposure waterfall, and 16-territory Obligation Automaton simulator panels to Workbench + Word Add-in.
+- **AST Mutation Gate, Hypothesis Marathon & 135-Scenario 6-Way Ablation (`scripts/mutation_gate.py`, `tests/test_v2_marathon_properties.py`, `tests/test_module_loc_budget.py`, `evals/scenarios_v20.py`, `evals/v20_runner.py`):**
+  - Added `< 200` LOC module budget enforcement, `184`-LOC stdlib AST mutation gate (`126/131` killed = `96.18%`), `24`-property Hypothesis marathon (`11,884` cases), and expanded golden benchmark to `135` scenarios x `5` trials (`675` runs) + 6-way ablation (`no_exposure_cap_solver`): `100.00%` determinism & verdict accuracy, `0.00%` temporal contamination, and `1.12 ms / 21.27 ms` (`p50 / p95`).
+
 ## [1.3.0] - 2026-12-07
 
 ### Added

@@ -1,4 +1,4 @@
-"""Shared Pydantic evaluation models for golden benchmarks and 5-way ablations."""
+"""Shared Pydantic evaluation models for golden benchmarks and 6-way ablations."""
 
 from __future__ import annotations
 
@@ -53,6 +53,11 @@ class BenchmarkCase(BaseModel):
         "deontic_lattice_case",
         "retrieval_abstention",
         "unicode_firewall_case",
+        "v2_exposure_cap",
+        "v2_stamp_duty",
+        "v2_xlsx_engine",
+        "v2_obligation_runtime",
+        "v2_lsp_server",
     ] = "langgraph"
     contract_text: str
     expected_overall_risk: RiskSeverity

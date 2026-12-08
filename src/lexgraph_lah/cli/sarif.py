@@ -121,7 +121,7 @@ def build_sarif_210_log(
     territorial_scope: TerritorialScope,
     regimes: list[str],
     suppressed_count: int = 0,
-    semantic_version: str = "1.3.0",
+    semantic_version: str = "2.0.0",
 ) -> dict[str, Any]:
     """Emits an OASIS SARIF 2.1.0 JSON structure suitable for GitHub Code Scanning."""
     rules_by_id: dict[str, dict[str, Any]] = {}

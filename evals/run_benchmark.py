@@ -28,6 +28,8 @@ from evals.models import BenchmarkCase, BenchmarkSummary, CaseTrialResult
 from evals.round_diff_runner import evaluate_v13_round_diff_case
 from evals.scenarios_v1 import get_v1_expansion_scenarios
 from evals.scenarios_v13 import get_v13_expansion_scenarios
+from evals.scenarios_v20 import get_v20_expansion_scenarios
+from evals.v20_runner import evaluate_v20_case
 from lexgraph_lah.agents.graph import build_compliance_graph
 from lexgraph_lah.attestation.bundle import (
     build_lexpack_bundle,
@@ -1421,7 +1423,12 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             mock_attempts=[],
         ),
     ]
-    return base_cases + get_v1_expansion_scenarios() + get_v13_expansion_scenarios()
+    return (
+        base_cases
+        + get_v1_expansion_scenarios()
+        + get_v13_expansion_scenarios()
+        + get_v20_expansion_scenarios()
+    )
 
 
 def _build_mock_llm_for_case(case: BenchmarkCase) -> MagicMock:
@@ -1450,6 +1457,7 @@ async def _run_single_trial(
     ablate_lexical_only: bool = False,
     ablate_deontic_lattice: bool = False,
     ablate_precedence_dag: bool = False,
+    ablate_exposure_cap_solver: bool = False,
 ) -> CaseTrialResult:
     if case.check_kind == "deal_room_round_diff":
         return evaluate_v13_round_diff_case(
@@ -1459,6 +1467,20 @@ async def _run_single_trial(
             ledger=_get_bench_ledger(),
             ablate_temporal=ablate_temporal,
             ablate_precedence_dag=ablate_precedence_dag,
+        )
+    if case.check_kind in {
+        "v2_exposure_cap",
+        "v2_stamp_duty",
+        "v2_xlsx_engine",
+        "v2_obligation_runtime",
+        "v2_lsp_server",
+    }:
+        return evaluate_v20_case(
+            case,
+            trial_index=trial_index,
+            store=get_default_temporal_store(),
+            ablate_temporal=ablate_temporal,
+            ablate_exposure_cap_solver=ablate_exposure_cap_solver,
         )
     if case.check_kind == "territorial_rerank":
         store = get_default_temporal_store()
@@ -4223,6 +4245,7 @@ async def run_benchmark_async(
     ablate_lexical_only: bool = False,
     ablate_deontic_lattice: bool = False,
     ablate_precedence_dag: bool = False,
+    ablate_exposure_cap_solver: bool = False,
     run_ablation: bool = False,
 ) -> BenchmarkSummary:
     store_token = _STORE_CTX.set(store_override) if store_override is not None else None
@@ -4239,6 +4262,7 @@ async def run_benchmark_async(
             ablate_lexical_only=ablate_lexical_only,
             ablate_deontic_lattice=ablate_deontic_lattice,
             ablate_precedence_dag=ablate_precedence_dag,
+            ablate_exposure_cap_solver=ablate_exposure_cap_solver,
             run_ablation=run_ablation,
         )
     finally:
@@ -4259,6 +4283,7 @@ async def _run_benchmark_async_impl(
     ablate_lexical_only: bool = False,
     ablate_deontic_lattice: bool = False,
     ablate_precedence_dag: bool = False,
+    ablate_exposure_cap_solver: bool = False,
     run_ablation: bool = False,
 ) -> BenchmarkSummary:
     if suite == "oblique_stress":
@@ -4336,6 +4361,7 @@ async def _run_benchmark_async_impl(
                 ablate_lexical_only=ablate_lexical_only,
                 ablate_deontic_lattice=ablate_deontic_lattice,
                 ablate_precedence_dag=ablate_precedence_dag,
+                ablate_exposure_cap_solver=ablate_exposure_cap_solver,
             )
             case_trials.append(res)
             all_results.append(res)
@@ -4528,7 +4554,7 @@ def main() -> None:
         "--suite",
         choices=["canonical", "oblique_stress", "all"],
         default="canonical",
-        help="Evaluation suite to execute: 'canonical' (110-case state machine), 'oblique_stress' (18 adversarial/OCR cases), or 'all'.",
+        help="Evaluation suite to execute: 'canonical' (135-case state machine), 'oblique_stress' (18 adversarial/OCR cases), or 'all'.",
     )
     parser.add_argument(
         "--calibration-report",
@@ -4538,7 +4564,7 @@ def main() -> None:
     parser.add_argument(
         "--ablation",
         action="store_true",
-        help="Run the 5-way architectural ablation matrix and generate docs/BENCHMARK_REPORT.md.",
+        help="Run the 6-way architectural ablation matrix and generate docs/BENCHMARK_REPORT.md.",
     )
     parser.add_argument(
         "--extra-jsonl",

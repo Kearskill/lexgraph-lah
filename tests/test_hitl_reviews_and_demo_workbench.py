@@ -159,7 +159,7 @@ async def test_hitl_reviews_all_decisions_pii_scrub_ed25519_rbac_and_golden_expo
     assert len(extra_cases) == 4
 
     summary = await run_benchmark_async(mode="mock", trials=1, extra_jsonl=jsonl_path)
-    assert summary.total_cases == 114
+    assert summary.total_cases == 139
     assert summary.determinism_consistency_pct == 100.0
     assert summary.temporal_contamination_pct == 0.0
 

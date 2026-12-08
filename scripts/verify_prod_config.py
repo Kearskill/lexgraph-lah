@@ -231,6 +231,15 @@ def validate_env_example_text(env_text: str) -> list[str]:
             errors.append(
                 f"CYBERCRIMES_BILL_2026_COMMENCEMENT_DATE='{comm_val}' must be ISO YYYY-MM-DD."
             )
+    ob_backend = defined.get("OBLIGATION_STORE_BACKEND", "")
+    if ob_backend not in {"memory", "sqlite", "postgres"}:
+        errors.append(
+            ".env.prod.example must set `OBLIGATION_STORE_BACKEND` to memory|sqlite|postgres."
+        )
+    if defined.get("OBLIGATION_POSTGRES_DSN", ""):
+        errors.append(
+            ".env.prod.example must leave `OBLIGATION_POSTGRES_DSN` empty (no hardcoded credentials)."
+        )
     return errors
 
 

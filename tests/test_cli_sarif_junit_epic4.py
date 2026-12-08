@@ -42,7 +42,7 @@ def test_cli_audit_sarif_fixes_logical_locations_baseline_and_junit(
     assert code1 == 1
     sarif1 = json.loads(sarif1_str)
     run0 = sarif1["runs"][0]
-    assert run0["tool"]["driver"]["semanticVersion"] == "1.3.0"
+    assert run0["tool"]["driver"]["semanticVersion"] == "2.0.0"
     assert len(run0["results"]) >= 2
     first_res = run0["results"][0]
     assert first_res["locations"][0]["logicalLocations"][0]["kind"] == "clause"
