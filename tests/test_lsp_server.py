@@ -7,10 +7,18 @@ import json
 import subprocess
 import sys
 import time
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 import pytest
 
+from lexgraph_lah.exposure.models import (
+    LADRiskAssessment,
+    ParsedLiabilityCap,
+    QuantitativeExposureReport,
+    StampDutyAssessment,
+)
 from lexgraph_lah.lsp import (
     ContractLSPServer,
     analyze_document,
@@ -20,6 +28,13 @@ from lexgraph_lah.lsp import (
     run_stdio_server,
     write_lsp_message,
 )
+from lexgraph_lah.lsp.actions import (
+    _pos_in_range,
+    _ranges_overlap,
+    build_hover_response,
+)
+from lexgraph_lah.lsp.protocol import position_to_char_offset, utf16_col_to_utf8
+from lexgraph_lah.schemas.domain import TelemetrySummary
 
 
 def _frame(payload: dict[str, Any]) -> bytes:
@@ -260,3 +275,93 @@ def test_lsp_subprocess_stdio_roundtrip() -> None:
     replies = _read_all_frames(proc.stdout)
     assert [r["id"] for r in replies] == [10, 11]
     assert replies[0]["result"]["serverInfo"]["name"] == "lexgraph-lah-lsp"
+
+
+def test_mutation_killing_lsp_protocol_and_action_boundaries() -> None:
+    # UTF-16 & multiline offsets
+    assert utf16_col_to_utf8("😀abc", 0) == 0
+    assert utf16_col_to_utf8("😀abc", 1) == 0
+    assert utf16_col_to_utf8("😀abc", 2) == 1
+    assert position_to_char_offset("abc\ndef", 0, 2) == 2
+    assert position_to_char_offset("abc\ndef", 1, 2) == 6
+    assert char_span_to_lsp_range("\nfoo", 1, 4) == {
+        "start": {"line": 1, "character": 0},
+        "end": {"line": 1, "character": 3},
+    }
+
+    # Content-Length validation
+    for hdr in (b"X-Other: 1\r\n\r\n{}", b"Content-Length: abc\r\n\r\n{}"):
+        with pytest.raises(ValueError):
+            read_lsp_message(io.BytesIO(hdr))
+
+    # _pos_in_range & _ranges_overlap boundaries
+    rng = {"start": {"line": 1, "character": 5}, "end": {"line": 3, "character": 4}}
+    assert _pos_in_range({"line": 0, "character": 9}, rng) is False
+    assert _pos_in_range({"line": 4, "character": 0}, rng) is False
+    assert _pos_in_range({"line": 1, "character": 4}, rng) is False
+    assert _pos_in_range({"line": 1, "character": 5}, rng) is True
+    assert _pos_in_range({"line": 2, "character": 0}, rng) is True
+    assert _pos_in_range({"line": 3, "character": 4}, rng) is True
+    assert _pos_in_range({"line": 3, "character": 5}, rng) is False
+
+    r_a = {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 5}}
+    r_touch = {"start": {"line": 1, "character": 5}, "end": {"line": 1, "character": 7}}
+    r_b = {"start": {"line": 1, "character": 6}, "end": {"line": 1, "character": 9}}
+    assert _ranges_overlap(r_a, r_b) is False
+    assert _ranges_overlap(r_b, r_a) is False
+    assert _ranges_overlap(r_a, r_touch) is True
+    assert _ranges_overlap(r_touch, r_a) is True
+    assert _ranges_overlap(r_a, r_a) is True
+
+    # Hover fallbacks for empty text and CAP-ILLUSION with empty statute_ids/span_ids
+    dummy_exp = QuantitativeExposureReport(
+        document_id="HOV",
+        as_of_date=date(2026, 9, 15),
+        statutory_fine_ceiling_myr=Decimal("100.00"),
+        unhedged_exposure_gap_myr=Decimal("100.00"),
+        parsed_cap=ParsedLiabilityCap(),
+        stamp_duty_assessment=StampDutyAssessment(
+            instrument_type="service_agreement",
+            as_of_date=date(2026, 9, 15),
+            principal_value_myr=Decimal("0.00"),
+            base_duty_myr=Decimal("10.00"),
+            deficient_duty_myr=Decimal("10.00"),
+            total_payable_myr=Decimal("10.00"),
+        ),
+        act_136_s75_lad_risk=LADRiskAssessment(),
+        telemetry=TelemetrySummary(
+            model_name="det",
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            estimated_cost_usd=0.0,
+            estimated_cost_myr=0.0,
+            latency_ms=0.1,
+            retry_count=0,
+            is_verified_grounded=True,
+        ),
+    )
+    assert (
+        build_hover_response("   ", {"line": 0, "character": 0}, [], dummy_exp) is None
+    )
+    hov_plain = build_hover_response(
+        "Clean clause.", {"line": 0, "character": 2}, [], dummy_exp
+    )
+    assert hov_plain is not None and "Act 388 s. 63" in hov_plain["contents"]["value"]
+    _, _, exp2 = analyze_document(
+        "u", "Clause 1: Maximum liability is capped at RM 50,000."
+    )
+    diags2, _, _ = analyze_document(
+        "u", "Clause 1: Maximum liability is capped at RM 50,000."
+    )
+    hov_cap = build_hover_response(
+        "Clause 1: Maximum liability is capped at RM 50,000.",
+        {"line": 0, "character": 12},
+        diags2,
+        exp2,
+    )
+    assert (
+        hov_cap is not None
+        and "Statutory Lattice" in hov_cap["contents"]["value"]
+        and "SPAN-ACT-388-SEC-63-V1" in hov_cap["contents"]["value"]
+    )

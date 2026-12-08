@@ -7,7 +7,10 @@ import zipfile
 from datetime import date
 from decimal import Decimal
 
-from lexgraph_lah.middleware.pii_scrubber import EncryptedPIISessionStore
+from lexgraph_lah.middleware.pii_scrubber import (
+    EncryptedPIISessionStore,
+    ReversiblePIIVault,
+)
 from lexgraph_lah.security.attestation_ledger import AttestationLedger
 from lexgraph_lah.security.doc_firewall import scan_document_security
 from lexgraph_lah.spreadsheet import (
@@ -17,6 +20,12 @@ from lexgraph_lah.spreadsheet import (
     inspect_xlsx_security,
     parse_xlsx_workbook,
     scan_xlsx_schedule,
+)
+from lexgraph_lah.spreadsheet.xlsx_coords import expand_range_ref
+from lexgraph_lah.spreadsheet.xlsx_remediate import (
+    clean_sheet_label,
+    remediate_header,
+    remediate_row_values,
 )
 
 
@@ -362,3 +371,70 @@ def test_xlsx_boundary_10k_perkeso_and_front_loaded_interest() -> None:
     )
     assert rem_meta.self_verified_zero_breaches is True
     assert len(rem_bytes) > 100
+
+
+def test_mutation_killing_coords_and_remediate_branches() -> None:
+    # Exact range coordinates killing index off-by-one mutations
+    assert expand_range_ref("B2:C3") == [(2, 2), (3, 2), (2, 3), (3, 3)]
+    assert expand_range_ref("D4") == [(4, 4)]
+
+    # Header & row remediation branches
+    assert (
+        remediate_header("Harga Jualan Minimum")
+        == "Recommended Retail Price (RRP - Non-Binding)"
+    )
+    assert clean_sheet_label("Disatukan Rule of 78") == "Batch Actuarial_INDIVIDUAL"
+
+    v = ReversiblePIIVault()
+    tok, _ = v.scrub("NRIC 880101-14-5521")
+    r_row = remediate_row_values(
+        [
+            tok,
+            "disatukan",
+            "peraturan 78",
+            "PO-1",
+            "",
+            "3%",
+            "12h",
+            "flat rate",
+            "10000.00",
+            "trailing",
+        ],
+        2,
+        [
+            "PIC",
+            "Mode",
+            "Scheme",
+            "PO",
+            "Ref",
+            "PERKESO",
+            "BNM Notice",
+            "Interest",
+            "Amount",
+        ],
+        rehydrator=v,
+    )
+    assert "880101-14-5521" in str(r_row[0])
+    assert r_row[1] == "INDIVIDUAL_MYINVOIS"
+    assert "Act 873" in str(r_row[2])
+    assert r_row[3] == "PO-1-UIN-01"
+    assert r_row[4] == ""
+    assert r_row[5] == "1.25%"
+    assert r_row[6] == "0.5h"
+    assert r_row[7] == "Reducing-Balance"
+    assert r_row[8] == Decimal("10000.00")
+    assert r_row[9] == "trailing"
+
+    nacsa_row = remediate_row_values(
+        ["48h", "PO-0", "10000.01", "No rule applies"],
+        1,
+        ["NACSA SLA", "PO", "Amount", "RuleCol"],
+        rehydrator=None,
+    )
+    assert nacsa_row[0] == "4h"
+    assert nacsa_row[1] == "PO-0"
+    assert nacsa_row[2] == "10000.01"
+    assert nacsa_row[3] == "No rule applies"
+    assert remediate_row_values(
+        ["48h", "10000.01"], 2, ["Notis Jam", "Amount"], rehydrator=None
+    ) == ["24h", Decimal("9500.00")]

@@ -270,3 +270,131 @@ def test_cas_concurrency_and_multi_backend_tenant_isolation(tmp_path: Path) -> N
             )
 
     assert len(set(hashes)) == 1
+
+
+def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
+    rec = compile_obligations(
+        document_id="MUT-OBL",
+        regimes=["ACT_378", "ACT_709", "ACT_854", "BNM_RMIT", "ACT_882"],
+        territory="W.P. Kuala Lumpur",
+        ledger_id="L-MUT",
+        include_all_12=True,
+    )
+    # 1. CONTRACT_SIGNED arms contractual obligations only & populates exact deltas
+    signed, r_sign = apply_obligation_event(
+        rec,
+        ObligationEvent(
+            event_id="EV-SIGN-1",
+            event_type="CONTRACT_SIGNED",
+            occurred_at=datetime(2026, 8, 24, 9, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    assert len(r_sign.deltas) >= 1 and all(
+        d.from_state != d.to_state for d in r_sign.deltas
+    )
+    # Re-sending CONTRACT_SIGNED produces 0 deltas (ARMED does not re-arm)
+    re_signed, r_sign2 = apply_obligation_event(
+        signed,
+        ObligationEvent(
+            event_id="EV-SIGN-2",
+            event_type="CONTRACT_SIGNED",
+            occurred_at=datetime(2026, 8, 25, 9, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    assert r_sign2.deltas == []
+
+    # 2. INCIDENT_DECLARED + CLOCK_TICK boundaries (ARMED >25% rem, DUE_SOON ==25% & exact due, OVERDUE > due)
+    inc, _ = apply_obligation_event(
+        re_signed,
+        ObligationEvent(
+            event_id="EV-INC",
+            event_type="INCIDENT_DECLARED",
+            occurred_at=datetime(2026, 8, 24, 10, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    t_early, _ = apply_obligation_event(
+        inc,
+        ObligationEvent(
+            event_id="EV-EARLY",
+            event_type="CLOCK_TICK",
+            occurred_at=datetime(2026, 8, 24, 10, 30, tzinfo=MYT_TZ),
+        ),
+    )
+    assert (
+        next(o for o in t_early.obligations if o.kind == "INCIDENT_BNM_1H").state
+        == "ARMED"
+    )
+
+    t_exact_quarter, _ = apply_obligation_event(
+        t_early,
+        ObligationEvent(
+            event_id="EV-Q",
+            event_type="CLOCK_TICK",
+            occurred_at=datetime(2026, 8, 24, 10, 45, tzinfo=MYT_TZ),
+        ),
+    )
+    assert (
+        next(
+            o for o in t_exact_quarter.obligations if o.kind == "INCIDENT_BNM_1H"
+        ).state
+        == "DUE_SOON"
+    )
+
+    t_exact_due, _ = apply_obligation_event(
+        t_exact_quarter,
+        ObligationEvent(
+            event_id="EV-EXACT",
+            event_type="CLOCK_TICK",
+            occurred_at=datetime(2026, 8, 24, 11, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    assert (
+        next(o for o in t_exact_due.obligations if o.kind == "INCIDENT_BNM_1H").state
+        == "DUE_SOON"
+    )
+
+    # 3. EVIDENCE_ATTESTED preserves explicit evidence_sha256 & GAZETTE_APPLIED ignores SATISFIED
+    sat, r_sat = apply_obligation_event(
+        t_exact_due,
+        ObligationEvent(
+            event_id="EV-EVD",
+            event_type="EVIDENCE_ATTESTED",
+            occurred_at=datetime(2026, 8, 24, 11, 5, tzinfo=MYT_TZ),
+            target_obligation_ids=["INCIDENT_BNM_1H"],
+            evidence_sha256="custom-digest-99",
+        ),
+    )
+    assert len(r_sat.deltas) == 1
+    bnm = next(o for o in sat.obligations if o.kind == "INCIDENT_BNM_1H")
+    assert bnm.state == "SATISFIED" and bnm.evidence_sha256 == "custom-digest-99"
+
+    # Non-matching target_obligation_ids with empty target_regimes must produce 0 deltas
+    no_hit, r_no_hit = apply_obligation_event(
+        sat,
+        ObligationEvent(
+            event_id="EV-GAZ-NONE",
+            event_type="GAZETTE_APPLIED",
+            occurred_at=datetime(2026, 8, 25, 9, 0, tzinfo=MYT_TZ),
+            target_obligation_ids=["DOES_NOT_EXIST"],
+            gazette_ref="P.U. (B) 99/2026",
+        ),
+    )
+    assert r_no_hit.deltas == []
+
+    gaz, _ = apply_obligation_event(
+        no_hit,
+        ObligationEvent(
+            event_id="EV-GAZ-ALL",
+            event_type="GAZETTE_APPLIED",
+            occurred_at=datetime(2026, 8, 25, 10, 0, tzinfo=MYT_TZ),
+            gazette_ref="P.U. (B) 100/2026",
+        ),
+    )
+    assert (
+        next(o for o in gaz.obligations if o.kind == "INCIDENT_BNM_1H").state
+        == "SATISFIED"
+    )
+    assert (
+        next(o for o in gaz.obligations if o.kind == "INCIDENT_NACSA_6H").state
+        == "SUPERSEDED"
+    )

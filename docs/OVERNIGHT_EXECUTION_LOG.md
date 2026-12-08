@@ -11,7 +11,7 @@
 - [x] Phase 3: Post-signing obligation automaton, 16-territory `Act 388 s. 54` calendar, CAS store, and RFC 5545 `.ics` exporter (`runtime/`)
 - [x] Phase 4: Zero-dependency JSON-RPC 2.0 LSP (`lsp/`) + REST, CLI (`SARIF`/`JUnit`), and `24`-tool MCP wiring
 - [x] Phase 5: Institutional Legal Workbench `.xlsx` / waterfall / automaton simulator & Word Add-in badges + Playwright visual gate
-- [ ] Phase 6: Deterministic AST mutation gate (`>= 92.0%` kill rate) & `10,000+` Hypothesis marathon property verification
+- [x] Phase 6: Deterministic AST mutation gate (`>= 92.0%` kill rate) & `10,000+` Hypothesis marathon property verification
 - [ ] Phase 7: `135`-scenario / 6-way ablation benchmark (`p50 < 5 ms`, `p95 < 35 ms`), latency profiling, and `v2.0.0` ship
 
 ---
@@ -88,6 +88,20 @@
   - `scripts/visual_regression.py` (`--update-baselines` then verify): **Layer A PASS** (`0` console/page errors, `0` horizontal overflow, `0` purple, `0` emojis, crisp radii & bounding boxes across `1600x1000`, `390x844`, `350x820`, `1440x900`); **Layer B PASS** (all `10` Retina PNGs `diff_ratio <= 0.000139`, well below `0.005`)
   - `ruff check src tests evals scripts` (`0` issues), `ruff format --check src tests evals scripts` (`246` files formatted), `mypy src tests evals` (`Success: no issues found in 243 source files`)
   - `pytest -q`: `224 passed, 2 skipped in 102.20s`
+  - Phase 5 commit: `572e34d`
+
+## Phase 6 — AST Mutation Gate & `11,884`-Case Hypothesis Marathon
+
+- **Created & Hardened:**
+  - [mutation_gate.py](../scripts/mutation_gate.py) (`184` LOC `< 200`, pure stdlib AST + `sys.meta_path` subprocess verifier across `8` decision modules in `exposure/`, `spreadsheet/`, `runtime/`, `lsp/`).
+  - [test_v2_marathon_properties.py](../tests/test_v2_marathon_properties.py) (`24` Hypothesis `@given` properties covering all 4 v2 subsystems).
+  - **2 Production Bugs Caught & Fixed:** [xlsx_remediate.py](../src/lexgraph_lah/spreadsheet/xlsx_remediate.py) (`105` LOC, added `"flat rate"` / `"flat-rate"` / `"kadar rata"` / `"flat add-on"` sanitization so closed-loop `.xlsx` verification hits `0` residual traps) and [rules.py](../src/lexgraph_lah/lsp/rules.py) (`176` LOC, fixed `LEX-ACT53-10K` MYR regex to match `>= 6`-digit values starting with `1` such as `RM 100000` while excluding exact `RM 10,000`). Also aligned `foreign_residential_transfer` option value in [workbench.html](../src/lexgraph_lah/ui/workbench.html).
+  - Hardened boundary unit assertions in [test_exposure_solver.py](../tests/test_exposure_solver.py), [test_xlsx_engine.py](../tests/test_xlsx_engine.py), [test_obligation_runtime.py](../tests/test_obligation_runtime.py), and [test_lsp_server.py](../tests/test_lsp_server.py).
+- **Verified Phase 6 Judges:**
+  - `uv run python scripts/mutation_gate.py`: **`killed=126 survived=5 timeout=0 total=131 rate=96.18%`** (`>= 92.0%`; all 5 survivors are mathematically equivalent boundary guards)
+  - `HYPOTHESIS_PROFILE=marathon uv run pytest -q tests/test_v2_marathon_properties.py --hypothesis-show-statistics`: **`24 passed in 29.59s`** (`11,884` passing test cases, `0` failing)
+  - `ruff check src tests evals scripts` (`0` issues), `ruff format --check src tests evals scripts` (`248` files formatted), `mypy src tests evals` (`Success: no issues found in 244 source files`)
+  - `pytest -q`: `252 passed, 2 skipped in 106.40s`
 
 ---
 

@@ -44,7 +44,8 @@ LSP_RULES: tuple[dict[str, Any], ...] = (
         "statute_ids": ["ACT-53-MYINVOIS-10K-V1"],
         "span_ids": ["SPAN-ACT-53-SEC-120-1D-V1"],
         "pattern": re.compile(
-            r"(?!.*(?:not\s+consolidated|individual\s+myinvois))\b(?:consolidated|disatukan)\b[^.\n]{0,90}\bRM\s*(?:1\d{4}|[2-9]\d{4,}|10,?00[1-9]|1[1-9],?\d{3}|[2-9]\d,?\d{3})\b",
+            r"(?!.*(?:not\s+consolidated|individual\s+myinvois))\b(?:consolidated|disatukan)\b[^.\n]{0,90}"
+            r"\bRM\s*(?:[1-9]\d{0,2}(?:,\d{3}){2,}|[1-9]\d{5,}|[2-9]\d,?\d{3}|1[1-9],?\d{3}|10,?[1-9]\d{2}|10,?0[1-9]\d|10,?00[1-9]|10,?000\.\d*[1-9]\d*)(?:\.\d+)?\b",
             re.IGNORECASE,
         ),
         "message": "Active Act 53 s. 82C breach: consolidated e-invoice exceeds RM 10,000.",

@@ -10,11 +10,18 @@ from hypothesis import strategies as st
 
 from lexgraph_lah.exposure import (
     ExposureCalculationRequest,
+    LADRiskAssessment,
+    ParsedLiabilityCap,
+    RegimePenaltyEntry,
     RuleOf78Params,
     calculate_stamp_duty,
     compute_rule_of_78_overcharge,
     evaluate_penalty_lattice,
     solve_quantitative_exposure,
+)
+from lexgraph_lah.exposure.witnesses import (
+    assess_lad_risk,
+    build_cap_illusion_witnesses,
 )
 from lexgraph_lah.security.attestation_ledger import AttestationLedger
 from lexgraph_lah.telemetry.cost_tracker import default_bnm_fx_provider
@@ -295,3 +302,201 @@ def test_exposure_edge_boundaries_fx_weekly_lad_and_pre2026() -> None:
     assert by_reg["CYBERCRIMES_BILL_2026"].active_fine_ceiling_myr == Decimal("0.00")
     assert by_reg["MOSTI_AIGE"].modality == "VOLUNTARY_GUIDELINE"
     assert by_reg["MOSTI_AIGE"].active_fine_ceiling_myr == Decimal("0.00")
+
+
+def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
+    # Partial duty_paid_myr, days_late=0 vs 1, exempt+late, execution_date without stamping_date
+    sd_partial = calculate_stamp_duty(
+        instrument_type="service_agreement",
+        principal_value_myr=Decimal("20000.00"),
+        as_of_date=date(2026, 9, 15),
+        duty_paid_myr=Decimal("30.00"),
+        days_late=1,
+    )
+    assert sd_partial.base_duty_myr == Decimal("100.00")
+    assert sd_partial.deficient_duty_myr == Decimal("70.00")
+    assert sd_partial.late_penalty_s47a_myr == Decimal("50.00")
+    assert sd_partial.inadmissible_s52 is True
+
+    sd_paid_full = calculate_stamp_duty(
+        instrument_type="service_agreement",
+        principal_value_myr=Decimal("0.00"),
+        as_of_date=date(2026, 9, 15),
+        duty_paid_myr=Decimal("10.00"),
+        days_late=60,
+        execution_date=date(2026, 5, 1),
+        stamping_date=None,
+    )
+    assert sd_paid_full.base_duty_myr == Decimal("10.00")
+    assert sd_paid_full.deficient_duty_myr == Decimal("0.00")
+    assert sd_paid_full.days_late == 60
+    assert sd_paid_full.late_penalty_s47a_myr == Decimal("0.00")
+    assert sd_paid_full.inadmissible_s52 is False
+
+    sd_exec_only = calculate_stamp_duty(
+        instrument_type="service_agreement",
+        principal_value_myr=Decimal("2000.00"),
+        as_of_date=date(2026, 9, 15),
+        execution_date=date(2026, 5, 1),
+        stamping_date=None,
+        days_late=None,
+    )
+    assert sd_exec_only.days_late == 0
+    assert sd_exec_only.late_penalty_s47a_myr == Decimal("0.00")
+
+    sd_timely = calculate_stamp_duty(
+        instrument_type="service_agreement",
+        principal_value_myr=Decimal("2000.00"),
+        as_of_date=date(2026, 9, 15),
+        execution_date=date(2026, 1, 1),
+        stamping_date=date(2026, 1, 20),
+    )
+    assert sd_timely.days_late == 0
+    assert sd_timely.late_penalty_s47a_myr == Decimal("0.00")
+
+    sd_exempt_late = calculate_stamp_duty(
+        instrument_type="employment_contract",
+        principal_value_myr=Decimal("2500.00"),
+        monthly_salary_myr=Decimal("3000.00"),
+        as_of_date=date(2026, 1, 1),
+        days_late=120,
+    )
+    assert sd_exempt_late.is_exempt is True
+    assert sd_exempt_late.late_penalty_s47a_myr == Decimal("0.00")
+    assert sd_exempt_late.inadmissible_s52 is False
+
+    # Exact SDSAS_CUTOVER 2026-01-01, corporate_guarantee principal==0, and MOT 1,000,000 tier boundary
+    cg0 = calculate_stamp_duty(
+        instrument_type="corporate_guarantee",
+        principal_value_myr=Decimal("0.00"),
+        as_of_date=date(2026, 1, 1),
+        is_principal_security=True,
+    )
+    assert cg0.base_duty_myr == Decimal("10.00")
+
+    fr_cutover = calculate_stamp_duty(
+        instrument_type="foreign_residential_transfer",
+        principal_value_myr=Decimal("100000.00"),
+        as_of_date=date(2026, 1, 1),
+    )
+    assert fr_cutover.base_duty_myr == Decimal("8000.00")
+    assert fr_cutover.late_penalty_s47a_myr == Decimal("0.00")
+    assert fr_cutover.total_payable_myr == Decimal("8000.00")
+    assert (
+        "Stamp Act 1949 [Act 378] SDSAS (eff. 2026-01-01)"
+        in fr_cutover.statutory_citations
+    )
+
+    mot_1m = calculate_stamp_duty(
+        instrument_type="foreign_residential_transfer",
+        principal_value_myr=Decimal("1000000.00"),
+        as_of_date=date(2025, 12, 31),
+    )
+    assert mot_1m.base_duty_myr == Decimal("24000.00")
+
+    # LAD boundaries & witness exact cap equality vs 0.01 shortfall
+    lad_tcv0 = assess_lad_risk(
+        ParsedLiabilityCap(
+            lad_rate_myr=Decimal("700.00"),
+            lad_period="weekly",
+            lad_cap_myr=Decimal("5000.00"),
+        ),
+        tcv_myr=Decimal("0.00"),
+        raw_text="normal damages",
+    )
+    assert lad_tcv0.flagged is False
+    assert lad_tcv0.lad_cap_pct_of_tcv is None
+    assert lad_tcv0.lad_daily_equivalent_myr == Decimal("100.00")
+    assert lad_tcv0.rationale == "No Act 136 s. 75 punitive LAD signal detected."
+
+    lad_exact = assess_lad_risk(
+        ParsedLiabilityCap(
+            lad_rate_myr=Decimal("500.00"),
+            lad_period="daily",
+            lad_cap_pct=Decimal("15.00"),
+        ),
+        tcv_myr=Decimal("100000.00"),
+        raw_text="standard liquidated damages",
+    )
+    assert lad_exact.flagged is False
+    assert (
+        assess_lad_risk(
+            ParsedLiabilityCap(),
+            tcv_myr=Decimal("100000.00"),
+            raw_text="paid as a penalty",
+        ).flagged
+        is True
+    )
+    assert (
+        assess_lad_risk(
+            ParsedLiabilityCap(),
+            tcv_myr=Decimal("100000.00"),
+            raw_text="payable without proof of actual loss",
+        ).flagged
+        is True
+    )
+
+    act709_only = [
+        RegimePenaltyEntry(
+            regime_code="ACT_709",
+            statute_citation="Act 709 s. 9",
+            modality="ACTIVE_STATUTE",
+            active_fine_ceiling_myr=Decimal("1000000.00"),
+        ),
+        RegimePenaltyEntry(
+            regime_code="ACT_882",
+            statute_citation="Act 882",
+            modality="PRE_COMMENCEMENT_ADVISORY",
+            active_fine_ceiling_myr=Decimal("0.00"),
+            advisory_fine_ceiling_myr=Decimal("500000.00"),
+        ),
+        RegimePenaltyEntry(
+            regime_code="ACT_53",
+            statute_citation="Act 53",
+            modality="ACTIVE_STATUTE",
+            active_fine_ceiling_myr=Decimal("0.00"),
+        ),
+    ]
+    assert (
+        build_cap_illusion_witnesses(
+            ParsedLiabilityCap(purports_to_cap_statutory_fines=False),
+            act709_only,
+            effective_cap_myr=Decimal("1000000.00"),
+        )
+        == []
+    )
+    assert (
+        build_cap_illusion_witnesses(
+            ParsedLiabilityCap(purports_to_cap_statutory_fines=True),
+            [
+                RegimePenaltyEntry(
+                    regime_code="ACT_882",
+                    statute_citation="Act 882",
+                    modality="PRE_COMMENCEMENT_ADVISORY",
+                    active_fine_ceiling_myr=Decimal("500000.00"),
+                )
+            ],
+            effective_cap_myr=Decimal("100.00"),
+        )
+        == []
+    )
+    assert (
+        build_cap_illusion_witnesses(
+            ParsedLiabilityCap(purports_to_cap_statutory_fines=True),
+            [],
+            effective_cap_myr=Decimal("100.00"),
+        )
+        == []
+    )
+    w_gap = build_cap_illusion_witnesses(
+        ParsedLiabilityCap(purports_to_cap_statutory_fines=True, clause_ref="Cl.9"),
+        act709_only,
+        effective_cap_myr=Decimal("200000.00"),
+    )
+    assert {w.illusion_type for w in w_gap} == {
+        "UNWAIVABLE_STATUTORY_FINE_CAP",
+        "DATA_BREACH_UNDER_CAPPED",
+    }
+    assert w_gap[0].shortfall_myr == Decimal("800000.00")
+    assert w_gap[1].shortfall_myr == Decimal("800000.00")
+    assert isinstance(lad_tcv0, LADRiskAssessment)

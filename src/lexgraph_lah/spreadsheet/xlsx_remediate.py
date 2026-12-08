@@ -64,7 +64,14 @@ def remediate_row_values(
             val = "INDIVIDUAL_MYINVOIS"
         elif "rule" in low and "78" in low:
             val = "Reducing-Balance Actuarial (Act 873 s. 35 Compliant)"
-        elif "sum of digits" in low or "peraturan 78" in low:
+        elif (
+            "sum of digits" in low
+            or "peraturan 78" in low
+            or "flat rate" in low
+            or "flat-rate" in low
+            or "kadar rata" in low
+            or "flat add-on" in low
+        ):
             val = "Actuarial Constant-Yield (Act 873 Compliant)"
         elif (
             any(k in hdr for k in ("po", "order", "ref"))
