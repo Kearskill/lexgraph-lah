@@ -38,11 +38,15 @@ def resolve_fx_rates(
         source = "fallback"
 
     if fx_overrides:
+        applied = False
         for k, v in fx_overrides.items():
             code = k.strip().upper()
-            if code in rates and v > Decimal(0):
-                rates[code] = Decimal(str(v))
-        source = "override"
+            dec_v = Decimal(str(v))
+            if code in rates and dec_v.is_finite() and dec_v > Decimal(0):
+                rates[code] = dec_v
+                applied = True
+        if applied:
+            source = "override"
     return rates, source
 
 

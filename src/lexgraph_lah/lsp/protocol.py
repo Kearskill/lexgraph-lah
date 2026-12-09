@@ -3,22 +3,46 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, BinaryIO
+
+_LSP_NL_RE = re.compile(r"\r\n|\r|\n")
+_MAX_LSP_CONTENT_BYTES = 16 * 1024 * 1024
+
+
+def _utf16_len(s: str) -> int:
+    return sum(2 if ord(ch) > 0xFFFF else 1 for ch in s)
+
+
+def _line_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    for m in _LSP_NL_RE.finditer(text):
+        spans.append((pos, m.start()))
+        pos = m.end()
+    spans.append((pos, len(text)))
+    return spans
 
 
 def utf8_col_to_utf16(line: str, char_idx: int) -> int:
-    """Converts a Python `str` character offset within `line` to UTF-16 code units."""
+    """Converts a Python `str` character offset within `line` to UTF-16 code units.
+
+    post: 0 <= _ <= 2 * len(line)
+    """
     clamped = max(0, min(char_idx, len(line)))
-    return len(line[:clamped].encode("utf-16-le")) // 2
+    return _utf16_len(line[:clamped])
 
 
 def utf16_col_to_utf8(line: str, utf16_col: int) -> int:
-    """Converts a 0-based UTF-16 code-unit offset on `line` to Python `str` index."""
+    """Converts a 0-based UTF-16 code-unit offset on `line` to Python `str` index.
+
+    post: 0 <= _ <= len(line)
+    """
     if utf16_col <= 0:
         return 0
     acc = 0
     for idx, ch in enumerate(line):
-        units = len(ch.encode("utf-16-le")) // 2
+        units = 2 if ord(ch) > 0xFFFF else 1
         if acc + units > utf16_col:
             return idx
         acc += units
@@ -29,15 +53,11 @@ def utf16_col_to_utf8(line: str, utf16_col: int) -> int:
 
 def position_to_char_offset(text: str, line: int, utf16_char: int) -> int:
     """Converts an LSP `{line, character}` UTF-16 position to a Python string index."""
-    if line <= 0:
-        first_ln = text.splitlines(keepends=True)[0] if text else ""
-        return utf16_col_to_utf8(first_ln.rstrip("\r\n"), utf16_char)
-    lines = text.splitlines(keepends=True)
-    if line >= len(lines):
+    spans = _line_spans(text)
+    if line >= len(spans):
         return len(text)
-    prefix_len = sum(len(lines[i]) for i in range(line))
-    col_utf8 = utf16_col_to_utf8(lines[line].rstrip("\r\n"), utf16_char)
-    return min(len(text), prefix_len + col_utf8)
+    s_i, e_i = spans[max(0, line)]
+    return min(len(text), s_i + utf16_col_to_utf8(text[s_i:e_i], utf16_char))
 
 
 def char_span_to_lsp_range(
@@ -46,13 +66,18 @@ def char_span_to_lsp_range(
     """Converts `[start_idx, end_idx)` string offsets into an LSP UTF-16 `Range`."""
     s = max(0, min(start_idx, len(text)))
     e = max(s, min(end_idx, len(text)))
+    spans = _line_spans(text)
 
     def _to_pos(offset: int) -> dict[str, int]:
-        prefix = text[:offset]
-        ln = prefix.count("\n")
-        last_nl = prefix.rfind("\n")
-        line_slice = prefix[last_nl + 1 :] if last_nl >= 0 else prefix
-        return {"line": ln, "character": len(line_slice.encode("utf-16-le")) // 2}
+        ln = 0
+        line_start = 0
+        for idx, (s_i, _e_i) in enumerate(spans):
+            if s_i <= offset:
+                ln = idx
+                line_start = s_i
+            else:
+                break
+        return {"line": ln, "character": _utf16_len(text[line_start:offset])}
 
     return {"start": _to_pos(s), "end": _to_pos(e)}
 
@@ -93,9 +118,18 @@ def read_lsp_message(stream: BinaryIO) -> dict[str, Any] | None:
     length_str = headers.get("content-length")
     if not length_str or not length_str.isdigit():
         raise ValueError(f"Missing or invalid Content-Length header: {headers!r}")
-    body = stream.read(int(length_str))
-    if not body:
-        return None
+    expected = int(length_str)
+    if expected > _MAX_LSP_CONTENT_BYTES:
+        raise ValueError(f"LSP Content-Length exceeds cap ({expected} bytes).")
+    chunks: list[bytes] = []
+    remaining = expected
+    while remaining > 0:
+        part = stream.read(remaining)
+        if not part:
+            return None
+        chunks.append(part)
+        remaining -= len(part)
+    body = b"".join(chunks)
     parsed = json.loads(body.decode("utf-8"))
     if not isinstance(parsed, dict):
         raise TypeError("LSP payload must be a JSON object.")

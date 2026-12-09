@@ -53,8 +53,11 @@ def verify_obligation_receipt_chain(
         return False
     eff_signer = signer or default_attestation_ledger.signer
     prev = GENESIS_CHAIN_HASH
+    prev_state: str | None = None
     for idx, rc in enumerate(record.receipts, start=1):
         if rc.seq != idx or rc.prev_chain_hash != prev:
+            return False
+        if prev_state is not None and rc.prev_state_hash != prev_state:
             return False
         expected = compute_receipt_chain_hash(
             seq=rc.seq,
@@ -69,10 +72,13 @@ def verify_obligation_receipt_chain(
         if rc.chain_hash != expected:
             return False
         try:
-            sig_bytes = base64.b64decode(rc.signature_b64)
+            sig_bytes = base64.b64decode(rc.signature_b64, validate=True)
         except ValueError:
             return False
         if not eff_signer.verify(rc.chain_hash.encode("ascii"), sig_bytes):
             return False
         prev = rc.chain_hash
+        prev_state = rc.new_state_hash
+    if record.receipts and record.receipts[-1].new_state_hash != record.state_hash:
+        return False
     return record.chain_tip_hash == prev

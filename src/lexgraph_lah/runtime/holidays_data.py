@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Literal
 
@@ -35,9 +36,17 @@ _TERRITORY_ALIASES.update(
         "labuan": "W.P. Labuan",
         "wp labuan": "W.P. Labuan",
         "penang": "Pulau Pinang",
+        "klang": "Selangor",
+        "kluang": "Johor",
         "all malaysia": "W.P. Kuala Lumpur",
         "peninsular malaysia": "W.P. Kuala Lumpur",
     }
+)
+_ALIAS_REGEXES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(rf"(?<!\w){re.escape(alias)}(?!\w)"), canon)
+    for alias, canon in sorted(
+        _TERRITORY_ALIASES.items(), key=lambda kv: (-len(kv[0]), kv[0])
+    )
 )
 
 FRI_SAT_STATES: frozenset[str] = frozenset({"Kedah", "Kelantan", "Terengganu"})
@@ -135,8 +144,8 @@ def normalize_territory(raw: str | None) -> str:
     cleaned = (raw or "").strip().lower()
     if cleaned in _TERRITORY_ALIASES:
         return _TERRITORY_ALIASES[cleaned]
-    for alias, canon in _TERRITORY_ALIASES.items():
-        if alias in cleaned:
+    for pat, canon in _ALIAS_REGEXES:
+        if pat.search(cleaned):
             return canon
     return "W.P. Kuala Lumpur"
 

@@ -68,16 +68,25 @@ def _eval_single_regime(
             span_ids=[sid],
         )
     if regime == "ACT_709":
+        active = as_of_date >= date(2013, 11, 15)
         post_a1727 = as_of_date >= date(2025, 4, 1)
-        fine = Decimal("1000000.00") if post_a1727 else Decimal("300000.00")
+        fine = (
+            ZERO
+            if not active
+            else (Decimal("1000000.00") if post_a1727 else Decimal("300000.00"))
+        )
         return RegimePenaltyEntry(
             regime_code="ACT_709",
             statute_citation="Personal Data Protection Act 2010 [Act 709] s. 9 / Act A1727",
             modality="ACTIVE_STATUTE",
             active_fine_ceiling_myr=fine,
-            computation_note="RM 1M ceiling under A1727 (eff. 2025-04-01)"
-            if post_a1727
-            else "Pre-A1727 RM 300k ceiling",
+            computation_note="Pre-commencement (< 2013-11-15)"
+            if not active
+            else (
+                "RM 1M ceiling under A1727 (eff. 2025-04-01)"
+                if post_a1727
+                else "Pre-A1727 RM 300k ceiling"
+            ),
             span_ids=["SPAN-PDPA-SEC9-V2" if post_a1727 else "SPAN-PDPA-SEC9-V1"],
         )
     if regime == "ACT_712":

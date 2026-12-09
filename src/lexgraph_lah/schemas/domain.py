@@ -452,7 +452,11 @@ class StatutoryNode(BaseModel):
             eff_to = d["effective_to"]
             if isinstance(eff_to, str):
                 eff_to = date.fromisoformat(eff_to)
-            d["valid_to"] = eff_to + timedelta(days=1)
+            d["valid_to"] = (
+                None
+                if eff_to >= date.max - timedelta(days=1)
+                else eff_to + timedelta(days=1)
+            )
         if not d.get("amendment_act_ref") and d.get("gazette_ref"):
             d["amendment_act_ref"] = d["gazette_ref"]
         if not d.get("gazette_ref") and d.get("amendment_act_ref"):
@@ -471,7 +475,11 @@ class StatutoryNode(BaseModel):
                 else self.valid_to
             )
         elif self.valid_to is None and self.effective_to is not None:
-            self.valid_to = self.effective_to + timedelta(days=1)
+            self.valid_to = (
+                None
+                if self.effective_to >= date.max - timedelta(days=1)
+                else self.effective_to + timedelta(days=1)
+            )
 
         if self.valid_to is not None and self.valid_to <= self.valid_from:
             raise ValueError(

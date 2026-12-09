@@ -566,8 +566,10 @@ def _constraint_rank_key(
     """
     c = cand.constraint
     if c.modality == "PRE_COMMENCEMENT_ADVISORY":
-        modality_rank = 2
+        modality_rank = 3
     elif c.modality == "VOLUNTARY_GUIDELINE":
+        modality_rank = 2
+    elif c.modality == "PERMISSION":
         modality_rank = 1
     else:
         modality_rank = 0
@@ -681,7 +683,7 @@ class DeonticEnvelopeResolver:
             with lock:
                 cached = cache.get(cache_key)
                 if cached is not None:
-                    return cached.model_copy()
+                    return cached.model_copy(deep=True)
 
         active_nodes = self.filter_active_nodes_for_regimes(
             regimes=target_regimes,
@@ -702,7 +704,7 @@ class DeonticEnvelopeResolver:
             node_ids_in_scope: list[str] = []
             by_metric: dict[str, list[RegimeConstraintCandidate]] = {}
             by_recipient: dict[str, list[RegimeConstraintCandidate]] = {}
-            seen: set[tuple[str, str, str, str]] = set()
+            seen: set[tuple[str, str, str, str, str, str]] = set()
             all_node_ids = {n.node_id for n in nodes}
 
             for node in nodes:
@@ -728,6 +730,8 @@ class DeonticEnvelopeResolver:
                         node.act_number,
                         node.section_code,
                         constraint.metric_key,
+                        constraint.recipient or "",
+                        constraint.notice_stage or "",
                     )
                     if dedup_key in seen:
                         continue
@@ -865,6 +869,8 @@ class DeonticEnvelopeResolver:
                     k: {
                         "val": v.strictest_value,
                         "op": v.operator,
+                        "mod": v.modality,
+                        "unit": v.unit,
                         "node": v.dominating_node_id,
                     }
                     for k, v in resolved_bounds.items()
@@ -873,6 +879,8 @@ class DeonticEnvelopeResolver:
                     k: {
                         "val": v.threshold_value,
                         "op": v.operator,
+                        "metric": v.metric_key,
+                        "unit": v.unit,
                         "node": v.node_id,
                     }
                     for k, v in recipient_obligations.items()
@@ -882,6 +890,8 @@ class DeonticEnvelopeResolver:
                     k: {
                         "val": v.strictest_value,
                         "op": v.operator,
+                        "mod": v.modality,
+                        "unit": v.unit,
                         "node": v.dominating_node_id,
                     }
                     for k, v in pre_commencement_advisories.items()
@@ -907,6 +917,6 @@ class DeonticEnvelopeResolver:
             with lock:
                 if len(cache) >= 256:
                     cache.clear()
-                cache[cache_key] = result
-            return result.model_copy()
+                cache[cache_key] = result.model_copy(deep=True)
+            return result.model_copy(deep=True)
         return result

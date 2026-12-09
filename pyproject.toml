@@ -29,6 +29,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "crosshair-tool>=0.0.116",
     "httpx>=0.28.1",
     "hypothesis>=6.170.24",
     "lxml-stubs>=0.5.1",
@@ -39,6 +40,7 @@ dev = [
     "pytest-asyncio>=1.4.1.post1",
     "ruff>=0.17.4",
     "types-pyyaml>=6.0.12.20261122",
+    "z3-solver>=5.5.0.0",
 ]
 
 [tool.pytest.ini_options]
@@ -62,5 +64,7 @@ module = [
     "neo4j.*",
     "redis",
     "redis.*",
+    "z3",
+    "z3.*",
 ]
 ignore_missing_imports = true

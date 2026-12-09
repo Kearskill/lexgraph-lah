@@ -10,19 +10,33 @@ ZERO = Decimal("0.00")
 
 
 def solve_monthly_irr(principal: Decimal, pmt: Decimal, n: int) -> Decimal:
-    """Solves monthly internal rate of return via 44-step Decimal bisection."""
-    if principal <= ZERO or n <= 0 or pmt * Decimal(n) <= principal:
+    """Solves monthly internal rate of return via Decimal bisection.
+
+    pre: 1 <= n <= 60
+    post: _ >= ZERO
+    """
+    if (
+        not (principal.is_finite() and pmt.is_finite())
+        or principal <= ZERO
+        or pmt <= ZERO
+        or n <= 0
+    ):
+        return ZERO
+    if pmt <= principal / Decimal(n):
+        return ZERO
+    try:
+        ratio = principal / pmt
+    except ArithmeticError:
         return ZERO
     lo, hi = Decimal(0), Decimal("0.20")
-    for _ in range(44):
+    while hi < Decimal(100) and ((Decimal(1) - (Decimal(1) + hi) ** (-n)) / hi) > ratio:
+        lo = hi
+        hi *= Decimal(2)
+    for _ in range(56):
         mid = (lo + hi) / Decimal(2)
         one_plus_r_neg_n = (Decimal(1) + mid) ** (-n)
-        pv = (
-            pmt * (Decimal(1) - one_plus_r_neg_n) / mid
-            if mid > ZERO
-            else pmt * Decimal(n)
-        )
-        if pv > principal:
+        pv_factor = (Decimal(1) - one_plus_r_neg_n) / mid if mid > ZERO else Decimal(n)
+        if pv_factor > ratio:
             lo = mid
         else:
             hi = mid

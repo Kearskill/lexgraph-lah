@@ -33,7 +33,11 @@ from lexgraph_lah.lsp.actions import (
     _ranges_overlap,
     build_hover_response,
 )
-from lexgraph_lah.lsp.protocol import position_to_char_offset, utf16_col_to_utf8
+from lexgraph_lah.lsp.protocol import (
+    position_to_char_offset,
+    utf8_col_to_utf16,
+    utf16_col_to_utf8,
+)
 from lexgraph_lah.schemas.domain import TelemetrySummary
 
 
@@ -279,11 +283,18 @@ def test_lsp_subprocess_stdio_roundtrip() -> None:
 
 def test_mutation_killing_lsp_protocol_and_action_boundaries() -> None:
     # UTF-16 & multiline offsets
+    assert utf8_col_to_utf16("\uffff", 1) == 1
+    assert utf16_col_to_utf8("\uffffx", 1) == 1
     assert utf16_col_to_utf8("😀abc", 0) == 0
     assert utf16_col_to_utf8("😀abc", 1) == 0
     assert utf16_col_to_utf8("😀abc", 2) == 1
     assert position_to_char_offset("abc\ndef", 0, 2) == 2
     assert position_to_char_offset("abc\ndef", 1, 2) == 6
+    assert position_to_char_offset("a\nb", 2, 0) == 3
+    assert position_to_char_offset("a\nb", -1, 1) == 1
+    assert read_lsp_message(io.BytesIO(b"Content-Length: 16777216\r\n\r\n")) is None
+    with pytest.raises(ValueError):
+        read_lsp_message(io.BytesIO(b"Content-Length: 16777217\r\n\r\n"))
     assert char_span_to_lsp_range("\nfoo", 1, 4) == {
         "start": {"line": 1, "character": 0},
         "end": {"line": 1, "character": 3},

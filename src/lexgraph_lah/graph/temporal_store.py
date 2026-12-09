@@ -555,12 +555,13 @@ class TemporalGraphStore:
         if amends_node_id and amends_node_id in self._nodes:
             prev = self._nodes[amends_node_id]
             prev_eff_to = eff_date - timedelta(days=1)
+            eff_from_prev = prev.effective_from or prev.valid_from
             updated_prev = prev.model_copy(
                 update={
-                    "valid_to": eff_date,
+                    "valid_to": max(eff_date, prev.valid_from + timedelta(days=1)),
                     "effective_to": prev_eff_to
-                    if prev_eff_to >= (prev.effective_from or prev.valid_from)
-                    else eff_date,
+                    if prev_eff_to >= eff_from_prev
+                    else max(eff_date, eff_from_prev),
                     "is_in_force": False,
                     "status": StatutoryStatus.AMENDED,
                 }
@@ -652,12 +653,13 @@ class TemporalGraphStore:
 
         target = self._nodes[target_node_id]
         prev_eff_to = effective_date - timedelta(days=1)
+        eff_from_target = target.effective_from or target.valid_from
         self._nodes[target_node_id] = target.model_copy(
             update={
-                "valid_to": effective_date,
+                "valid_to": max(effective_date, target.valid_from + timedelta(days=1)),
                 "effective_to": prev_eff_to
-                if prev_eff_to >= (target.effective_from or target.valid_from)
-                else effective_date,
+                if prev_eff_to >= eff_from_target
+                else max(effective_date, eff_from_target),
                 "is_in_force": False,
                 "status": StatutoryStatus.REPEALED,
             }

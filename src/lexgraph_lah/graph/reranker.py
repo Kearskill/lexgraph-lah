@@ -1,5 +1,6 @@
 import math
 import re
+import threading
 from collections import Counter
 
 from lexgraph_lah.graph.bilingual_router import normalize_and_expand_query
@@ -14,6 +15,7 @@ _CONTENT_TOK_RE = re.compile(r"[a-z0-9.-]+")
 _ALNUM_TOK_RE = re.compile(r"[a-z0-9]+")
 
 # Content-addressed immutable caches keyed exclusively by public statutory node content
+_RERANK_CACHE_LOCK = threading.RLock()
 _NODE_RERANK_CACHE: dict[
     tuple[str, str, str, str, str, str, str, str, str],
     tuple[str, frozenset[str], str, str, str, str],
@@ -183,7 +185,7 @@ def _cosine_trigram_profiles(
         lv = large.get(k)
         if lv:
             dot += v * lv
-    return dot / (norm_a * norm_b) if dot else 0.0
+    return min(1.0, max(0.0, dot / (norm_a * norm_b))) if dot else 0.0
 
 
 def _char_trigram_cosine(a: str, b: str) -> float:
@@ -224,7 +226,8 @@ def _get_cached_node_features(
     tuple[Counter[str], float],
 ]:
     key = _node_cache_key(node)
-    feats = _NODE_RERANK_CACHE.get(key)
+    with _RERANK_CACHE_LOCK:
+        feats = _NODE_RERANK_CACHE.get(key)
     if feats is None:
         node_blob = " ".join(
             [
@@ -254,15 +257,18 @@ def _get_cached_node_features(
             node.act_name.lower(),
             node.gazette_ref.lower() if node.gazette_ref else "",
         )
-        if len(_NODE_RERANK_CACHE) >= 4096:
-            _NODE_RERANK_CACHE.clear()
-        _NODE_RERANK_CACHE[key] = feats
-    trig = _NODE_TRIGRAM_CACHE.get(key)
+        with _RERANK_CACHE_LOCK:
+            if len(_NODE_RERANK_CACHE) >= 4096:
+                _NODE_RERANK_CACHE.clear()
+            _NODE_RERANK_CACHE[key] = feats
+    with _RERANK_CACHE_LOCK:
+        trig = _NODE_TRIGRAM_CACHE.get(key)
     if trig is None:
         trig = _trigram_profile(feats[0])
-        if len(_NODE_TRIGRAM_CACHE) >= 4096:
-            _NODE_TRIGRAM_CACHE.clear()
-        _NODE_TRIGRAM_CACHE[key] = trig
+        with _RERANK_CACHE_LOCK:
+            if len(_NODE_TRIGRAM_CACHE) >= 4096:
+                _NODE_TRIGRAM_CACHE.clear()
+            _NODE_TRIGRAM_CACHE[key] = trig
     return feats, trig
 
 

@@ -104,7 +104,11 @@ def solve_quantitative_exposure(
             ZERO,
         )
     )
-    effective_cap = parsed.carveout_supercap_myr or parsed.resolved_myr
+    effective_cap = (
+        parsed.carveout_supercap_myr
+        if parsed.carveout_supercap_myr is not None
+        else parsed.resolved_myr
+    )
     unhedged_gap = (
         quantize_myr(max(ZERO, statutory_ceiling - effective_cap))
         if effective_cap is not None

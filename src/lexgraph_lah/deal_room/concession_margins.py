@@ -31,6 +31,10 @@ _STAT_SPECS: tuple[tuple[str, str, str, _Dir, float, str], ...] = (
 )
 
 
+def _real(v: Any) -> float | None:
+    return None if isinstance(v, bool) or not isinstance(v, (int, float)) else float(v)
+
+
 def compute_clause_concession_headroom(
     *,
     metrics: dict[str, Any],
@@ -39,19 +43,21 @@ def compute_clause_concession_headroom(
 ) -> dict[str, Any] | None:
     """Computes compact concession headroom metadata for Word Add-in & clause badges."""
     bounds = envelope.resolved_bounds if envelope else {}
-    nh, nb = (
-        metrics.get("incident_notice_max_hours"),
-        bounds.get("incident_notice_max_hours"),
-    )
-    if (
-        isinstance(nh, (int, float))
-        and nb
-        and isinstance(nb.strictest_value, (int, float))
-    ):
-        fl, cur = float(nb.strictest_value), float(nh)
-        hr = round(fl - cur, 2)
-        pref = preferred_hours is not None and cur <= preferred_hours
-        st = "BREACHED" if hr < 0 else ("PREFERRED" if pref else "WITHIN_FLOOR")
+    nb = bounds.get("incident_notice_max_hours")
+    cur = _real(metrics.get("incident_notice_max_hours"))
+    fl = _real(nb.strictest_value if nb else None)
+    if cur is not None and fl is not None:
+        raw_hr = fl - cur
+        hr = round(raw_hr, 2)
+        st = (
+            "BREACHED"
+            if raw_hr < 0
+            else (
+                "PREFERRED"
+                if preferred_hours is not None and cur <= preferred_hours
+                else "WITHIN_FLOOR"
+            )
+        )
         return {
             "metric_key": "incident_notice_max_hours",
             "current": cur,
@@ -61,17 +67,17 @@ def compute_clause_concession_headroom(
             "status": st,
             "label": f"{hr:+g}h vs {fl:g}h floor",
         }
-    ebos = metrics.get("ebos_lodgement_max_days")
-    if isinstance(ebos, (int, float)):
-        cur = float(ebos)
-        hr = round(14.0 - cur, 2)
+    ebos = _real(metrics.get("ebos_lodgement_max_days"))
+    if ebos is not None:
+        raw_hr = 14.0 - ebos
+        hr = round(raw_hr, 2)
         return {
             "metric_key": "ebos_lodgement_max_days",
-            "current": cur,
+            "current": ebos,
             "floor": 14.0,
             "headroom": hr,
             "unit": "d",
-            "status": "BREACHED" if hr < 0 else "WITHIN_FLOOR",
+            "status": "BREACHED" if raw_hr < 0 else "WITHIN_FLOOR",
             "label": f"e-BOS {hr:+g}d vs 14d floor",
         }
     return None
@@ -89,14 +95,15 @@ def _margin(
     fl: float,
     cit: str,
 ) -> ConcessionMargin:
-    hr = round(fl - cur, 2) if dr == "max_cap" else round(cur - fl, 2)
-    pct = round((hr / max(1.0, fl)) * 100.0, 2)
+    raw_hr = (fl - cur) if dr == "max_cap" else (cur - fl)
+    hr = round(raw_hr, 2)
+    pct = round((raw_hr / max(1.0, fl)) * 100.0, 2)
     st: _Status = (
         "BREACHED_FLOOR"
-        if hr < 0
+        if raw_hr < 0
         else (
             "AT_FLOOR"
-            if hr == 0
+            if raw_hr == 0
             else ("WITHIN_PREFERRED" if pct >= 25.0 else "WITHIN_FALLBACK")
         )
     )
@@ -121,8 +128,7 @@ def _margin(
 
 
 def _num(m: dict[str, Any], key: str) -> float | None:
-    v = m.get(key)
-    return float(v) if isinstance(v, (int, float)) else None
+    return _real(m.get(key))
 
 
 def compute_concession_margins(
@@ -141,53 +147,38 @@ def compute_concession_margins(
     for s in inc_view.snapshots:
         bs = base_map.get((s.doc_id, s.clause_id))
         m, bm = s.extracted_metrics, (bs.extracted_metrics if bs else {})
+        items: list[tuple[str, str, str, _Dir, float, float | None, float, str]] = []
         for mk, unit in (
             ("incident_notice_max_hours", "hours"),
             ("full_report_max_days", "days"),
         ):
             b, cv = bounds.get(mk), _num(m, mk)
-            if cv is not None and b and isinstance(b.strictest_value, (int, float)):
-                margins.append(
-                    _margin(
+            fl_v = _real(b.strictest_value) if b else None
+            if cv is not None and b and fl_v is not None:
+                items.append(
+                    (
                         mk,
                         b.dominating_regime,
-                        s.doc_id,
-                        s.clause_id,
                         unit,
                         "max_cap",
                         cv,
                         _num(bm, mk),
-                        float(b.strictest_value),
+                        fl_v,
                         b.dominating_citation,
                     )
                 )
         for rreg, mk, unit, dr, fl, cit in _STAT_SPECS:
             if rreg in reg_set and (cv := _num(m, mk)) is not None:
-                margins.append(
-                    _margin(
-                        mk,
-                        rreg,
-                        s.doc_id,
-                        s.clause_id,
-                        unit,
-                        dr,
-                        cv,
-                        _num(bm, mk),
-                        fl,
-                        cit,
-                    )
-                )
+                items.append((mk, rreg, unit, dr, cv, _num(bm, mk), fl, cit))
         if (
             "ACT_709" in reg_set
             and s.liability_cap_myr is not None
             and s.doc_role in {"MSA", "DPA"}
         ):
-            margins.append(
-                _margin(
+            items.append(
+                (
                     "liability_cap_myr",
                     "ACT_709",
-                    s.doc_id,
-                    s.clause_id,
                     "MYR",
                     "min_floor",
                     float(s.liability_cap_myr),
@@ -195,5 +186,9 @@ def compute_concession_margins(
                     1_000_000.0,
                     "PDPA s. 9",
                 )
+            )
+        for mk, reg, unit, dr, cv, bv, fl, cit in items:
+            margins.append(
+                _margin(mk, reg, s.doc_id, s.clause_id, unit, dr, cv, bv, fl, cit)
             )
     return margins

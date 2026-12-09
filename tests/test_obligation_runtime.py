@@ -398,3 +398,11 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
         next(o for o in gaz.obligations if o.kind == "INCIDENT_NACSA_6H").state
         == "SUPERSEDED"
     )
+    zero_dl = compute_statutory_deadline(
+        datetime(2026, 9, 15, 9, 0, tzinfo=MYT_TZ), amount=0, unit="days"
+    )
+    assert zero_dl.effective_due_at.date() == date(2026, 9, 15)
+    with pytest.raises(ValueError):
+        compute_statutory_deadline(
+            datetime(2026, 9, 15, 9, 0, tzinfo=MYT_TZ), amount=-1, unit="days"
+        )

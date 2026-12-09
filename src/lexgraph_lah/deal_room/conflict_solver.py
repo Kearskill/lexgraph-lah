@@ -20,6 +20,7 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import date
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from lexgraph_lah.deal_room.ingestor import ingest_deal_room_packet
@@ -216,7 +217,7 @@ def compute_minimal_unsat_core(
         return []
     core = set(ordered)
     if not is_unsat(core):
-        return ordered
+        return []
     for did in ordered:
         if len(core) <= 1:
             break
@@ -801,7 +802,7 @@ def verify_deal_room_coherence(
 
             if (
                 "ACT_864" in eff_regimes
-                or "864" in up_blob
+                or bool(re.search(r"\b(?:act|akta)[\s_-]*864\b", up_blob))
                 or "public-sector" in up_blob
             ):
                 sub_has_864 = (
@@ -1084,21 +1085,25 @@ def verify_deal_room_coherence(
                 if 0.0 < val <= 10_000.0:
                     all_sub10k_entries.append((bdoc, val))
 
-        total_sub10k_sum = sum(v for _, v in all_sub10k_entries)
-        max_single_tx = max((v for _, v in all_tranche_entries), default=0.0)
+        total_sub10k_sum = sum(
+            (Decimal(str(v)) for _, v in all_sub10k_entries), Decimal("0.00")
+        )
+        max_single_tx = max(
+            (Decimal(str(v)) for _, v in all_tranche_entries), default=Decimal("0.00")
+        )
         split_myinvois_trap = (
             bool(consol_fiscal_docs)
             and (
-                (len(all_sub10k_entries) >= 2 and total_sub10k_sum > 10_000.0)
-                or max_single_tx > 10_000.0
+                (
+                    len(all_sub10k_entries) >= 2
+                    and total_sub10k_sum > Decimal("10000.00")
+                )
+                or max_single_tx > Decimal("10000.00")
             )
             and eff_date >= date(2026, 1, 1)
         )
         missing_sdsas = (
-            bool(sows)
-            and ("ACT_378" in eff_regimes or not has_any_stamp_clause)
-            and not has_any_stamp_clause
-            and eff_date >= date(2026, 1, 1)
+            bool(sows) and not has_any_stamp_clause and eff_date >= date(2026, 1, 1)
         )
 
         if split_myinvois_trap or missing_sdsas:
@@ -1173,15 +1178,20 @@ def verify_deal_room_coherence(
                     return False
                 has_consol = any(d in consol_fiscal_docs for d in sub_docs)
                 sub_vals = [
-                    v for d in sub_docs for v in _extract_commercial_tranche_amounts(d)
+                    Decimal(str(v))
+                    for d in sub_docs
+                    for v in _extract_commercial_tranche_amounts(d)
                 ]
-                sub_10k = [v for v in sub_vals if 0.0 < v <= 10_000.0]
+                sub_10k = [v for v in sub_vals if Decimal(0) < v <= Decimal(10000)]
                 myinv_bad = (
                     has_consol
                     and eff_date >= date(2026, 1, 1)
                     and (
-                        (len(sub_10k) >= 2 and sum(sub_10k) > 10_000.0)
-                        or (max(sub_vals, default=0.0) > 10_000.0)
+                        (
+                            len(sub_10k) >= 2
+                            and sum(sub_10k, Decimal(0)) > Decimal(10000)
+                        )
+                        or (max(sub_vals, default=Decimal(0)) > Decimal(10000))
                     )
                 )
                 sdsas_bad = missing_sdsas and (msas[0].doc_id in subset)

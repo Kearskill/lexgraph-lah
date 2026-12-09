@@ -22,7 +22,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel
 
 from lexgraph_lah.config import settings
-from lexgraph_lah.graph.deontic_solver import normalize_regime_key
+from lexgraph_lah.graph.deontic_solver import normalize_regime_key, normalize_regimes
 from lexgraph_lah.graph.temporal_store import (
     TemporalGraphStore,
     get_default_temporal_store,
@@ -35,15 +35,60 @@ from lexgraph_lah.schemas.domain import (
 from lexgraph_lah.telemetry.tracer import emit_otel_attributes
 
 _WHITESPACE_RE = re.compile(r"\s+")
-# Normalize indexed PII placeholders (e.g. [NRIC_1] vs [NRIC_2]) to type-level
-# tokens so structurally identical contracts with varying PII occurrences hit
-# the same isomorphic AST digest.
-_INDEXED_PII_TOKEN_RE = re.compile(r"\[([A-Z0-9_]+)_\d+\]")
+# Alpha-rename only known indexed PII placeholders ([MYKAD_1], [EMAIL_2], etc.)
+# so contracts differing solely in raw PII retain identical structural digests
+# while distinct entity coreferences ([EMAIL_1]->[EMAIL_1] vs [EMAIL_1]->[EMAIL_2])
+# and bracketed statutory tokens ([ACT_709] vs [ACT_854]) stay distinguishable.
+_PII_TOKEN_KINDS = (
+    "MYKAD",
+    "SSM_REG",
+    "TIN_MY",
+    "KWSP",
+    "PERKESO",
+    "PASSPORT",
+    "PHONE_MY",
+    "EMAIL",
+    "BANK_MY",
+    "MY_NRIC",
+    "MY_SSM",
+    "MY_TIN",
+    "MY_KWSP",
+    "MY_PERKESO",
+    "MY_PASSPORT",
+    "MY_PHONE",
+    "MY_BANK",
+    "NRIC",
+    "PHONE",
+    "BANK_ACCT",
+    "BANK_ACCOUNT",
+)
+_INDEXED_PII_TOKEN_RE = re.compile(
+    rf"(?:\[|<)({'|'.join(_PII_TOKEN_KINDS)})_\d+(?:\]|>)"
+)
 
 
-def _normalize_clause_text(text: str) -> str:
+def _normalize_clause_text(
+    text: str,
+    *,
+    pii_map: dict[str, str] | None = None,
+    pii_counts: dict[str, int] | None = None,
+) -> str:
     collapsed = _WHITESPACE_RE.sub(" ", text).strip()
-    return _INDEXED_PII_TOKEN_RE.sub(r"[\1]", collapsed)
+    local_map = pii_map if pii_map is not None else {}
+    local_counts = pii_counts if pii_counts is not None else {}
+
+    def _alpha_rename(m: re.Match[str]) -> str:
+        raw_tok = m.group(0)
+        if raw_tok in local_map:
+            return local_map[raw_tok]
+        kind = m.group(1)
+        idx = local_counts.get(kind, 0) + 1
+        local_counts[kind] = idx
+        canon = f"[{kind}_#{idx}]"
+        local_map[raw_tok] = canon
+        return canon
+
+    return _INDEXED_PII_TOKEN_RE.sub(_alpha_rename, collapsed)
 
 
 def _canonical_json(payload: Any) -> str:
@@ -59,9 +104,8 @@ def compute_regime_set_hash(regimes: list[str] | tuple[str, ...] | None) -> str:
     if not regimes:
         normalized: list[str] = []
     else:
-        normalized = sorted(
-            {normalize_regime_key(r) for r in regimes if str(r).strip()}
-        )
+        filtered = [str(r) for r in regimes if str(r).strip()]
+        normalized = sorted(set(normalize_regimes(filtered))) if filtered else []
     return _sha256_hex({"regimes": normalized})
 
 
@@ -84,8 +128,8 @@ def compute_statutory_graph_digest(
         nodes = list(
             graph_store.query_point_in_time(
                 as_of_date=as_of_date,
-                include_citations=False,
-                include_translations=False,
+                include_citations=True,
+                include_translations=True,
                 territorial_scope=scope,
             )
         ) + list(
@@ -93,13 +137,14 @@ def compute_statutory_graph_digest(
                 as_of_date=as_of_date,
                 territorial_scope=scope,
                 include_containers=False,
-                include_translations=False,
+                include_translations=True,
             )
         )
     else:
         nodes = active_nodes
 
-    regime_set = {normalize_regime_key(r) for r in regimes} if regimes else None
+    filtered_regs = [str(r) for r in regimes if str(r).strip()] if regimes else []
+    regime_set = set(normalize_regimes(filtered_regs)) if filtered_regs else None
     node_records = sorted(
         (
             {
@@ -114,20 +159,27 @@ def compute_statutory_graph_digest(
                 "status": n.status.value,
                 "is_in_force": n.is_in_force,
                 "regime_code": n.regime_code,
+                "territorial_scope": sorted(t.value for t in n.territorial_scope),
+                "translation_node_id": n.translation_node_id,
                 "constraints": sorted(
                     (
                         c.metric_key,
                         c.operator,
                         str(c.threshold_value),
+                        c.unit,
                         c.modality,
+                        c.recipient,
+                        c.notice_stage,
                     )
                     for c in n.deontic_constraints
                 ),
             }
             for n in nodes
             if not regime_set
-            or not n.regime_code
-            or normalize_regime_key(n.regime_code) in regime_set
+            or (
+                bool(n.regime_code)
+                and normalize_regime_key(n.regime_code) in regime_set
+            )
         ),
         key=lambda item: (str(item["node_id"]), int(str(item["version"]))),
     )
@@ -167,20 +219,33 @@ def compute_clause_ast_digest(
         if isinstance(territorial_scope, TerritorialScope)
         else str(territorial_scope)
     )
+    pii_map: dict[str, str] = {}
+    pii_counts: dict[str, int] = {}
     clauses_payload = [
         {
             "clause_id": c.clause_id,
-            "heading": _normalize_clause_text(c.heading),
+            "heading": _normalize_clause_text(
+                c.heading, pii_map=pii_map, pii_counts=pii_counts
+            ),
             "section_type": c.section_type,
-            "text": _normalize_clause_text(c.text),
-            "defined_terms": sorted(_normalize_clause_text(t) for t in c.defined_terms),
+            "text": _normalize_clause_text(
+                c.text, pii_map=pii_map, pii_counts=pii_counts
+            ),
+            "defined_terms": sorted(
+                _normalize_clause_text(t, pii_map=pii_map, pii_counts=pii_counts)
+                for t in c.defined_terms
+            ),
             "referenced_clauses": sorted(c.referenced_clauses),
             "extracted_metrics": {
                 str(k): c.extracted_metrics[k]
                 for k in sorted(c.extracted_metrics.keys())
             },
             "table_rows": [
-                [_normalize_clause_text(cell) for cell in row] for row in c.table_rows
+                [
+                    _normalize_clause_text(cell, pii_map=pii_map, pii_counts=pii_counts)
+                    for cell in row
+                ]
+                for row in c.table_rows
             ],
         }
         for c in ast_graph.clauses
@@ -193,8 +258,12 @@ def compute_clause_ast_digest(
                 "source_clause_id": e.source_clause_id,
                 "target_clause_id": e.target_clause_id,
                 "edge_type": e.edge_type.value,
-                "trigger_phrase": _normalize_clause_text(e.trigger_phrase),
-                "term_name": _normalize_clause_text(e.term_name)
+                "trigger_phrase": _normalize_clause_text(
+                    e.trigger_phrase, pii_map=pii_map, pii_counts=pii_counts
+                ),
+                "term_name": _normalize_clause_text(
+                    e.term_name, pii_map=pii_map, pii_counts=pii_counts
+                )
                 if e.term_name
                 else None,
                 "is_hostile_trap": bool(e.is_hostile_trap),
@@ -263,6 +332,8 @@ class ClauseASTCache:
             if ttl_seconds is not None
             else int(settings.clause_cache_ttl_seconds)
         )
+        if self._ttl_seconds < 0:
+            raise ValueError("ttl_seconds must be >= 0.")
         self._max_entries = max(1, int(max_entries))
         self._key_prefix = key_prefix
         self._lock = threading.RLock()
@@ -323,6 +394,8 @@ class ClauseASTCache:
         )
         serialized = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
         effective_ttl = self._ttl_seconds if ttl_seconds is None else int(ttl_seconds)
+        if effective_ttl < 0:
+            raise ValueError("ttl_seconds must be >= 0.")
 
         if self._backend == "redis":
             assert self._redis is not None

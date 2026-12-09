@@ -98,7 +98,11 @@ def apply_obligation_event(
                 or ob.kind in event.target_obligation_ids
                 or ob.regime_code in event.target_regimes
             )
-            if matched and ob.state not in {"SATISFIED", "SUPERSEDED"}:
+            if matched and ob.state not in {
+                "SATISFIED",
+                "SUPERSEDED",
+                "BREACHED_OVERDUE",
+            }:
                 ob.state = "SUPERSEDED"
                 ob.gazette_ref = event.gazette_ref
 

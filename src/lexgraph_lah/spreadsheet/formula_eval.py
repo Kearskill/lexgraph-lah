@@ -6,14 +6,12 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, cast
 
-from lexgraph_lah.spreadsheet.formula_funcs import (
-    CellVal,
-    eval_builtin_func,
-    to_decimal,
-)
+from lexgraph_lah.spreadsheet.formula_funcs import CellVal, to_decimal
 from lexgraph_lah.spreadsheet.formula_parser import (
+    EXCEL_ERRORS,
     apply_binop,
     apply_cmp,
+    eval_func_call,
     split_sheet_ref,
     tokenize_formula,
 )
@@ -32,6 +30,10 @@ class EvaluatedWorkbook:
     values: dict[tuple[str, str], CellVal] = field(default_factory=dict)
 
 
+class _CycleErr(Exception):
+    pass
+
+
 class _Evaluator:
     def __init__(self, wb: ParsedWorkbook) -> None:
         self.wb = wb
@@ -48,7 +50,7 @@ class _Evaluator:
             return self.cache[key]
         if key in self.visiting:
             return "#CYCLE!"
-        cell = sh.cells.get(norm_ref)
+        cell = sh.cells.get(norm_ref) or sh.cells.get(ref)
         if cell is None:
             return None
         if not cell.formula:
@@ -57,6 +59,8 @@ class _Evaluator:
         self.visiting.add(key)
         try:
             val = self._eval_expr(sheet_name, cell.formula)
+        except _CycleErr:
+            val = "#CYCLE!"
         except ZeroDivisionError:
             val = "#DIV/0!"
         except ValueError:
@@ -81,7 +85,7 @@ class _Evaluator:
             for c in range(min(c1, c2), max(c1, c2) + 1):
                 v = self.eval_cell(sheet_name, f"{index_to_col_letters(c)}{r}")
                 if v == "#CYCLE!":
-                    raise ValueError("Cycle")
+                    raise _CycleErr
                 row_vals.append(v)
                 flat.append(v)
             grid.append(row_vals)
@@ -112,15 +116,24 @@ class _Evaluator:
             return val
 
         def parse_mul() -> Any:
+            val = parse_pow()
+            while (t := peek()) and t[1] in {"*", "/"}:
+                val = apply_binop(consume()[1], val, parse_pow())
+            return val
+
+        def parse_pow() -> Any:
             val = parse_unary()
-            while (t := peek()) and t[1] in {"*", "/", "^"}:
-                val = apply_binop(consume()[1], val, parse_unary())
+            if (t := peek()) and t[1] == "^":
+                consume()
+                return apply_binop("^", val, parse_pow())
             return val
 
         def parse_unary() -> Any:
             if (t := peek()) and t[1] in {"+", "-"}:
                 op = consume()[1]
                 sub = parse_unary()
+                if isinstance(sub, str) and sub in EXCEL_ERRORS:
+                    return sub
                 if isinstance(sub, Decimal):
                     return -sub if op == "-" else sub
                 d = to_decimal(sub)
@@ -154,28 +167,7 @@ class _Evaluator:
                     return up == "TRUE"
                 if peek() and peek()[1] == "(":  # type: ignore[index]
                     consume()
-                    args: list[Any] = []
-                    grids: list[list[list[Any]] | None] = []
-                    while peek() and peek()[1] != ")":  # type: ignore[index]
-                        av = parse_cmp()
-                        if (
-                            isinstance(av, tuple)
-                            and len(av) == 2
-                            and isinstance(av[0], list)
-                        ):
-                            args.append(av[0])
-                            grids.append(av[1])
-                        else:
-                            args.append(av)
-                            grids.append(None)
-                        if peek() and peek()[1] == ",":  # type: ignore[index]
-                            consume()
-                    if peek() and peek()[1] == ")":  # type: ignore[index]
-                        consume()
-                    for err in ("#CYCLE!", "#REF!"):
-                        if any(a == err for a in args):
-                            return err
-                    return eval_builtin_func(up, args, grids)
+                    return eval_func_call(up, toks, idx, parse_cmp)
             return None
 
         res = parse_cmp()

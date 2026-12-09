@@ -34,7 +34,7 @@ _FORMULA_INJECT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"(?:^|[=+\-*/(,\s])(?:WEBSERVICE|IMPORTXML|FILTERXML)\s*\(",
+            r"(?:^|[=+\-*/(,\s])(?:_xlfn\.|_xlws\.)?(?:WEBSERVICE|IMPORTXML|FILTERXML|IMPORTDATA|IMPORTRANGE|RTD|REGISTER\.ID|CALL)\s*\(",
             re.IGNORECASE,
         ),
         "External network exfiltration formula (WEBSERVICE/IMPORTXML) quarantined.",
@@ -49,8 +49,8 @@ _FORMULA_INJECT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _PART_CEILING_RE = re.compile(
-    r"^xl/(?:workbook\.xml|sharedStrings\.xml|styles\.xml|"
-    r"worksheets/sheet\d+\.xml|comments\d*\.xml|threadedComments/[^/]+\.xml)$",
+    r"^xl/(?:workbook\.xml|sharedStrings\.xml|styles\.xml|_rels/[^/]+\.rels|"
+    r"worksheets/[^/]+\.xml|comments\d*\.xml|threadedComments/[^/]+\.xml)$",
     re.IGNORECASE,
 )
 

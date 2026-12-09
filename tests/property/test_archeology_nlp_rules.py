@@ -324,11 +324,7 @@ def test_hist30_act_a1800_mycc_whistleblower_safe_harbor(
 @given(
     tranche=st.sampled_from([4_000, 6_000]),
     n_docs=st.sampled_from([2, 3]),
-    cap_myr=st.integers(min_value=50_000, max_value=2_000_000).filter(
-        lambda n: (
-            not any(tok in f"{n:,}" for tok in ("864", "709", "854", "758", "777"))
-        )
-    ),
+    cap_myr=st.integers(min_value=50_000, max_value=2_000_000),
     benign_without=st.sampled_from(
         ["without delay", "without prejudice", "without limitation"]
     ),

@@ -26,7 +26,7 @@ _NRIC_PATTERN = re.compile(
 )
 _PASSPORT_PATTERN = re.compile(r"(?<![A-Za-z0-9_])[AHK]\d{8}\b", re.ASCII)
 _PHONE_PATTERN = re.compile(
-    r"(?:\+?60|0)(?:1\d[-\s]?\d{3,4}[-\s]?\d{4}|[3-9][-\s]?\d{3,4}[-\s]?\d{4})\b",
+    r"(?<![A-Za-z0-9_])(?:\+?60|0)(?:1\d[-\s]?\d{3,4}[-\s]?\d{4}|[3-9][-\s]?\d{3,4}[-\s]?\d{4})\b",
     re.ASCII,
 )
 _EMAIL_PATTERN = re.compile(
@@ -35,7 +35,7 @@ _EMAIL_PATTERN = re.compile(
 )
 # Malaysian SSM (12-digit new reg e.g. 202001012345 (1358123-K) or standalone legacy 6-7 digits + check letter)
 _SSM_NEW_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9_])(?:19|20)\d{2}0[1-6]\d{6}(?:\s*\(\d{5,7}-[A-HJ-NP-Z]\))?\b",
+    r"(?<![A-Za-z0-9_])(?:19|20)\d{2}0[1-6]\d{6}(?:\s*\(\d{5,7}-[A-HJ-NP-Z]\)|\b)",
     re.ASCII,
 )
 _SSM_LEGACY_PATTERN = re.compile(
@@ -64,6 +64,8 @@ _BANK_PATTERN = re.compile(
 )
 
 _PATTERN_SPECS: list[tuple[str, re.Pattern[str]]] = [
+    ("EMAIL", _EMAIL_PATTERN),
+    ("MY_BANK", _BANK_PATTERN),
     ("MY_NRIC", _NRIC_PATTERN),
     ("MY_SSM", _SSM_NEW_PATTERN),
     ("MY_SSM", _SSM_LEGACY_PATTERN),
@@ -72,8 +74,6 @@ _PATTERN_SPECS: list[tuple[str, re.Pattern[str]]] = [
     ("MY_PERKESO", _PERKESO_PATTERN),
     ("MY_PASSPORT", _PASSPORT_PATTERN),
     ("MY_PHONE", _PHONE_PATTERN),
-    ("EMAIL", _EMAIL_PATTERN),
-    ("MY_BANK", _BANK_PATTERN),
 ]
 
 
@@ -168,11 +168,15 @@ class ReversiblePIIVault:
                         call_placeholders[existing_tok] = raw_val
                         return f"{prefix}{existing_tok}"
                     next_idx = self._entity_counts.get(entity_label, 0) + 1
+                    while True:
+                        if self._token_style == "legacy":
+                            token = f"<{entity_label}_{next_idx}>"
+                        else:
+                            token = f"[{token_prefix}_{next_idx:02d}]"
+                        if token not in text and token not in self._token_to_raw:
+                            break
+                        next_idx += 1
                     self._entity_counts[entity_label] = next_idx
-                    if self._token_style == "legacy":
-                        token = f"<{entity_label}_{next_idx}>"
-                    else:
-                        token = f"[{token_prefix}_{next_idx:02d}]"
                     self._raw_to_token[cache_key] = token
                     self._token_to_raw[token] = raw_val
                     call_seen_keys.add(cache_key)
@@ -195,15 +199,16 @@ class ReversiblePIIVault:
         return masked, summary
 
     def rehydrate(self, text: str) -> str:
-        """Restores original PII locally from ephemeral vault tokens."""
+        """Restores original PII locally from ephemeral vault tokens in one pass."""
         with self._lock:
             items = sorted(
                 self._token_to_raw.items(), key=lambda kv: len(kv[0]), reverse=True
             )
-        restored = text
-        for token, raw_val in items:
-            restored = restored.replace(token, raw_val)
-        return restored
+            mapping = {tok: raw for tok, raw in items if tok}
+        if not mapping:
+            return text
+        pat = re.compile("|".join(re.escape(k) for k, _ in items))
+        return pat.sub(lambda m: mapping[m.group(0)], text)
 
     def persist_session(
         self,
@@ -227,6 +232,7 @@ class ReversiblePIIVault:
         tenant_id: str,
         audit_session_id: str,
         store: "EncryptedPIISessionStore | None" = None,
+        token_style: Literal["vault", "legacy"] | None = None,
     ) -> "ReversiblePIIVault | None":
         """Restores a `ReversiblePIIVault` from an encrypted cross-worker session store."""
         target_store = store or default_pii_session_store
@@ -235,7 +241,12 @@ class ReversiblePIIVault:
         )
         if mapping is None:
             return None
-        return cls(initial_mapping=mapping)
+        style: Literal["vault", "legacy"] = token_style or (
+            "legacy"
+            if mapping and all(_LEGACY_TOK_PARSE_RE.match(k) for k in mapping)
+            else "vault"
+        )
+        return cls(initial_mapping=mapping, token_style=style)
 
 
 def _resolve_aes256_key(explicit_key: bytes | None, config_key_b64: str) -> bytes:
@@ -317,11 +328,21 @@ class EncryptedPIISessionStore:
                 redis_mod = importlib.import_module("redis")
                 self._redis_client = redis_mod.Redis.from_url(self._redis_url)
 
+    @staticmethod
+    def _session_aad(tenant_id: str, audit_session_id: str) -> bytes:
+        return (
+            f"{len(tenant_id)}:{tenant_id}:{len(audit_session_id)}:{audit_session_id}"
+        ).encode()
+
+    @staticmethod
+    def _redis_key(tenant_id: str, audit_session_id: str) -> str:
+        return f"lexgraph:pii:{len(tenant_id)}:{tenant_id}:{len(audit_session_id)}:{audit_session_id}"
+
     def _encrypt(
         self, tenant_id: str, audit_session_id: str, token_map: dict[str, str]
     ) -> str:
         nonce = AESGCM.generate_key(bit_length=128)[:12]
-        aad = f"{tenant_id}:{audit_session_id}".encode()
+        aad = self._session_aad(tenant_id, audit_session_id)
         plaintext = json.dumps(token_map, sort_keys=True, ensure_ascii=False).encode()
         ciphertext = AESGCM(self._key).encrypt(nonce, plaintext, aad)
         return base64.b64encode(nonce + ciphertext).decode("ascii")
@@ -334,7 +355,7 @@ class EncryptedPIISessionStore:
             if len(raw) < 28:
                 return None
             nonce, ciphertext = raw[:12], raw[12:]
-            aad = f"{tenant_id}:{audit_session_id}".encode()
+            aad = self._session_aad(tenant_id, audit_session_id)
             plaintext = AESGCM(self._key).decrypt(nonce, ciphertext, aad)
             parsed = json.loads(plaintext.decode("utf-8"))
             if isinstance(parsed, dict):
@@ -368,7 +389,7 @@ class EncryptedPIISessionStore:
                         (tenant_id, audit_session_id, payload_b64, expires_at),
                     )
             elif self.backend == "redis" and self._redis_client is not None:
-                redis_key = f"lexgraph:pii:{tenant_id}:{audit_session_id}"
+                redis_key = self._redis_key(tenant_id, audit_session_id)
                 self._redis_client.setex(redis_key, ttl, payload_b64.encode("ascii"))
             else:
                 self._mem[(tenant_id, audit_session_id)] = (payload_b64, expires_at)
@@ -394,6 +415,48 @@ class EncryptedPIISessionStore:
                         ttl_seconds=ttl_seconds,
                     )
                     return merged
+            if (
+                self.backend == "redis"
+                and self._redis_client is not None
+                and hasattr(self._redis_client, "pipeline")
+            ):
+                rkey = self._redis_key(tenant_id, audit_session_id)
+                ttl = max(
+                    1,
+                    int(ttl_seconds if ttl_seconds is not None else self._default_ttl),
+                )
+                try:
+                    watch_err_cls: type[BaseException] = importlib.import_module(
+                        "redis.exceptions"
+                    ).WatchError
+                except ImportError:
+                    watch_err_cls = RuntimeError
+                for attempt in range(8):
+                    with self._redis_client.pipeline() as pipe:  # type: ignore[attr-defined]
+                        pipe.watch(rkey)
+                        raw_val = pipe.get(rkey)
+                        existing_map: dict[str, str] = {}
+                        if raw_val is not None:
+                            s_val = (
+                                raw_val.decode("ascii")
+                                if isinstance(raw_val, (bytes, bytearray))
+                                else str(raw_val)
+                            )
+                            existing_map = (
+                                self._decrypt(tenant_id, audit_session_id, s_val) or {}
+                            )
+                        merged = dict(existing_map)
+                        merged.update(token_map)
+                        payload_b64 = self._encrypt(tenant_id, audit_session_id, merged)
+                        pipe.multi()
+                        pipe.setex(rkey, ttl, payload_b64.encode("ascii"))
+                        try:
+                            pipe.execute()
+                            return merged
+                        except watch_err_cls:
+                            if attempt == 7:
+                                raise
+                            time.sleep(0.0)
             existing = self.load_session(tenant_id, audit_session_id) or {}
             merged = dict(existing)
             merged.update(token_map)
@@ -432,7 +495,7 @@ class EncryptedPIISessionStore:
                 return self._decrypt(tenant_id, audit_session_id, payload_b64)
 
             if self.backend == "redis" and self._redis_client is not None:
-                redis_key = f"lexgraph:pii:{tenant_id}:{audit_session_id}"
+                redis_key = self._redis_key(tenant_id, audit_session_id)
                 raw_val = self._redis_client.get(redis_key)
                 if raw_val is None:
                     return None
@@ -461,7 +524,7 @@ class EncryptedPIISessionStore:
                         (tenant_id, audit_session_id),
                     )
             elif self.backend == "redis" and self._redis_client is not None:
-                redis_key = f"lexgraph:pii:{tenant_id}:{audit_session_id}"
+                redis_key = self._redis_key(tenant_id, audit_session_id)
                 self._redis_client.delete(redis_key)
             else:
                 self._mem.pop((tenant_id, audit_session_id), None)

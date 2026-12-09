@@ -37,9 +37,9 @@ def extract_hidden_style_ids(
                     pass
             col_el = font.find(f"{{{MAIN_NS}}}color")
             if col_el is not None:
-                rgb = (col_el.get("rgb") or "").strip()
+                rgb = (col_el.get("rgb") or "").strip().upper()
                 hex6 = rgb[-6:] if len(rgb) == 8 else rgb
-                if _is_near_white_hex(hex6):
+                if (len(rgb) == 8 and rgb.startswith("00")) or _is_near_white_hex(hex6):
                     bad_fonts[idx] = "NEAR_WHITE_TEXT"
 
     hidden_styles: set[int] = set()
@@ -102,7 +102,13 @@ def scan_shared_strings_and_comments(
         ):
             croot = parse_safe_xml(zf.read(pname), pname)
             for c_idx, elem in enumerate(croot.iter()):
-                txt = (elem.text or "").strip()
+                tag = elem.tag.rsplit("}", 1)[-1].lower()
+                if tag in {"text", "threadedcomment"}:
+                    txt = "".join(str(x) for x in elem.itertext()).strip()
+                elif elem.text and elem.text.strip():
+                    txt = elem.text.strip()
+                else:
+                    continue
                 if not txt:
                     continue
                 if inj := detect_formula_injection(txt):

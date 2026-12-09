@@ -51,6 +51,10 @@ class SQLiteObligationBackend:
     def create(self, record: ObligationLedgerRecord) -> ObligationLedgerRecord:
         with sqlite_write_tx(self._conn, self._lock):
             self._conn.execute(
+                "DELETE FROM obligation_events WHERE tenant_id = ? AND ledger_id = ?",
+                (record.tenant_id, record.ledger_id),
+            )
+            self._conn.execute(
                 """
                 INSERT INTO obligation_ledgers (
                     tenant_id, ledger_id, version, state_hash, chain_tip_hash, updated_at, payload_json

@@ -682,7 +682,7 @@ def test_hist55_ocr_pure_tokens_and_trigram_cosine_algebra(
     assert normalize_ocr_text(pure_alpha) == pure_alpha
     assert normalize_ocr_text("Sect10n 12B n0tification") == "Section 12B notification"
     assert abs(_char_trigram_cosine(s_a, s_b) - _char_trigram_cosine(s_b, s_a)) < 1e-12
-    assert 0.0 <= _char_trigram_cosine(s_a, s_b) <= 1.0 + 1e-12
+    assert 0.0 <= _char_trigram_cosine(s_a, s_b) <= 1.0
     if len(s_a) >= 3:
         assert abs(_char_trigram_cosine(s_a, s_a) - 1.0) < 1e-12
 
@@ -1031,3 +1031,59 @@ def test_hist69_deal_room_mixed_txt_xlsx_pii_token_parity(
     assert nric in sess.values() and email in sess.values()
     nric_tokens = [k for k, v in sess.items() if v == nric]
     assert len(nric_tokens) == 1
+
+
+def test_phase2_clause_cache_ttl_regime_and_alpha_rename_boundaries() -> None:
+    from lexgraph_lah.compliance.clause_cache import _normalize_clause_text
+    from lexgraph_lah.schemas.domain import (
+        AuthorityTier,
+        SourceSpan,
+        StatutoryNode,
+        StatutoryStatus,
+    )
+
+    assert (
+        _normalize_clause_text("[EMAIL_1] to [EMAIL_1]") == "[EMAIL_#1] to [EMAIL_#1]"
+    )
+    assert (
+        _normalize_clause_text("[EMAIL_1] to [EMAIL_2]") == "[EMAIL_#1] to [EMAIL_#2]"
+    )
+    c0 = ClauseASTCache(ttl_seconds=0)
+    c0.set("k", {"ok": True}, ttl_seconds=0)
+    assert c0.get("k") == {"ok": True}
+    with pytest.raises(ValueError):
+        ClauseASTCache(ttl_seconds=-1)
+    with pytest.raises(ValueError):
+        c0.set("k", {"ok": True}, ttl_seconds=-1)
+
+    empty_reg = StatutoryNode(
+        node_id="EMPTY-REG",
+        act_name="Test",
+        act_number="Act X",
+        section_code="s. 1",
+        text="Test empty regime node.",
+        source_spans=[
+            SourceSpan(
+                span_id="SP-ER", act_number="Act X", section_id="s. 1", text="Test"
+            )
+        ],
+        authority_tier=AuthorityTier.TIER_2_ACT_OF_PARLIAMENT,
+        valid_from=date(2024, 1, 1),
+        effective_from=date(2024, 1, 1),
+        status=StatutoryStatus.ACTIVE,
+        regime_code="",
+    )
+    act709 = empty_reg.model_copy(
+        update={"node_id": "ACT709-ONLY", "regime_code": "ACT_709"}
+    )
+    d_both = compute_statutory_graph_digest(
+        as_of_date=date(2026, 9, 15),
+        regimes=["ACT_709"],
+        active_nodes=[act709, empty_reg],
+    )
+    d_one = compute_statutory_graph_digest(
+        as_of_date=date(2026, 9, 15),
+        regimes=["ACT_709"],
+        active_nodes=[act709],
+    )
+    assert d_both == d_one

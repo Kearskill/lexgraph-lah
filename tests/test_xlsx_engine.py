@@ -7,6 +7,8 @@ import zipfile
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     ReversiblePIIVault,
@@ -374,9 +376,12 @@ def test_xlsx_boundary_10k_perkeso_and_front_loaded_interest() -> None:
 
 
 def test_mutation_killing_coords_and_remediate_branches() -> None:
-    # Exact range coordinates killing index off-by-one mutations
+    # Exact range coordinates killing index off-by-one and ceiling mutations
     assert expand_range_ref("B2:C3") == [(2, 2), (3, 2), (2, 3), (3, 3)]
     assert expand_range_ref("D4") == [(4, 4)]
+    assert len(expand_range_ref("A1:A100000")) == 100_000
+    with pytest.raises(ValueError):
+        expand_range_ref("A1:A100001")
 
     # Header & row remediation branches
     assert (

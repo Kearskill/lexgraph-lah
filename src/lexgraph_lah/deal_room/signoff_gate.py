@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from lexgraph_lah.deal_room.concession_margins import (
@@ -27,16 +28,24 @@ _AUTHORITY_ORDER: tuple[SignOffAuthority, ...] = (
     "GENERAL_COUNSEL_PLAYBOOK_EXCEPTION",
     "AUTO_APPROVE",
 )
-_AUTH_KEYWORDS: tuple[tuple[tuple[str, ...], SignOffAuthority], ...] = (
-    (("ACT_709", "PDPA", "709", "DPA"), "DPO_ACT_709"),
-    (("ACT_854", "NACSA", "CYBER-2026", "CYBERCRIMES"), "CISO_ACT_854"),
-    (("BNM", "ACT-758", "758", "BYOK"), "BNM_RMIT_RISK"),
-    (("ACT-777", "777", "EBOS", "NOMINEE"), "COMPANY_SECRETARY_ACT_777"),
+_VOL_MODS = frozenset({"PRE_COMMENCEMENT_ADVISORY", "VOLUNTARY_GUIDELINE"})
+_HARD_CLS = frozenset(
+    {"DIRECT_DEONTIC_REGRESSION", "CROSS_DOCUMENT_EVASION", "STALLED_UNRESOLVED"}
+)
+_AUTH_SPECS: tuple[tuple[str, SignOffAuthority], ...] = (
+    (r"\b(?:ACT[\s_-]*709|AKTA[\s_-]*709|PDPA|DPA)\b", "DPO_ACT_709"),
     (
-        ("694", "712", "599", "877", "378", "53", "872", "882"),
+        r"\b(?:ACT[\s_-]*854|AKTA[\s_-]*854|NACSA|CYBER-2026|CYBERCRIMES)\b",
+        "CISO_ACT_854",
+    ),
+    (r"\b(?:BNM|RMIT|ACT[\s_-]*758|AKTA[\s_-]*758|BYOK)\b", "BNM_RMIT_RISK"),
+    (r"\b(?:ACT[\s_-]*777|AKTA[\s_-]*777|EBOS|NOMINEE)\b", "COMPANY_SECRETARY_ACT_777"),
+    (
+        r"\b(?:ACT|AKTA)[\s_-]*(?:694|712|599|877|378|53|872|882)\b",
         "GENERAL_COUNSEL_PLAYBOOK_EXCEPTION",
     ),
 )
+_AUTH_PATTERNS = tuple((re.compile(p), auth) for p, auth in _AUTH_SPECS)
 
 
 class SignOffMatrixResolver:
@@ -62,14 +71,8 @@ class SignOffMatrixResolver:
 
         for d in deltas:
             blob = " ".join(d.breach_keys + d.statutory_node_ids + [d.summary]).upper()
-            mandatory = d.deontic_modality not in {
-                "PRE_COMMENCEMENT_ADVISORY",
-                "VOLUNTARY_GUIDELINE",
-            }
-            if d.classification in {
-                "DIRECT_DEONTIC_REGRESSION",
-                "CROSS_DOCUMENT_EVASION",
-            } or (d.classification == "STALLED_UNRESOLVED" and mandatory):
+            mandatory = d.deontic_modality not in _VOL_MODS
+            if d.classification in _HARD_CLS and mandatory:
                 _add(
                     "HARD_BLOCK_STATUTORY_FLOOR",
                     f"{d.doc_id}/{d.clause_id}: {d.classification}",
@@ -82,8 +85,8 @@ class SignOffMatrixResolver:
                     d.statutory_node_ids,
                 )
             if mandatory and d.classification != "CONVERGED_COMPLIANT":
-                for kws, auth in _AUTH_KEYWORDS:
-                    if any(k in blob for k in kws):
+                for pat, auth in _AUTH_PATTERNS:
+                    if pat.search(blob):
                         _add(auth, d.summary, d.statutory_node_ids)
 
         for ew in evasion_witnesses:

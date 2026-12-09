@@ -523,19 +523,20 @@ def build_precedence_dag(analyzed_docs: list[AnalyzedDealDoc]) -> PrecedenceDAG:
                 clause_ref="Guarantee",
             )
 
-    upstream_anchor = (
-        slas[0]
-        if slas
-        else (dpas[0] if dpas else (msas[0] if msas else analyzed_docs[0]))
-    )
-    for sub in subprocs:
-        _add_edge(
-            upstream_anchor,
-            sub,
-            "FLOWS_DOWN_TO",
-            f"{upstream_anchor.doc_id} incident, transfer & audit duties flow down to {sub.doc_id}",
-            clause_ref=upstream_anchor.role,
+    if analyzed_docs:
+        upstream_anchor = (
+            slas[0]
+            if slas
+            else (dpas[0] if dpas else (msas[0] if msas else analyzed_docs[0]))
         )
+        for sub in subprocs:
+            _add_edge(
+                upstream_anchor,
+                sub,
+                "FLOWS_DOWN_TO",
+                f"{upstream_anchor.doc_id} incident, transfer & audit duties flow down to {sub.doc_id}",
+                clause_ref=upstream_anchor.role,
+            )
 
     # 4. Topological precedence ordering (AMENDMENT -> MSA -> DPA -> SLA -> SOW -> GUARANTEE -> SUBPROC)
     order = _compute_topological_order(analyzed_docs, edges)

@@ -14,6 +14,7 @@ import functools
 import hashlib
 import math
 import re
+import threading
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from datetime import date
@@ -865,12 +866,6 @@ def normalize_ocr_text(text: str) -> str:
     # Fix mixed alpha-digit OCR confusions (preserve pure numbers and pure words)
     def _fix_word(match: re.Match[str]) -> str:
         w = match.group(0)
-        alpha_count = sum(1 for c in w if c.isalpha())
-        if alpha_count >= 2:
-            fixed = w.replace("0", "o").replace("1", "l")
-            if fixed.lower() in _OCR_ALPHA_WORDS:
-                fixed = w.replace("0", "o").replace("1", "i")
-            return fixed
         if _ONLY_OCR_NUM_RE.fullmatch(w):
             return (
                 w.replace("O", "0")
@@ -878,6 +873,17 @@ def normalize_ocr_text(text: str) -> str:
                 .replace("I", "1")
                 .replace("l", "1")
             )
+        if re.fullmatch(r"[A-Za-z]+\d+", w):
+            cand = w.replace("0", "o").replace("1", "i")
+            if cand.lower() in _OCR_ALPHA_WORDS:
+                return cand
+            return w
+        alpha_count = sum(1 for c in w if c.isalpha())
+        if alpha_count >= 2:
+            fixed = w.replace("0", "o").replace("1", "l")
+            if fixed.lower() in _OCR_ALPHA_WORDS:
+                fixed = w.replace("0", "o").replace("1", "i")
+            return fixed
         return w
 
     cleaned = _MIXED_ALPHA_DIGIT_RE.sub(_fix_word, cleaned)
@@ -1250,15 +1256,18 @@ def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     if not a or not b or len(a) != len(b):
         return 0.0
     dot = sum(x * y for x, y in zip(a, b, strict=False))
+    if not math.isfinite(dot):
+        return 0.0
     return max(0.0, min(1.0, dot))
 
 
 # Content-addressed immutable statutory caches (zero tenant/contract state)
+_BM25_CACHE_LOCK = threading.RLock()
 _NODE_BM25_FIELDS_CACHE: dict[
     tuple[str, str, str, str, str, str, tuple[tuple[str, str, str, str], ...]],
     tuple[dict[str, Counter[str]], dict[str, int], frozenset[str]],
 ] = {}
-_BM25_SNAPSHOT_CACHE: dict[tuple[tuple[str, str, str], ...], BM25FIndex] = {}
+_BM25_SNAPSHOT_CACHE: dict[tuple[tuple[Any, ...], ...], BM25FIndex] = {}
 _SHARED_SUBWORD_VEC_CACHE: dict[
     tuple[str, int, str, str, str, str, str, tuple[tuple[str, str, str, str], ...]],
     tuple[float, ...],
@@ -1594,7 +1603,15 @@ class HybridStatutoryRetriever:
         if enable_temporal_filter:
             if candidate_nodes is not None:
                 valid_nodes = filter_by_territorial_scope(
-                    [n for n in candidate_nodes if n.is_active_on(eff_date)],
+                    [
+                        n
+                        for n in candidate_nodes
+                        if (
+                            active_store._is_node_valid_on(n, eff_date)
+                            if hasattr(active_store, "_is_node_valid_on")
+                            else n.is_active_on(eff_date)
+                        )
+                    ],
                     territorial_scope,
                 )
             else:
@@ -1626,11 +1643,10 @@ class HybridStatutoryRetriever:
 
         if regimes:
             norm_regs = {r.strip().upper() for r in regimes if r.strip()}
-            regime_filtered = [
-                n for n in valid_nodes if n.regime_code.upper() in norm_regs
-            ]
-            if regime_filtered:
-                valid_nodes = regime_filtered
+            if norm_regs:
+                valid_nodes = [
+                    n for n in valid_nodes if n.regime_code.upper() in norm_regs
+                ]
 
         if not valid_nodes:
             return RetrievalExplainResponse(
@@ -1657,23 +1673,37 @@ class HybridStatutoryRetriever:
         raw_nodes = getattr(active_store, "_nodes", None)
         node_lookup = raw_nodes if isinstance(raw_nodes, dict) else active_store.nodes
         snap_key = tuple(
-            (
-                n.node_id,
-                n.content_hash,
+            sorted(
                 (
-                    node_lookup[n.translation_node_id].content_hash
-                    if n.translation_node_id and n.translation_node_id in node_lookup
-                    else ""
-                ),
+                    n.node_id,
+                    n.version,
+                    n.content_hash,
+                    n.act_name,
+                    n.act_number,
+                    n.section_code,
+                    n.language,
+                    _constraint_sig(n),
+                    (
+                        node_lookup[n.translation_node_id].content_hash
+                        if n.translation_node_id
+                        and n.translation_node_id in node_lookup
+                        else ""
+                    ),
+                )
+                for n in valid_nodes
             )
-            for n in valid_nodes
         )
-        bm25_index = _BM25_SNAPSHOT_CACHE.get(snap_key)
+        with _BM25_CACHE_LOCK:
+            bm25_index = _BM25_SNAPSHOT_CACHE.get(snap_key)
         if bm25_index is None:
-            bm25_index = BM25FIndex(valid_nodes, node_lookup=node_lookup)
-            if len(_BM25_SNAPSHOT_CACHE) >= 64:
-                _BM25_SNAPSHOT_CACHE.pop(next(iter(_BM25_SNAPSHOT_CACHE)))
-            _BM25_SNAPSHOT_CACHE[snap_key] = bm25_index
+            built_index = BM25FIndex(valid_nodes, node_lookup=node_lookup)
+            with _BM25_CACHE_LOCK:
+                bm25_index = _BM25_SNAPSHOT_CACHE.get(snap_key)
+                if bm25_index is None:
+                    if len(_BM25_SNAPSHOT_CACHE) >= 64:
+                        _BM25_SNAPSHOT_CACHE.pop(next(iter(_BM25_SNAPSHOT_CACHE)))
+                    _BM25_SNAPSHOT_CACHE[snap_key] = built_index
+                    bm25_index = built_index
         if enable_rrf_dense:
             self._warm_node_vectors(valid_nodes, node_lookup=node_lookup)
             query_concepts = set(_detect_concept_clusters(query))

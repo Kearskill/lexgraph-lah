@@ -47,7 +47,7 @@ def parse_liability_cap(
     canon = canonicalize_legal_text(raw_text)
     tcv = max(Decimal("0.00"), total_contract_value_myr)
     monthly = (
-        monthly_fee_myr
+        max(Decimal("0.00"), monthly_fee_myr)
         if monthly_fee_myr is not None
         else (
             tcv / Decimal(max(1, contract_term_months))
@@ -122,7 +122,7 @@ def parse_liability_cap(
         elif m_mult := re.search(
             r"\b(\d+(?:\.\d+)?)\s*(?:x|times)\b", sc_text, re.IGNORECASE
         ):
-            base = resolved_myr or tcv
+            base = resolved_myr if resolved_myr is not None else tcv
             if base > Decimal(0):
                 supercap_myr = quantize_myr(base * Decimal(m_mult.group(1)))
 

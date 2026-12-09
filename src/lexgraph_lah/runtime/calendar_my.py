@@ -41,6 +41,11 @@ def to_myt(dt: datetime) -> datetime:
 
 
 def _add_years(d: date, years: int) -> date:
+    """Adds whole calendar years preserving valid end-of-month dates.
+
+    pre: 1 <= d.year + years <= 9999 and years >= 0
+    post: _.year == d.year + years and _.month == d.month
+    """
     target_year = d.year + years
     max_day = calendar.monthrange(target_year, d.month)[1]
     return date(target_year, d.month, min(d.day, max_day))
@@ -60,9 +65,11 @@ def compute_statutory_deadline(
       - Hour-denominated clocks (`1h`, `6h`, `72h`) run continuously in wall-clock MYT hours.
       - Day/year periods exclude trigger day and roll past weekly rest days & gazetted holidays.
     """
+    if amount < 0:
+        raise ValueError("Statutory deadline amount must be non-negative.")
     trig = to_myt(trigger_dt)
     canon_terr = normalize_territory(territory)
-    rest_days, wmode = weekly_rest_days(canon_terr, trig.date(), weekend_override)
+    _rest_days, wmode = weekly_rest_days(canon_terr, trig.date(), weekend_override)
 
     if unit == "hours":
         due_hr = trig + timedelta(hours=amount)
@@ -91,15 +98,21 @@ def compute_statutory_deadline(
 
     eff_date = raw_date
     reasons: list[str] = []
-    while eff_date.weekday() in rest_days or eff_date in holiday_map:
+    while True:
+        cur_rest_days, cur_wmode = weekly_rest_days(
+            canon_terr, eff_date, weekend_override
+        )
+        if eff_date.weekday() not in cur_rest_days and eff_date not in holiday_map:
+            break
         r_bits: list[str] = []
-        if eff_date.weekday() in rest_days:
-            r_bits.append(f"Weekly rest ({wmode})")
+        if eff_date.weekday() in cur_rest_days:
+            r_bits.append(f"Weekly rest ({cur_wmode})")
         if eff_date in holiday_map:
             r_bits.append(holiday_map[eff_date])
         reasons.append(f"{eff_date.isoformat()}: {', '.join(r_bits)}")
         eff_date += timedelta(days=1)
 
+    _, eff_wmode = weekly_rest_days(canon_terr, eff_date, weekend_override)
     eff_due = datetime(
         eff_date.year, eff_date.month, eff_date.day, 23, 59, 59, tzinfo=MYT_TZ
     )
@@ -109,7 +122,7 @@ def compute_statutory_deadline(
         raw_due_at=raw_due,
         effective_due_at=eff_due,
         territory=canon_terr,
-        weekend_mode=wmode,  # type: ignore[arg-type]
+        weekend_mode=eff_wmode,  # type: ignore[arg-type]
         rolled_over=roll_days > 0,
         rollover_days=roll_days,
         rollover_reasons=reasons,

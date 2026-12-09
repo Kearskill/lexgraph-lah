@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import posixpath
 import zipfile
 
 from lexgraph_lah.schemas.domain import RiskSeverity
@@ -37,6 +38,7 @@ def _resolve_sheet_targets(
             tgt = rel.get("Target", "").lstrip("/")
             if tgt and not tgt.startswith("xl/"):
                 tgt = f"xl/{tgt}"
+            tgt = posixpath.normpath(tgt) if tgt else ""
             if rid and tgt:
                 rid_to_target[rid] = tgt
     out: list[tuple[str, str, str]] = []

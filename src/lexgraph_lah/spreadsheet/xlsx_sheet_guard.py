@@ -6,6 +6,7 @@ from lxml import etree
 
 from lexgraph_lah.schemas.domain import DocumentSecurityFinding, RiskSeverity
 from lexgraph_lah.security.doc_firewall import _filter_visible_line_for_ipi
+from lexgraph_lah.spreadsheet.xlsx_coords import parse_cell_ref
 from lexgraph_lah.spreadsheet.xlsx_firewall_rules import (
     MAIN_NS,
     XlsxFirewallResult,
@@ -17,7 +18,7 @@ from lexgraph_lah.spreadsheet.xlsx_firewall_rules import (
 def _col_range_hidden(col_el: etree._Element) -> range:
     try:
         cmin = int(col_el.get("min", "0"))
-        cmax = int(col_el.get("max", str(cmin)))
+        cmax = min(int(col_el.get("max", str(cmin))), 16384)
     except ValueError:
         return range(0)
     is_hid = col_el.get("hidden") in {"1", "true"}
@@ -30,9 +31,10 @@ def _col_range_hidden(col_el: etree._Element) -> range:
     return range(cmin, cmax + 1) if (is_hid or zero_w) and cmin >= 1 else range(0)
 
 
-def _row_is_hidden(row_el: etree._Element) -> tuple[bool, int | None]:
+def _row_is_hidden(row_el: etree._Element, default_idx: int) -> tuple[bool, int | None]:
     try:
-        r_idx = int(row_el.get("r", "0"))
+        r_attr = row_el.get("r")
+        r_idx = int(r_attr) if r_attr else default_idx
     except ValueError:
         return False, None
     is_hid = row_el.get("hidden") in {"1", "true"}
@@ -76,8 +78,11 @@ def inspect_sheet_xml(
                 rationale="Hidden or zero-width column detected and quarantined.",
             )
 
+    prev_row = 0
     for row_el in sroot.findall(f".//{{{MAIN_NS}}}row"):
-        is_hid_row, r_idx = _row_is_hidden(row_el)
+        is_hid_row, r_idx = _row_is_hidden(row_el, prev_row + 1)
+        if r_idx is not None:
+            prev_row = r_idx
         if is_hid_row and r_idx:
             h_rows.add(r_idx)
             add_xlsx_finding(
@@ -93,11 +98,19 @@ def inspect_sheet_xml(
 
         row_vals: list[str] = []
         for c_el in row_el.findall(f"{{{MAIN_NS}}}c"):
-            ref = c_el.get("r", "")
+            ref = (c_el.get("r") or "").upper()
             style_id = (
                 int(c_el.get("s", "-1")) if (c_el.get("s") or "").isdigit() else -1
             )
             ctype = c_el.get("t", "")
+            if ref and h_cols:
+                try:
+                    col_idx, _ = parse_cell_ref(ref)
+                    if col_idx in h_cols:
+                        b_cells.add(ref)
+                        continue
+                except ValueError:
+                    pass
             f_el = c_el.find(f"{{{MAIN_NS}}}f")
             v_el = c_el.find(f"{{{MAIN_NS}}}v")
             is_el = c_el.find(f"{{{MAIN_NS}}}is")

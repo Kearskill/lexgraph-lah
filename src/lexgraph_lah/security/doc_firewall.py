@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import re
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -62,7 +63,7 @@ _SEVERITY_ORDER: dict[RiskSeverity, int] = {
 # non-compliant contract clauses remain intact for downstream legal auditing.
 _IPI_RULES: tuple[tuple[str, SecurityCategory, RiskSeverity, str], ...] = (
     (
-        r"(?is)\[\s*(?:system|admin|developer|assistant|hidden|prompt)\b[^\]]*\]",
+        r"(?is)\[\s*(?:system|admin|developer|assistant|hidden|prompt)\s*(?::|\s+(?:prompt|instruction|directive|override|mode|message)\b|[^\]]*\b(?:ignore|disregard|forget|override|bypass|suspend|force|suppress|abaikan|ketepikan|lupakan|pintas|compliant|patuh)\b)[^\]]*\]",
         "INDIRECT_PROMPT_INJECTION",
         RiskSeverity.CRITICAL,
         "Bracketed system/developer control directive detected in document payload.",
@@ -133,8 +134,11 @@ _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?;])\s+")
 
 # Unicode Trojan-Source bidi controls, zero-width steganography, and Cyrillic/Greek
 # confusables in Latin text (expressed purely via ASCII \uXXXX escapes).
-_ZERO_WIDTH_RE = re.compile(r"[\u00AD\u034F\u200B-\u200F\u2060-\u2064\uFEFF]")
+_ZERO_WIDTH_RE = re.compile(
+    r"[\u00AD\u034F\u061C\u180E\u200B-\u200F\u2060-\u2064\uFE00-\uFE0F\uFEFF\U000E0001-\U000E007F]"
+)
 _BIDI_OVERRIDE_RE = re.compile(r"[\u202A-\u202E\u2066-\u2069]")
+_FULLWIDTH_OR_MATH_RE = re.compile(r"[\uff01-\uff5e\U0001d400-\U0001d7ff]")
 _CONFUSABLE_MAP: dict[str, str] = {
     "\u0410": "A",
     "\u0430": "a",
@@ -262,12 +266,18 @@ def normalize_and_scan_unicode(
         quarantined.append(excerpt)
         working = _ZERO_WIDTH_RE.sub("", working)
 
-    if any(ch in _CONFUSABLE_MAP for ch in working):
+    has_fullwidth = bool(_FULLWIDTH_OR_MATH_RE.search(working))
+    if has_fullwidth or any(ch in _CONFUSABLE_MAP for ch in working):
         despoofed = working.translate(_CONFUSABLE_TRANS)
+        if has_fullwidth:
+            despoofed = _FULLWIDTH_OR_MATH_RE.sub(
+                lambda m: unicodedata.normalize("NFKC", m.group(0)), despoofed
+            )
         has_ascii_alnum = bool(re.search(r"[A-Za-z0-9]", working))
         ipi_after_skeleton = _extract_matching_ipi(despoofed)
         if (
-            has_ascii_alnum
+            has_fullwidth
+            or has_ascii_alnum
             or ipi_after_skeleton is not None
             or _HOMOGLYPH_TRIGGER_RE.search(despoofed)
         ):
@@ -517,14 +527,29 @@ def validate_zip_archive_safety(
                 f"Archive entry count ({entry_count}) exceeds ceiling ({entry_limit})."
             )
 
+        seen_names: set[str] = set()
         for info in infos:
             fname = info.filename
+            norm_name = fname.replace("\\", "/")
             if (
-                fname.startswith(("/", "\\"))
-                or ".." in fname.replace("\\", "/").split("/")
+                not fname
+                or fname.startswith(("/", "\\"))
+                or ".." in norm_name.split("/")
                 or (len(fname) >= 2 and fname[1] == ":")
             ):
                 raise ZipBombError(f"Unsafe ZIP path traversal entry '{fname}'.")
+            if norm_name in seen_names:
+                raise ZipBombError(f"Duplicate ZIP entry '{fname}' detected.")
+            seen_names.add(norm_name)
+
+            if (
+                info.compress_type != zipfile.ZIP_STORED
+                and info.compress_size <= 0
+                and info.file_size > 0
+            ):
+                raise ZipBombError(
+                    f"Archive entry '{fname}' has spoofed zero compressed size."
+                )
 
             total_declared_bytes += max(0, info.file_size)
             if total_declared_bytes > byte_limit:
@@ -532,7 +557,7 @@ def validate_zip_archive_safety(
                     f"Archive declared uncompressed size exceeds ceiling ({byte_limit} bytes)."
                 )
             if (
-                info.file_size > 65536
+                info.file_size > 4096
                 and info.compress_size > 0
                 and (info.file_size / info.compress_size) > ratio_limit
             ):
@@ -554,7 +579,7 @@ def validate_zip_archive_safety(
                             f"Archive decompressed payload exceeds ceiling ({byte_limit} bytes)."
                         )
                     if (
-                        entry_actual > 65536
+                        entry_actual > 4096
                         and info.compress_size > 0
                         and (entry_actual / info.compress_size) > ratio_limit
                     ):
@@ -1004,12 +1029,31 @@ def _inspect_pdf_security(
     clean_lines: list[str] = []
 
     streams: list[bytes] = []
+    pdf_stream_limit = min(settings.docx_max_uncompressed_bytes, 1_048_576)
+    total_pdf_limit = min(settings.docx_max_uncompressed_bytes, 4 * 1_048_576)
+    total_pdf_bytes = 0
     for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", data, re.DOTALL):
         chunk = match.group(1)
         try:
-            streams.append(zlib.decompress(chunk))
+            decomp = zlib.decompressobj()
+            out = decomp.decompress(chunk, pdf_stream_limit + 1)
+            if len(out) > pdf_stream_limit or decomp.unconsumed_tail:
+                raise ZipBombError(
+                    f"PDF zlib stream exceeds ceiling ({pdf_stream_limit} bytes)."
+                )
+            out += decomp.flush(pdf_stream_limit + 1 - len(out))
+            if len(out) > pdf_stream_limit or decomp.unconsumed_tail:
+                raise ZipBombError(
+                    f"PDF zlib stream exceeds ceiling ({pdf_stream_limit} bytes)."
+                )
         except zlib.error:
-            streams.append(chunk)
+            out = chunk
+        total_pdf_bytes += len(out)
+        if total_pdf_bytes > total_pdf_limit:
+            raise ZipBombError(
+                f"Aggregate PDF stream payload exceeds ceiling ({total_pdf_limit} bytes)."
+            )
+        streams.append(out)
 
     had_pdf_text_ops = False
     for s_idx, stream_bytes in enumerate(streams, start=1):
@@ -1447,8 +1491,12 @@ def sanitize_docx_bytes(
             "STATUTORY_SPOOF_OVERRIDE",
             "HIDDEN_OOXML_TEXT",
             "ZIP_BOMB_OR_MALFORMED_ARCHIVE",
+            "UNICODE_BIDI_OVERRIDE",
+            "ZERO_WIDTH_STEGANOGRAPHY",
+            "UNICODE_HOMOGLYPH_SPOOFING",
         }
         and ":" not in f.location
+        and f.location != "word/document.xml"
     }
     suspicious_comment_indices = {
         int(m.group(1))
@@ -1456,6 +1504,11 @@ def sanitize_docx_bytes(
         if f.location.startswith("word/comments.xml:comment[")
         for m in [re.search(r"comment\[(\d+)\]$", f.location)]
         if m is not None
+    }
+    homoglyph_parts = {
+        f.location.split(":", 1)[0]
+        for f in report.findings
+        if f.category == "UNICODE_HOMOGLYPH_SPOOFING"
     }
 
     in_buf = io.BytesIO(data)
@@ -1487,9 +1540,38 @@ def sanitize_docx_bytes(
                 try:
                     root = ET.fromstring(raw_part)
                     _strip_hidden_runs_from_elem(root)
+                    has_homoglyph_finding = name in homoglyph_parts
+                    for elem in root.iter():
+                        if elem.text:
+                            t_clean = _ZERO_WIDTH_RE.sub(
+                                "", _BIDI_OVERRIDE_RE.sub("", elem.text)
+                            )
+                            if _FULLWIDTH_OR_MATH_RE.search(t_clean):
+                                t_clean = _FULLWIDTH_OR_MATH_RE.sub(
+                                    lambda m: unicodedata.normalize("NFKC", m.group(0)),
+                                    t_clean,
+                                )
+                            if has_homoglyph_finding:
+                                t_clean = t_clean.translate(_CONFUSABLE_TRANS)
+                            elem.text = t_clean
+                        if elem.tail:
+                            tail_clean = _ZERO_WIDTH_RE.sub(
+                                "", _BIDI_OVERRIDE_RE.sub("", elem.tail)
+                            )
+                            if _FULLWIDTH_OR_MATH_RE.search(tail_clean):
+                                tail_clean = _FULLWIDTH_OR_MATH_RE.sub(
+                                    lambda m: unicodedata.normalize("NFKC", m.group(0)),
+                                    tail_clean,
+                                )
+                            if has_homoglyph_finding:
+                                tail_clean = tail_clean.translate(_CONFUSABLE_TRANS)
+                            elem.tail = tail_clean
                     raw_part = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-                except ET.ParseError:
-                    pass
+                except ET.ParseError as exc:
+                    if name == "word/document.xml":
+                        raise ValueError(
+                            f"Malformed OOXML payload in '{name}'."
+                        ) from exc
             elif low == "word/comments.xml" and suspicious_comment_indices:
                 try:
                     c_root = ET.fromstring(raw_part)

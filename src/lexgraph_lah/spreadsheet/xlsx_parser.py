@@ -77,7 +77,8 @@ def _coerce_scalar(raw: str | None, ctype: str) -> Decimal | str | bool | None:
     if not txt:
         return None
     try:
-        return Decimal(txt)
+        dec = Decimal(txt)
+        return dec if dec.is_finite() else raw
     except InvalidOperation:
         return raw
 
@@ -116,7 +117,13 @@ def parse_xlsx_workbook(
             h_cols = fw.hidden_cols.get(sheet_name, set())
             b_cells = fw.blocked_cells.get(sheet_name, set())
 
+            prev_r = 0
             for row_el in sroot.findall(f".//{{{MAIN_NS}}}row"):
+                r_raw = row_el.get("r")
+                cur_r = int(r_raw) if (r_raw and r_raw.isdigit()) else prev_r + 1
+                prev_r = cur_r
+                if cur_r in h_rows:
+                    continue
                 for c_el in row_el.findall(f"{{{MAIN_NS}}}c"):
                     ref = (c_el.get("r") or "").upper()
                     if not ref or ref in b_cells:

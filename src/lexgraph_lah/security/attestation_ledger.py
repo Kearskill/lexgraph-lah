@@ -14,6 +14,7 @@ import base64
 import hashlib
 import importlib
 import json
+import math
 import sqlite3
 import threading
 import time
@@ -166,6 +167,13 @@ def compute_manifest_sha256(manifest: ComplianceAttestationManifest) -> str:
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()
 
 
+def _canon_float(val: float) -> float:
+    f = float(val)
+    if not math.isfinite(f):
+        raise ValueError(f"Attestation float must be finite, got {val!r}")
+    return 0.0 if f == 0.0 else f
+
+
 def compute_chain_hash(
     *,
     seq: int,
@@ -200,8 +208,8 @@ def compute_chain_hash(
             "territorial_scope": territorial_scope,
             "is_verified_grounded": is_verified_grounded,
             "retry_count": retry_count,
-            "estimated_cost_usd": float(estimated_cost_usd),
-            "estimated_cost_myr": float(estimated_cost_myr),
+            "estimated_cost_usd": _canon_float(estimated_cost_usd),
+            "estimated_cost_myr": _canon_float(estimated_cost_myr),
             "total_tokens": total_tokens,
             "model_used": model_used,
             "citation_span_ids": citation_span_ids,
@@ -639,9 +647,8 @@ class AttestationLedger:
         Idempotent if an identical manifest_id + manifest_sha256 already exists;
         raises ValueError if manifest_id collides with a different digest.
         """
-        computed_manifest_sha = manifest.manifest_sha256 or compute_manifest_sha256(
-            manifest
-        )
+        computed_manifest_sha = compute_manifest_sha256(manifest)
+        manifest.manifest_sha256 = computed_manifest_sha
         manifest_id = (
             manifest.manifest_id.strip()
             if manifest.manifest_id
@@ -967,13 +974,33 @@ class AttestationLedger:
 
         if manifest is not None:
             submitted_recomputed = compute_manifest_sha256(manifest)
-            if manifest.manifest_sha256 and (
-                manifest.manifest_sha256 != submitted_recomputed
-                or manifest.manifest_sha256 != target_record.manifest_sha256
+            if submitted_recomputed != target_record.manifest_sha256 or (
+                manifest.manifest_sha256
+                and manifest.manifest_sha256 != submitted_recomputed
             ):
                 target_manifest_sha_valid = False
                 tamper_reasons.append(
-                    "Submitted manifest_sha256 does not match canonical digest or ledger record."
+                    "Submitted manifest content or manifest_sha256 does not match ledger record."
+                )
+            if (
+                manifest.document_id != target_record.document_id
+                or manifest.total_tokens != target_record.total_tokens
+                or manifest.retry_count != target_record.retry_count
+                or manifest.model_used != target_record.model_used
+                or abs(
+                    float(manifest.estimated_cost_usd)
+                    - float(target_record.estimated_cost_usd)
+                )
+                > 1e-12
+                or abs(
+                    float(manifest.estimated_cost_myr)
+                    - float(target_record.estimated_cost_myr)
+                )
+                > 1e-12
+            ):
+                target_manifest_sha_valid = False
+                tamper_reasons.append(
+                    "Submitted manifest identity or FinOps fields differ from attested record."
                 )
             if manifest.input_doc_sha256 != target_record.input_doc_sha256:
                 digest_matches = False
