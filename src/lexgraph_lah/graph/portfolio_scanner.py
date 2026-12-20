@@ -1,17 +1,8 @@
-"""
-Zero-token Portfolio Gazette Blast-Radius Engine (`scan_portfolio_blast_radius` & Async Jobs).
-
-Evaluates synchronous batches of up to 50 contracts OR asynchronous bounded-concurrency
-enterprise jobs of 500–2,000+ contracts (including `.zip` archives of `.docx`/`.pdf`/`.txt`)
-across bi-temporal statutory/P.U. gazette windows (`from_date` -> `to_date`), ranking
-exposure by severity, newly broken clauses, strictest territorial deontic bounds, and
-PII-safe delta remediation summaries.
-"""
+"""Zero-token Portfolio Gazette Blast-Radius Engine & lease-based async job queue."""
 
 from __future__ import annotations
 
 import hashlib
-import importlib
 import io
 import json
 import threading
@@ -25,14 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 
-from lexgraph_lah.compliance.clause_cache import (
-    ClauseASTCache,
-    compute_clause_ast_digest,
-    compute_regime_set_hash,
-    compute_statutory_graph_digest,
-    default_clause_cache,
-    record_cache_otel_event,
-)
+from lexgraph_lah.compliance import clause_cache as _cc
 from lexgraph_lah.config import settings
 from lexgraph_lah.graph.deontic_solver import normalize_regimes
 from lexgraph_lah.graph.diff_engine import (
@@ -44,20 +28,7 @@ from lexgraph_lah.ingestion.contract_ast import (
     extract_contract_paragraphs,
 )
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
-from lexgraph_lah.schemas.domain import (
-    DEFAULT_LEGAL_DISCLAIMER,
-    ContractDeltaAuditRequest,
-    OutputPersona,
-    PortfolioAsyncJobRequest,
-    PortfolioBlastRadiusRequest,
-    PortfolioBlastRadiusResponse,
-    PortfolioContractImpact,
-    PortfolioContractInput,
-    PortfolioJobStatusResponse,
-    RiskSeverity,
-    TerritorialScope,
-    WebhookDeliveryStatus,
-)
+from lexgraph_lah.schemas import domain as _d
 from lexgraph_lah.security.attestation_ledger import (
     AttestationSigner,
     default_attestation_ledger,
@@ -71,415 +42,320 @@ from lexgraph_lah.security.webhooks import (
     deliver_signed_webhook,
     validate_webhook_url_ssrf,
 )
-from lexgraph_lah.sqlite_utils import connect_sqlite_wal, sqlite_write_tx
+from lexgraph_lah.storage.sql import SQLAdapter, SQLModelBackend
 from lexgraph_lah.telemetry.cost_tracker import compute_telemetry_summary
 from lexgraph_lah.telemetry.tracer import emit_otel_attributes, measure_latency_ms
 
 if TYPE_CHECKING:
     from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 
-_RISK_SCORE_WEIGHT: dict[RiskSeverity, float] = {
-    RiskSeverity.LOW: 0.0,
-    RiskSeverity.MEDIUM: 15.0,
-    RiskSeverity.HIGH: 30.0,
-    RiskSeverity.CRITICAL: 45.0,
+_RISK_W = {
+    _d.RiskSeverity.LOW: 0.0,
+    _d.RiskSeverity.MEDIUM: 15.0,
+    _d.RiskSeverity.HIGH: 30.0,
+    _d.RiskSeverity.CRITICAL: 45.0,
 }
+_CkptVal = tuple[_d.PortfolioContractImpact, list[str], list[str], bool]
+_WKey = tuple[tuple[str, ...] | None, _d.TerritorialScope]
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _parse_dt(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    dt = datetime.fromisoformat(raw)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
 def _window_cache_key(
-    contract: PortfolioContractInput,
-    default_regimes: list[str] | None,
-    default_territorial_scope: TerritorialScope,
-) -> tuple[tuple[str, ...] | None, TerritorialScope, list[str] | None]:
-    eff_scope = contract.territorial_scope or default_territorial_scope
-    raw_regimes = contract.regimes if contract.regimes is not None else default_regimes
-    eff_regimes = normalize_regimes(raw_regimes) if raw_regimes else None
-    reg_key = tuple(eff_regimes) if eff_regimes else None
-    return reg_key, eff_scope, eff_regimes
+    c: _d.PortfolioContractInput,
+    def_regs: list[str] | None,
+    def_sc: _d.TerritorialScope,
+) -> tuple[tuple[str, ...] | None, _d.TerritorialScope, list[str] | None]:
+    raw = c.regimes if c.regimes is not None else def_regs
+    er = normalize_regimes(raw) if raw else None
+    return (tuple(er) if er else None), (c.territorial_scope or def_sc), er
 
 
 def _build_window_cache(
     *,
-    contracts: list[PortfolioContractInput],
+    contracts: list[_d.PortfolioContractInput],
     from_date: date,
     to_date: date,
     default_regimes: list[str] | None,
-    default_territorial_scope: TerritorialScope,
+    default_territorial_scope: _d.TerritorialScope,
     store: TemporalGraphStore,
-) -> dict[tuple[tuple[str, ...] | None, TerritorialScope], dict[str, Any]]:
-    cache: dict[tuple[tuple[str, ...] | None, TerritorialScope], dict[str, Any]] = {}
-    for contract in contracts:
-        reg_key, eff_scope, eff_regimes = _window_cache_key(
-            contract, default_regimes, default_territorial_scope
-        )
-        key = (reg_key, eff_scope)
-        if key not in cache:
+) -> dict[_WKey, dict[str, Any]]:
+    cache: dict[_WKey, dict[str, Any]] = {}
+    for c in contracts:
+        rk, sc, regs = _window_cache_key(c, default_regimes, default_territorial_scope)
+        if (rk, sc) not in cache:
             win = compute_statutory_window_context(
                 from_date=from_date,
                 to_date=to_date,
-                regimes=eff_regimes,
-                territorial_scope=eff_scope,
+                regimes=regs,
+                territorial_scope=sc,
                 store=store,
             )
-            win["regime_set_hash"] = compute_regime_set_hash(eff_regimes)
-            win["statutory_graph_digest"] = compute_statutory_graph_digest(
+            win["regime_set_hash"] = _cc.compute_regime_set_hash(regs)
+            win["statutory_graph_digest"] = _cc.compute_statutory_graph_digest(
                 store,
                 as_of_date=to_date,
-                territorial_scope=eff_scope,
-                regimes=eff_regimes,
+                territorial_scope=sc,
+                regimes=regs,
                 active_nodes=win.get("active_nodes_to"),
             )
-            cache[key] = win
+            cache[(rk, sc)] = win
     return cache
 
 
-def _rehydrate_cached_impact(
-    *,
-    cached_entry: dict[str, Any],
-    contract: PortfolioContractInput,
-    clean_text: str,
-) -> tuple[PortfolioContractImpact, set[str], set[str]]:
-    raw_impact = dict(cached_entry["impact"])
-    cur_pii = scrub_malaysian_pii(clean_text)
-    rem_pract_tail = str(cached_entry.get("rem_pract_tail") or "")
-    rem_rakyat_tail = str(cached_entry.get("rem_rakyat_tail") or "")
-    raw_impact["document_id"] = contract.document_id
-    raw_impact["title"] = contract.title
-    raw_impact["pii_scrub"] = cur_pii.model_dump(mode="json")
-    if rem_pract_tail:
-        raw_impact["remediation_summary_practitioner"] = (
-            f"[{contract.document_id}] {rem_pract_tail}"
+def _rehydrate_impact(
+    entry: dict[str, Any], c: _d.PortfolioContractInput, clean_txt: str
+) -> tuple[_d.PortfolioContractImpact, set[str], set[str]]:
+    raw = {
+        **entry["impact"],
+        "document_id": c.document_id,
+        "title": c.title,
+        "pii_scrub": scrub_malaysian_pii(clean_txt).model_dump(mode="json"),
+    }
+    if pt := str(entry.get("rem_pract_tail") or ""):
+        raw["remediation_summary_practitioner"] = f"[{c.document_id}] {pt}"
+    if rt := str(entry.get("rem_rakyat_tail") or ""):
+        raw["remediation_summary_rakyat"] = (
+            f"Contract '{c.title or c.document_id}' {rt}"
         )
-    if rem_rakyat_tail:
-        raw_impact["remediation_summary_rakyat"] = (
-            f"Contract '{contract.title or contract.document_id}' {rem_rakyat_tail}"
-        )
-    impact = PortfolioContractImpact.model_validate(raw_impact)
-    gazettes = set(cached_entry.get("gazettes") or [])
-    statutes = set(cached_entry.get("statutes") or [])
-    return impact, gazettes, statutes
+    return (
+        _d.PortfolioContractImpact.model_validate(raw),
+        set(entry.get("gazettes") or ()),
+        set(entry.get("statutes") or ()),
+    )
 
 
 def _evaluate_single_portfolio_contract_with_cache(
     *,
-    contract: PortfolioContractInput,
+    contract: _d.PortfolioContractInput,
     from_date: date,
     to_date: date,
     default_regimes: list[str] | None,
-    default_territorial_scope: TerritorialScope,
-    persona: OutputPersona,
+    default_territorial_scope: _d.TerritorialScope,
+    persona: _d.OutputPersona,
     store: TemporalGraphStore,
     precomputed_window: dict[str, Any] | None = None,
-    clause_cache: ClauseASTCache | None = None,
+    clause_cache: _cc.ClauseASTCache | None = None,
     cache_bypass: bool = False,
     tenant_id: str | None = None,
-) -> tuple[PortfolioContractImpact, set[str], set[str], bool]:
-    """Evaluates one contract deterministically, optionally leveraging ClauseASTCache."""
-    eff_scope = contract.territorial_scope or default_territorial_scope
-    raw_regimes = contract.regimes if contract.regimes is not None else default_regimes
-    eff_regimes = normalize_regimes(raw_regimes) if raw_regimes else None
-
-    sec_report = scan_document_security(
-        document_id=contract.document_id,
-        raw_text=contract.raw_text,
+) -> tuple[_d.PortfolioContractImpact, set[str], set[str], bool]:
+    """Evaluates one contract deterministically, optionally using ClauseASTCache."""
+    _, sc, regs = _window_cache_key(
+        contract, default_regimes, default_territorial_scope
     )
-    clean_text = (
-        sec_report.sanitized_text or "[ALL_ADVERSARIAL_CONTENT_QUARANTINED]"
-        if sec_report.findings
-        else (sec_report.sanitized_text or contract.raw_text)
+    sec = scan_document_security(
+        document_id=contract.document_id, raw_text=contract.raw_text
     )
-
+    clean = (
+        (sec.sanitized_text or "[ALL_ADVERSARIAL_CONTENT_QUARANTINED]")
+        if sec.findings
+        else (sec.sanitized_text or contract.raw_text)
+    )
     win = precomputed_window or compute_statutory_window_context(
         from_date=from_date,
         to_date=to_date,
-        regimes=eff_regimes,
-        territorial_scope=eff_scope,
+        regimes=regs,
+        territorial_scope=sc,
         store=store,
     )
-    reg_hash = win.get("regime_set_hash") or compute_regime_set_hash(eff_regimes)
-    stat_digest = win.get("statutory_graph_digest") or compute_statutory_graph_digest(
+    rh = win.get("regime_set_hash") or _cc.compute_regime_set_hash(regs)
+    sd = win.get("statutory_graph_digest") or _cc.compute_statutory_graph_digest(
         store,
         as_of_date=to_date,
-        territorial_scope=eff_scope,
-        regimes=eff_regimes,
+        territorial_scope=sc,
+        regimes=regs,
         active_nodes=win.get("active_nodes_to"),
     )
-
     digest: str | None = None
     if clause_cache is not None and not cache_bypass:
-        ast_graph, _ = build_contract_ast(
-            document_id=contract.document_id,
-            raw_text=clean_text,
-        )
-        digest = compute_clause_ast_digest(
-            ast_graph,
+        ast_g, _ = build_contract_ast(document_id=contract.document_id, raw_text=clean)
+        digest = _cc.compute_clause_ast_digest(
+            ast_g,
             as_of_date=to_date,
             from_date=from_date,
-            territorial_scope=eff_scope,
-            regime_set_hash=reg_hash,
-            statutory_graph_digest=stat_digest,
+            territorial_scope=sc,
+            regime_set_hash=rh,
+            statutory_graph_digest=sd,
             persona=persona.value,
             cache_namespace="portfolio",
             tenant_id=tenant_id,
         )
-        cached_entry = clause_cache.get(digest)
-        if isinstance(cached_entry, dict) and "impact" in cached_entry:
-            record_cache_otel_event(
-                cache_hit=True,
-                digest=digest,
-                surface="portfolio",
-                tenant_id=tenant_id,
+        if (
+            isinstance((cached := clause_cache.get(digest)), dict)
+            and "impact" in cached
+        ):
+            _cc.record_cache_otel_event(
+                cache_hit=True, digest=digest, surface="portfolio", tenant_id=tenant_id
             )
-            c_impact, c_gz, c_st = _rehydrate_cached_impact(
-                cached_entry=cached_entry,
-                contract=contract,
-                clean_text=clean_text,
-            )
-            return c_impact, c_gz, c_st, True
-
+            return (*_rehydrate_impact(cached, contract, clean), True)
     delta = evaluate_contract_delta_impact(
-        ContractDeltaAuditRequest(
+        _d.ContractDeltaAuditRequest(
             document_id=contract.document_id,
-            raw_text=clean_text,
+            raw_text=clean,
             from_date=from_date,
             to_date=to_date,
-            regimes=eff_regimes,
-            territorial_scope=eff_scope,
+            regimes=regs,
+            territorial_scope=sc,
             persona=persona,
         ),
         store=store,
         precomputed_window=win,
     )
-
-    envelope = win["env_to"]
-    bounds_summary: dict[str, Any] = {
-        k: {
-            "operator": b.operator,
-            "strictest_value": b.strictest_value,
-            "unit": b.unit,
-            "dominating_regime": b.dominating_regime,
-            "dominating_node_id": b.dominating_node_id,
-            "dominating_citation": b.dominating_citation,
-        }
-        for k, b in envelope.resolved_bounds.items()
+    bks = (
+        "operator",
+        "strictest_value",
+        "unit",
+        "dominating_regime",
+        "dominating_node_id",
+        "dominating_citation",
+    )
+    bsum = {
+        k: {f: getattr(b, f) for f in bks}
+        for k, b in win["env_to"].resolved_bounds.items()
     }
-
-    gazettes: set[str] = set(delta.newly_commenced_gazettes)
-    statutes: set[str] = {
-        diff.to_node_id for diff in delta.intervening_statutory_diffs if diff.to_node_id
-    }
-    broken_rule_ids = [f.rule_id for f in delta.delta_findings]
-    contract_gazettes: list[str] = []
-    seen_cg: set[str] = set()
-    for finding in delta.delta_findings:
-        for sid in finding.triggering_statute_ids:
-            statutes.add(sid)
-        for gz in finding.triggering_gazettes:
-            gazettes.add(gz)
-            if gz not in seen_cg:
-                seen_cg.add(gz)
-                contract_gazettes.append(gz)
-
-    broken_count = len(delta.delta_findings)
-    risk_pts = _RISK_SCORE_WEIGHT[delta.to_overall_risk]
-    regression_pts = (
+    gzs = set(delta.newly_commenced_gazettes)
+    sts = {d.to_node_id for d in delta.intervening_statutory_diffs if d.to_node_id}
+    rids, cgz = [f.rule_id for f in delta.delta_findings], list[str]()
+    for f in delta.delta_findings:
+        sts.update(f.triggering_statute_ids)
+        for gz in f.triggering_gazettes:
+            gzs.add(gz)
+            if gz not in cgz:
+                cgz.append(gz)
+    bc = len(delta.delta_findings)
+    rpts = (
         30.0
         if delta.became_non_compliant
         else (15.0 if delta.compliance_regression_detected else 0.0)
     )
-    clause_pts = min(25.0, float(broken_count) * 8.0)
-    impact_score = round(min(100.0, risk_pts + regression_pts + clause_pts), 2)
-
-    if broken_count > 0 or delta.became_non_compliant:
-        bounds_hint = ", ".join(
-            f"{bk}: {bv['operator']} {bv['strictest_value']} {bv['unit']}".strip()
-            for bk, bv in sorted(bounds_summary.items())
+    score = round(
+        min(100.0, _RISK_W[delta.to_overall_risk] + rpts + min(25.0, float(bc) * 8.0)),
+        2,
+    )
+    f_iso, t_iso = from_date.isoformat(), to_date.isoformat()
+    if bc > 0 or delta.became_non_compliant:
+        hint = ", ".join(
+            f"{k}: {v['operator']} {v['strictest_value']} {v['unit']}".strip()
+            for k, v in sorted(bsum.items())
         )
-        rem_pract_tail = (
-            f"Scope={eff_scope.value}; "
-            f"Risk={delta.from_overall_risk.value}->{delta.to_overall_risk.value}; "
-            f"Broken rules={', '.join(broken_rule_ids) or 'THRESHOLD_SHIFT'}. "
-            f"Tighten clauses to satisfy [{bounds_hint}]."
-        )
-        rem_rakyat_tail = (
-            f"({eff_scope.value}) "
-            f"needs updates for {broken_count} new rule(s) taking effect by "
-            f"{to_date.isoformat()}."
+        ptail = f"Scope={sc.value}; Risk={delta.from_overall_risk.value}->{delta.to_overall_risk.value}; Broken rules={', '.join(rids) or 'THRESHOLD_SHIFT'}. Tighten clauses to satisfy [{hint}]."
+        rtail = (
+            f"({sc.value}) needs updates for {bc} new rule(s) taking effect by {t_iso}."
         )
     else:
-        rem_pract_tail = (
-            f"Scope={eff_scope.value}; no new statutory "
-            f"delta regressions between {from_date.isoformat()} and {to_date.isoformat()}."
-        )
-        rem_rakyat_tail = (
-            f"remained unaffected by "
-            f"new rules between {from_date.isoformat()} and {to_date.isoformat()}."
-        )
-
-    rem_pract = f"[{contract.document_id}] {rem_pract_tail}"
-    rem_rakyat = (
-        f"Contract '{contract.title or contract.document_id}' {rem_rakyat_tail}"
-    )
-
-    impact = PortfolioContractImpact(
+        ptail = f"Scope={sc.value}; no new statutory delta regressions between {f_iso} and {t_iso}."
+        rtail = f"remained unaffected by new rules between {f_iso} and {t_iso}."
+    imp = _d.PortfolioContractImpact(
         document_id=contract.document_id,
         title=contract.title,
-        territorial_scope=eff_scope,
+        territorial_scope=sc,
         rank=1,
-        impact_score=impact_score,
+        impact_score=score,
         from_overall_risk=delta.from_overall_risk,
         to_overall_risk=delta.to_overall_risk,
         became_non_compliant=delta.became_non_compliant,
-        broken_clause_count=broken_count,
-        broken_rule_ids=broken_rule_ids,
-        triggering_gazettes=contract_gazettes,
-        strictest_deontic_bounds=bounds_summary,
+        broken_clause_count=bc,
+        broken_rule_ids=rids,
+        triggering_gazettes=cgz,
+        strictest_deontic_bounds=bsum,
         pii_scrub=delta.pii_scrub,
-        remediation_summary_practitioner=rem_pract,
-        remediation_summary_rakyat=rem_rakyat,
+        remediation_summary_practitioner=f"[{contract.document_id}] {ptail}",
+        remediation_summary_rakyat=f"Contract '{contract.title or contract.document_id}' {rtail}",
         delta_findings=delta.delta_findings,
     )
-
     if clause_cache is not None and not cache_bypass and digest is not None:
-        impact_dump = impact.model_dump(mode="json")
-        if isinstance(impact_dump.get("pii_scrub"), dict):
-            # Never persist raw PII placeholders in the isomorphic cache.
-            impact_dump["pii_scrub"]["placeholders"] = {}
+        dump = imp.model_dump(mode="json")
+        if isinstance(dump.get("pii_scrub"), dict):
+            dump["pii_scrub"]["placeholders"] = {}
         clause_cache.set(
             digest,
             {
-                "impact": impact_dump,
-                "gazettes": sorted(gazettes),
-                "statutes": sorted(statutes),
-                "rem_pract_tail": rem_pract_tail,
-                "rem_rakyat_tail": rem_rakyat_tail,
+                "impact": dump,
+                "gazettes": sorted(gzs),
+                "statutes": sorted(sts),
+                "rem_pract_tail": ptail,
+                "rem_rakyat_tail": rtail,
             },
         )
-        record_cache_otel_event(
-            cache_hit=False,
-            digest=digest,
-            surface="portfolio",
-            tenant_id=tenant_id,
+        _cc.record_cache_otel_event(
+            cache_hit=False, digest=digest, surface="portfolio", tenant_id=tenant_id
         )
-
-    return impact, gazettes, statutes, False
+    return imp, gzs, sts, False
 
 
 def _evaluate_single_portfolio_contract(
-    *,
-    contract: PortfolioContractInput,
-    from_date: date,
-    to_date: date,
-    default_regimes: list[str] | None,
-    default_territorial_scope: TerritorialScope,
-    persona: OutputPersona,
-    store: TemporalGraphStore,
-    precomputed_window: dict[str, Any] | None = None,
-) -> tuple[PortfolioContractImpact, set[str], set[str]]:
-    """Evaluates one contract deterministically without mutating shared store state."""
-    impact, gazettes, statutes, _ = _evaluate_single_portfolio_contract_with_cache(
-        contract=contract,
-        from_date=from_date,
-        to_date=to_date,
-        default_regimes=default_regimes,
-        default_territorial_scope=default_territorial_scope,
-        persona=persona,
-        store=store,
-        precomputed_window=precomputed_window,
-    )
-    return impact, gazettes, statutes
+    **kw: Any,
+) -> tuple[_d.PortfolioContractImpact, set[str], set[str]]:
+    return _evaluate_single_portfolio_contract_with_cache(**kw)[:3]
 
 
 def _assemble_portfolio_response(
     *,
     from_date: date,
     to_date: date,
-    impacts: list[PortfolioContractImpact],
+    impacts: list[_d.PortfolioContractImpact],
     all_gazettes: set[str],
     all_statutes: set[str],
     elapsed_ms: float,
-) -> PortfolioBlastRadiusResponse:
+) -> _d.PortfolioBlastRadiusResponse:
     impacts.sort(
-        key=lambda item: (
-            -item.impact_score,
-            not item.became_non_compliant,
-            -item.broken_clause_count,
-            item.document_id,
+        key=lambda i: (
+            -i.impact_score,
+            not i.became_non_compliant,
+            -i.broken_clause_count,
+            i.document_id,
         )
     )
-    ranked = [
-        item.model_copy(update={"rank": idx})
-        for idx, item in enumerate(impacts, start=1)
-    ]
-
-    impacted_count = sum(
+    ranked = [i.model_copy(update={"rank": idx}) for idx, i in enumerate(impacts, 1)]
+    impacted = sum(
         1
-        for item in ranked
-        if item.became_non_compliant
-        or item.broken_clause_count > 0
-        or item.to_overall_risk != item.from_overall_risk
+        for i in ranked
+        if i.became_non_compliant
+        or i.broken_clause_count > 0
+        or i.to_overall_risk != i.from_overall_risk
     )
-    newly_non_compliant_count = sum(1 for item in ranked if item.became_non_compliant)
-
-    sorted_gazettes = sorted(all_gazettes)
-    sorted_statutes = sorted(all_statutes)
-
-    exec_pract = (
-        f"Scanned {len(ranked)} contract(s) across {from_date.isoformat()} -> "
-        f"{to_date.isoformat()}. Impacted={impacted_count}, "
-        f"Newly Non-Compliant={newly_non_compliant_count}. "
-        f"Gazettes={', '.join(sorted_gazettes) or 'None'}."
-    )
-    exec_rakyat = (
-        f"Checked {len(ranked)} agreements for legal updates between "
-        f"{from_date.isoformat()} and {to_date.isoformat()}: "
-        f"{newly_non_compliant_count} became non-compliant and require redline remediation."
-    )
-
-    telemetry = compute_telemetry_summary(
-        prompt_tokens=0,
-        completion_tokens=0,
-        latency_ms=elapsed_ms,
-        retry_count=0,
-        is_verified_grounded=True,
-    )
-
-    return PortfolioBlastRadiusResponse(
+    nc = sum(1 for i in ranked if i.became_non_compliant)
+    sgz, sst = sorted(all_gazettes), sorted(all_statutes)
+    f_iso, t_iso = from_date.isoformat(), to_date.isoformat()
+    return _d.PortfolioBlastRadiusResponse(
         from_date=from_date,
         to_date=to_date,
         total_contracts_scanned=len(ranked),
-        impacted_contracts_count=impacted_count,
-        newly_non_compliant_count=newly_non_compliant_count,
-        newly_commenced_gazettes=sorted_gazettes,
-        affected_statute_ids=sorted_statutes,
+        impacted_contracts_count=impacted,
+        newly_non_compliant_count=nc,
+        newly_commenced_gazettes=sgz,
+        affected_statute_ids=sst,
         ranked_impacts=ranked,
-        executive_summary_practitioner=exec_pract,
-        executive_summary_rakyat=exec_rakyat,
-        telemetry=telemetry,
-        disclaimer=DEFAULT_LEGAL_DISCLAIMER,
+        executive_summary_practitioner=f"Scanned {len(ranked)} contract(s) across {f_iso} -> {t_iso}. Impacted={impacted}, Newly Non-Compliant={nc}. Gazettes={', '.join(sgz) or 'None'}.",
+        executive_summary_rakyat=f"Checked {len(ranked)} agreements for legal updates between {f_iso} and {t_iso}: {nc} became non-compliant and require redline remediation.",
+        telemetry=compute_telemetry_summary(0, 0, elapsed_ms, 0, True),
+        disclaimer=_d.DEFAULT_LEGAL_DISCLAIMER,
     )
 
 
 def scan_portfolio_blast_radius(
-    req: PortfolioBlastRadiusRequest,
-    store: TemporalGraphStore | None = None,
-) -> PortfolioBlastRadiusResponse:
-    """
-    Deterministically scans a batch of contracts (1..50) against intervening
-    Malaysian statutory amendments and P.U. gazette commencements ($0.00 USD / RM 0.00 MYR).
-    """
+    req: _d.PortfolioBlastRadiusRequest, store: TemporalGraphStore | None = None
+) -> _d.PortfolioBlastRadiusResponse:
+    """Deterministically scan 1..50 contracts against intervening statutory amendments."""
     if req.from_date > req.to_date:
         raise ValueError(
             f"from_date ({req.from_date.isoformat()}) must be on or before to_date ({req.to_date.isoformat()})."
         )
-
     if store is None:
         from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 
         store = get_default_temporal_store()
-
-    with measure_latency_ms() as elapsed_holder:
-        window_cache = _build_window_cache(
+    with measure_latency_ms() as el:
+        wc = _build_window_cache(
             contracts=req.contracts,
             from_date=req.from_date,
             to_date=req.to_date,
@@ -487,35 +363,33 @@ def scan_portfolio_blast_radius(
             default_territorial_scope=req.default_territorial_scope,
             store=store,
         )
-        impacts: list[PortfolioContractImpact] = []
-        all_gazettes: set[str] = set()
-        all_statutes: set[str] = set()
-
-        for contract in req.contracts:
-            reg_key, eff_scope, _ = _window_cache_key(
-                contract, req.regimes, req.default_territorial_scope
-            )
-            impact, gz, st = _evaluate_single_portfolio_contract(
-                contract=contract,
+        impacts, all_gz, all_st = (
+            list[_d.PortfolioContractImpact](),
+            set[str](),
+            set[str](),
+        )
+        for c in req.contracts:
+            rk, sc, _ = _window_cache_key(c, req.regimes, req.default_territorial_scope)
+            imp, gz, st = _evaluate_single_portfolio_contract(
+                contract=c,
                 from_date=req.from_date,
                 to_date=req.to_date,
                 default_regimes=req.regimes,
                 default_territorial_scope=req.default_territorial_scope,
                 persona=req.persona,
                 store=store,
-                precomputed_window=window_cache[(reg_key, eff_scope)],
+                precomputed_window=wc[(rk, sc)],
             )
-            impacts.append(impact)
-            all_gazettes.update(gz)
-            all_statutes.update(st)
-
+            impacts.append(imp)
+            all_gz.update(gz)
+            all_st.update(st)
     return _assemble_portfolio_response(
         from_date=req.from_date,
         to_date=req.to_date,
         impacts=impacts,
-        all_gazettes=all_gazettes,
-        all_statutes=all_statutes,
-        elapsed_ms=elapsed_holder[0],
+        all_gazettes=all_gz,
+        all_statutes=all_st,
+        elapsed_ms=el[0],
     )
 
 
@@ -524,63 +398,55 @@ def extract_contracts_from_zip_archive(
     *,
     max_files: int = 2000,
     max_uncompressed_bytes: int = 100 * 1024 * 1024,
-) -> list[PortfolioContractInput]:
-    """
-    Validates a `.zip` archive of `.docx`/`.pdf`/`.txt` contracts using zip-bomb &
-    path-traversal guards, extracting text payloads ready for async portfolio jobs.
-    """
+) -> list[_d.PortfolioContractInput]:
+    """Validate and extract `.docx`/`.pdf`/`.txt` contracts from a ZIP archive."""
     validate_zip_archive_safety(
         zip_bytes,
         max_uncompressed_bytes=max_uncompressed_bytes,
         max_compression_ratio=settings.docx_max_compression_ratio,
         max_entries=max(settings.docx_max_entries, max_files + 100),
     )
-    contracts: list[PortfolioContractInput] = []
+    out: list[_d.PortfolioContractInput] = []
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
-        for idx, info in enumerate(zf.infolist(), start=1):
-            if info.is_dir():
+        for idx, info in enumerate(zf.infolist(), 1):
+            base, ext = Path(info.filename).name, Path(info.filename).suffix.lower()
+            if (
+                info.is_dir()
+                or info.filename.startswith("__MACOSX/")
+                or base.startswith("._")
+                or ext not in {".docx", ".pdf", ".txt"}
+            ):
                 continue
-            name = info.filename
-            base = Path(name).name
-            if name.startswith("__MACOSX/") or base.startswith("._"):
-                continue
-            ext = Path(base).suffix.lower()
-            if ext not in {".docx", ".pdf", ".txt"}:
-                continue
-            if len(contracts) >= max_files:
+            if len(out) >= max_files:
                 raise ValueError(
                     f"Archive contains more than the maximum allowed {max_files} contracts."
                 )
-
-            raw_entry = zf.read(info)
-            if ext == ".txt":
-                text_val = raw_entry.decode("utf-8", errors="replace").strip()
-            else:
-                _, _, text_val, _, _ = extract_contract_paragraphs(
-                    file_bytes=raw_entry,
-                    filename=base,
-                )
-            if not text_val.strip():
-                text_val = f"[Empty extracted content from {base}]"
-            doc_id = (
+            raw = zf.read(info)
+            tv = (
+                raw.decode("utf-8", errors="replace").strip()
+                if ext == ".txt"
+                else extract_contract_paragraphs(file_bytes=raw, filename=base)[2]
+            )
+            did = (
                 "".join(
                     c if c.isalnum() or c in "-_." else "-" for c in Path(base).stem
                 ).strip("-")
                 or f"ZIP-DOC-{idx:04d}"
             )
-            contracts.append(
-                PortfolioContractInput(
-                    document_id=doc_id,
+            out.append(
+                _d.PortfolioContractInput(
+                    document_id=did,
                     title=base,
-                    raw_text=text_val,
+                    raw_text=tv
+                    if tv.strip()
+                    else f"[Empty extracted content from {base}]",
                 )
             )
-
-    if not contracts:
+    if not out:
         raise ValueError(
             "Uploaded ZIP archive contained no supported .docx, .pdf, or .txt contract files."
         )
-    return contracts
+    return out
 
 
 class IdempotencyConflictError(ValueError):
@@ -588,40 +454,84 @@ class IdempotencyConflictError(ValueError):
 
 
 class PortfolioJobStateError(ValueError):
-    """Raised when an illegal portfolio job state transition (e.g., requeue) is requested."""
+    """Raised when an illegal portfolio job state transition is requested."""
 
 
-def compute_job_payload_fingerprint(req: PortfolioAsyncJobRequest) -> str:
-    """Computes canonical SHA-256 fingerprint of a `PortfolioAsyncJobRequest`."""
-    canonical = json.dumps(
-        req.model_dump(mode="json"),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
+def compute_job_payload_fingerprint(req: _d.PortfolioAsyncJobRequest) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            req.model_dump(mode="json"),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _apply_claim(
+    j: _d.PortfolioJobStatusResponse, wid: str, lease_s: float, now: datetime
+) -> _d.PortfolioJobStatusResponse:
+    ni = now.isoformat()
+    return j.model_copy(
+        update={
+            "status": "RUNNING",
+            "worker_id": wid,
+            "heartbeat_at": ni,
+            "lease_expires_at": (
+                now + timedelta(seconds=max(0.01, lease_s))
+            ).isoformat(),
+            "started_at": j.started_at or ni,
+            "attempt_count": j.attempt_count + 1,
+        }
     )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _parse_iso_dt(raw: str | None) -> datetime | None:
-    if not raw:
-        return None
-    dt = datetime.fromisoformat(raw)
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+def _apply_renew(
+    j: _d.PortfolioJobStatusResponse, lease_s: float, now: datetime
+) -> _d.PortfolioJobStatusResponse:
+    return j.model_copy(
+        update={
+            "heartbeat_at": now.isoformat(),
+            "lease_expires_at": (
+                now + timedelta(seconds=max(0.01, lease_s))
+            ).isoformat(),
+        }
+    )
+
+
+def _apply_reap(
+    j: _d.PortfolioJobStatusResponse, now: datetime
+) -> _d.PortfolioJobStatusResponse:
+    if j.attempt_count >= j.max_attempts:
+        return j.model_copy(
+            update={
+                "status": "DEAD_LETTER",
+                "worker_id": None,
+                "lease_expires_at": None,
+                "last_error_code": "LEASE_EXPIRED_MAX_ATTEMPTS",
+                "error": f"Worker lease expired after {j.attempt_count}/{j.max_attempts} attempts; moved to DEAD_LETTER.",
+                "completed_at": now.isoformat(),
+            }
+        )
+    return j.model_copy(
+        update={
+            "status": "QUEUED",
+            "worker_id": None,
+            "lease_expires_at": None,
+            "last_error_code": "LEASE_EXPIRED",
+            "error": f"Stale lease from worker '{j.worker_id}' expired at {j.lease_expires_at}; re-queued for crash recovery.",
+        }
+    )
 
 
 class PortfolioJobStoreBackend(Protocol):
-    """Durable job storage backend protocol (`memory`, `sqlite`, `postgres`)."""
-
-    def save(self, job: PortfolioJobStatusResponse) -> None: ...
-
+    def save(self, job: _d.PortfolioJobStatusResponse) -> None: ...
     def get(
         self, job_id: str, *, tenant_id: str | None = None
-    ) -> PortfolioJobStatusResponse | None: ...
-
+    ) -> _d.PortfolioJobStatusResponse | None: ...
     def list_jobs(
         self, *, tenant_id: str | None = None, status: str | None = None
-    ) -> list[PortfolioJobStatusResponse]: ...
-
+    ) -> list[_d.PortfolioJobStatusResponse]: ...
     def register_idempotency(
         self,
         *,
@@ -630,40 +540,26 @@ class PortfolioJobStoreBackend(Protocol):
         job_id: str,
         payload_fingerprint: str,
     ) -> None: ...
-
     def lookup_idempotency(
         self, *, tenant_id: str, idempotency_key: str
     ) -> tuple[str, str] | None: ...
-
-    def save_request(self, job_id: str, req: PortfolioAsyncJobRequest) -> None: ...
-
-    def get_request(self, job_id: str) -> PortfolioAsyncJobRequest | None: ...
-
+    def save_request(self, job_id: str, req: _d.PortfolioAsyncJobRequest) -> None: ...
+    def get_request(self, job_id: str) -> _d.PortfolioAsyncJobRequest | None: ...
     def save_checkpoint(
         self,
         *,
         job_id: str,
         contract_id: str,
-        impact: PortfolioContractImpact,
+        impact: _d.PortfolioContractImpact,
         gazettes: Collection[str],
         statutes: Collection[str],
         is_hit: bool,
     ) -> None: ...
-
-    def list_checkpoints(
-        self, job_id: str
-    ) -> dict[str, tuple[PortfolioContractImpact, list[str], list[str], bool]]: ...
-
+    def list_checkpoints(self, job_id: str) -> dict[str, _CkptVal]: ...
     def clear_checkpoints(self, job_id: str) -> None: ...
-
     def claim_next_queued_job(
-        self,
-        worker_id: str,
-        lease_seconds: float,
-        *,
-        now: datetime | None = None,
-    ) -> PortfolioJobStatusResponse | None: ...
-
+        self, worker_id: str, lease_seconds: float, *, now: datetime | None = None
+    ) -> _d.PortfolioJobStatusResponse | None: ...
     def claim_job_by_id(
         self,
         job_id: str,
@@ -671,8 +567,7 @@ class PortfolioJobStoreBackend(Protocol):
         lease_seconds: float,
         *,
         now: datetime | None = None,
-    ) -> PortfolioJobStatusResponse | None: ...
-
+    ) -> _d.PortfolioJobStatusResponse | None: ...
     def renew_lease(
         self,
         job_id: str,
@@ -681,51 +576,63 @@ class PortfolioJobStoreBackend(Protocol):
         *,
         now: datetime | None = None,
     ) -> bool: ...
-
     def reap_stale_leases(
         self, *, now: datetime | None = None
-    ) -> list[PortfolioJobStatusResponse]: ...
+    ) -> list[_d.PortfolioJobStatusResponse]: ...
 
 
-class InMemoryPortfolioJobStore:
-    """Thread-safe zero-config in-memory portfolio job store with leases & checkpoints."""
+class _SQLPortfolioJobStore(SQLModelBackend):
+    _ddl_keys = ("portfolio_jobs",)
 
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
-        self._jobs: dict[str, PortfolioJobStatusResponse] = {}
-        self._idempotency: dict[tuple[str, str], tuple[str, str]] = {}
-        self._requests: dict[str, PortfolioAsyncJobRequest] = {}
-        self._checkpoints: dict[
-            str, dict[str, tuple[PortfolioContractImpact, list[str], list[str], bool]]
-        ] = {}
-
-    def save(self, job: PortfolioJobStatusResponse) -> None:
-        with self._lock:
-            self._jobs[job.job_id] = job
+    def save(self, job: _d.PortfolioJobStatusResponse) -> None:
+        with self._sql.tx():
+            self._sql.upsert(
+                "portfolio_jobs",
+                ("job_id", "tenant_id", "status", "payload_json", "updated_at"),
+                ("job_id",),
+                (
+                    job.job_id,
+                    job.tenant_id,
+                    job.status,
+                    job.model_dump_json(),
+                    _now_iso(),
+                ),
+            )
 
     def get(
         self, job_id: str, *, tenant_id: str | None = None
-    ) -> PortfolioJobStatusResponse | None:
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None:
-                return None
-            if tenant_id is not None and job.tenant_id != tenant_id:
-                return None
-            return job
+    ) -> _d.PortfolioJobStatusResponse | None:
+        q = "SELECT payload_json FROM portfolio_jobs WHERE job_id = ?" + (
+            " AND tenant_id = ?" if tenant_id is not None else ""
+        )
+        row = self._sql.fetchone(
+            q, (job_id, tenant_id) if tenant_id is not None else (job_id,)
+        )
+        return (
+            _d.PortfolioJobStatusResponse.model_validate_json(str(row[0]))
+            if row
+            else None
+        )
 
     def list_jobs(
         self, *, tenant_id: str | None = None, status: str | None = None
-    ) -> list[PortfolioJobStatusResponse]:
-        with self._lock:
-            out: list[PortfolioJobStatusResponse] = []
-            for job in self._jobs.values():
-                if tenant_id is not None and job.tenant_id != tenant_id:
-                    continue
-                if status is not None and job.status != status:
-                    continue
-                out.append(job)
-            return sorted(out, key=lambda j: j.created_at)
+    ) -> list[_d.PortfolioJobStatusResponse]:
+        conds = [
+            c
+            for c, v in (("tenant_id = ?", tenant_id), ("status = ?", status))
+            if v is not None
+        ]
+        rows = self._sql.fetchall(
+            f"SELECT payload_json FROM portfolio_jobs{f' WHERE {" AND ".join(conds)}' if conds else ''}",
+            tuple(v for v in (tenant_id, status) if v is not None),
+        )
+        return sorted(
+            (
+                _d.PortfolioJobStatusResponse.model_validate_json(str(r[0]))
+                for r in rows
+            ),
+            key=lambda j: j.created_at,
+        )
 
     def register_idempotency(
         self,
@@ -735,453 +642,127 @@ class InMemoryPortfolioJobStore:
         job_id: str,
         payload_fingerprint: str,
     ) -> None:
-        with self._lock:
-            self._idempotency[(tenant_id, idempotency_key)] = (
-                job_id,
-                payload_fingerprint,
+        with self._sql.tx():
+            self._sql.upsert(
+                "portfolio_job_idempotency",
+                (
+                    "tenant_id",
+                    "idempotency_key",
+                    "job_id",
+                    "payload_fingerprint",
+                    "created_at",
+                ),
+                ("tenant_id", "idempotency_key"),
+                (tenant_id, idempotency_key, job_id, payload_fingerprint, _now_iso()),
+                update_cols=("job_id", "payload_fingerprint"),
             )
 
     def lookup_idempotency(
         self, *, tenant_id: str, idempotency_key: str
     ) -> tuple[str, str] | None:
-        with self._lock:
-            return self._idempotency.get((tenant_id, idempotency_key))
-
-    def save_request(self, job_id: str, req: PortfolioAsyncJobRequest) -> None:
-        with self._lock:
-            self._requests[job_id] = req
-
-    def get_request(self, job_id: str) -> PortfolioAsyncJobRequest | None:
-        with self._lock:
-            return self._requests.get(job_id)
-
-    def save_checkpoint(
-        self,
-        *,
-        job_id: str,
-        contract_id: str,
-        impact: PortfolioContractImpact,
-        gazettes: Collection[str],
-        statutes: Collection[str],
-        is_hit: bool,
-    ) -> None:
-        with self._lock:
-            bucket = self._checkpoints.setdefault(job_id, {})
-            bucket[contract_id] = (impact, sorted(gazettes), sorted(statutes), is_hit)
-
-    def list_checkpoints(
-        self, job_id: str
-    ) -> dict[str, tuple[PortfolioContractImpact, list[str], list[str], bool]]:
-        with self._lock:
-            return dict(self._checkpoints.get(job_id, {}))
-
-    def clear_checkpoints(self, job_id: str) -> None:
-        with self._lock:
-            self._checkpoints.pop(job_id, None)
-
-    def _claim_locked(
-        self,
-        job: PortfolioJobStatusResponse,
-        worker_id: str,
-        lease_seconds: float,
-        now_dt: datetime,
-    ) -> PortfolioJobStatusResponse:
-        now_iso = now_dt.isoformat()
-        exp_iso = (now_dt + timedelta(seconds=max(0.01, lease_seconds))).isoformat()
-        claimed = job.model_copy(
-            update={
-                "status": "RUNNING",
-                "worker_id": worker_id,
-                "heartbeat_at": now_iso,
-                "lease_expires_at": exp_iso,
-                "started_at": job.started_at or now_iso,
-                "attempt_count": job.attempt_count + 1,
-            }
+        row = self._sql.fetchone(
+            "SELECT job_id, payload_fingerprint FROM portfolio_job_idempotency WHERE tenant_id = ? AND idempotency_key = ?",
+            (tenant_id, idempotency_key),
         )
-        self._jobs[job.job_id] = claimed
-        return claimed
+        return (str(row[0]), str(row[1])) if row else None
 
-    def claim_next_queued_job(
-        self,
-        worker_id: str,
-        lease_seconds: float,
-        *,
-        now: datetime | None = None,
-    ) -> PortfolioJobStatusResponse | None:
-        now_dt = now or datetime.now(UTC)
-        with self._lock:
-            queued = [j for j in self._jobs.values() if j.status == "QUEUED"]
-            if not queued:
-                return None
-            queued.sort(key=lambda j: j.created_at)
-            return self._claim_locked(queued[0], worker_id, lease_seconds, now_dt)
-
-    def claim_job_by_id(
-        self,
-        job_id: str,
-        worker_id: str,
-        lease_seconds: float,
-        *,
-        now: datetime | None = None,
-    ) -> PortfolioJobStatusResponse | None:
-        now_dt = now or datetime.now(UTC)
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None or job.status != "QUEUED":
-                return None
-            return self._claim_locked(job, worker_id, lease_seconds, now_dt)
-
-    def renew_lease(
-        self,
-        job_id: str,
-        worker_id: str,
-        lease_seconds: float,
-        *,
-        now: datetime | None = None,
-    ) -> bool:
-        now_dt = now or datetime.now(UTC)
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None or job.status != "RUNNING" or job.worker_id != worker_id:
-                return False
-            self._jobs[job_id] = job.model_copy(
-                update={
-                    "heartbeat_at": now_dt.isoformat(),
-                    "lease_expires_at": (
-                        now_dt + timedelta(seconds=max(0.01, lease_seconds))
-                    ).isoformat(),
-                }
-            )
-            return True
-
-    def reap_stale_leases(
-        self, *, now: datetime | None = None
-    ) -> list[PortfolioJobStatusResponse]:
-        now_dt = now or datetime.now(UTC)
-        reaped: list[PortfolioJobStatusResponse] = []
-        with self._lock:
-            for job_id, job in list(self._jobs.items()):
-                if job.status != "RUNNING":
-                    continue
-                exp_dt = _parse_iso_dt(job.lease_expires_at)
-                if exp_dt is None or exp_dt > now_dt:
-                    continue
-                if job.attempt_count >= job.max_attempts:
-                    nxt = job.model_copy(
-                        update={
-                            "status": "DEAD_LETTER",
-                            "worker_id": None,
-                            "lease_expires_at": None,
-                            "last_error_code": "LEASE_EXPIRED_MAX_ATTEMPTS",
-                            "error": (
-                                f"Worker lease expired after {job.attempt_count}/"
-                                f"{job.max_attempts} attempts; moved to DEAD_LETTER."
-                            ),
-                            "completed_at": now_dt.isoformat(),
-                        }
-                    )
-                else:
-                    nxt = job.model_copy(
-                        update={
-                            "status": "QUEUED",
-                            "worker_id": None,
-                            "lease_expires_at": None,
-                            "last_error_code": "LEASE_EXPIRED",
-                            "error": (
-                                f"Stale lease from worker '{job.worker_id}' expired at "
-                                f"{job.lease_expires_at}; re-queued for crash recovery."
-                            ),
-                        }
-                    )
-                self._jobs[job_id] = nxt
-                reaped.append(nxt)
-        return reaped
-
-
-class SQLitePortfolioJobStore:
-    """SQLite WAL-backed durable portfolio job metadata, idempotency, checkpoints & leases."""
-
-    def __init__(self, db_path: str | Path | None = None) -> None:
-        raw_path = str(
-            db_path or settings.portfolio_job_db_path or "./lexgraph_portfolio_jobs.db"
-        )
-        self._db_path = raw_path
-        self._conn, self._lock = connect_sqlite_wal(raw_path)
-        with sqlite_write_tx(self._conn, self._lock):
-            self._conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS portfolio_jobs (
-                    job_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    payload_json TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-                """
-            )
-            self._conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_portfolio_jobs_tenant ON portfolio_jobs (tenant_id)"
-            )
-            self._conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS portfolio_job_idempotency (
-                    tenant_id TEXT NOT NULL,
-                    idempotency_key TEXT NOT NULL,
-                    job_id TEXT NOT NULL,
-                    payload_fingerprint TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    PRIMARY KEY (tenant_id, idempotency_key)
-                )
-                """
-            )
-            self._conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS portfolio_job_requests (
-                    job_id TEXT PRIMARY KEY,
-                    request_json TEXT NOT NULL
-                )
-                """
-            )
-            self._conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS portfolio_job_checkpoints (
-                    job_id TEXT NOT NULL,
-                    contract_id TEXT NOT NULL,
-                    impact_json TEXT NOT NULL,
-                    gazettes_json TEXT NOT NULL,
-                    statutes_json TEXT NOT NULL,
-                    is_hit INTEGER NOT NULL,
-                    PRIMARY KEY (job_id, contract_id)
-                )
-                """
-            )
-
-    def save(self, job: PortfolioJobStatusResponse) -> None:
-        payload_json = job.model_dump_json()
-        updated_at = datetime.now(UTC).isoformat()
-        with sqlite_write_tx(self._conn, self._lock):
-            self._conn.execute(
-                """
-                INSERT OR REPLACE INTO portfolio_jobs
-                    (job_id, tenant_id, status, payload_json, updated_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (job.job_id, job.tenant_id, job.status, payload_json, updated_at),
-            )
-
-    def get(
-        self, job_id: str, *, tenant_id: str | None = None
-    ) -> PortfolioJobStatusResponse | None:
-        with self._lock:
-            if tenant_id is not None:
-                row = self._conn.execute(
-                    "SELECT payload_json FROM portfolio_jobs WHERE job_id = ? AND tenant_id = ?",
-                    (job_id, tenant_id),
-                ).fetchone()
-            else:
-                row = self._conn.execute(
-                    "SELECT payload_json FROM portfolio_jobs WHERE job_id = ?",
-                    (job_id,),
-                ).fetchone()
-        if row is None:
-            return None
-        return PortfolioJobStatusResponse.model_validate_json(str(row[0]))
-
-    def list_jobs(
-        self, *, tenant_id: str | None = None, status: str | None = None
-    ) -> list[PortfolioJobStatusResponse]:
-        with self._lock:
-            if tenant_id is not None and status is not None:
-                rows = self._conn.execute(
-                    "SELECT payload_json FROM portfolio_jobs WHERE tenant_id = ? AND status = ?",
-                    (tenant_id, status),
-                ).fetchall()
-            elif tenant_id is not None:
-                rows = self._conn.execute(
-                    "SELECT payload_json FROM portfolio_jobs WHERE tenant_id = ?",
-                    (tenant_id,),
-                ).fetchall()
-            elif status is not None:
-                rows = self._conn.execute(
-                    "SELECT payload_json FROM portfolio_jobs WHERE status = ?",
-                    (status,),
-                ).fetchall()
-            else:
-                rows = self._conn.execute(
-                    "SELECT payload_json FROM portfolio_jobs"
-                ).fetchall()
-        jobs = [PortfolioJobStatusResponse.model_validate_json(str(r[0])) for r in rows]
-        return sorted(jobs, key=lambda j: j.created_at)
-
-    def register_idempotency(
-        self,
-        *,
-        tenant_id: str,
-        idempotency_key: str,
-        job_id: str,
-        payload_fingerprint: str,
-    ) -> None:
-        now_iso = datetime.now(UTC).isoformat()
-        with sqlite_write_tx(self._conn, self._lock):
-            self._conn.execute(
-                """
-                INSERT OR REPLACE INTO portfolio_job_idempotency
-                    (tenant_id, idempotency_key, job_id, payload_fingerprint, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (tenant_id, idempotency_key, job_id, payload_fingerprint, now_iso),
-            )
-
-    def lookup_idempotency(
-        self, *, tenant_id: str, idempotency_key: str
-    ) -> tuple[str, str] | None:
-        with self._lock:
-            row = self._conn.execute(
-                """
-                SELECT job_id, payload_fingerprint
-                FROM portfolio_job_idempotency
-                WHERE tenant_id = ? AND idempotency_key = ?
-                """,
-                (tenant_id, idempotency_key),
-            ).fetchone()
-        if row is None:
-            return None
-        return str(row[0]), str(row[1])
-
-    def save_request(self, job_id: str, req: PortfolioAsyncJobRequest) -> None:
-        with sqlite_write_tx(self._conn, self._lock):
-            self._conn.execute(
-                """
-                INSERT OR REPLACE INTO portfolio_job_requests (job_id, request_json)
-                VALUES (?, ?)
-                """,
+    def save_request(self, job_id: str, req: _d.PortfolioAsyncJobRequest) -> None:
+        with self._sql.tx():
+            self._sql.upsert(
+                "portfolio_job_requests",
+                ("job_id", "request_json"),
+                ("job_id",),
                 (job_id, req.model_dump_json()),
             )
 
-    def get_request(self, job_id: str) -> PortfolioAsyncJobRequest | None:
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT request_json FROM portfolio_job_requests WHERE job_id = ?",
-                (job_id,),
-            ).fetchone()
-        if row is None:
-            return None
-        return PortfolioAsyncJobRequest.model_validate_json(str(row[0]))
+    def get_request(self, job_id: str) -> _d.PortfolioAsyncJobRequest | None:
+        row = self._sql.fetchone(
+            "SELECT request_json FROM portfolio_job_requests WHERE job_id = ?",
+            (job_id,),
+        )
+        return (
+            _d.PortfolioAsyncJobRequest.model_validate_json(str(row[0]))
+            if row
+            else None
+        )
 
     def save_checkpoint(
         self,
         *,
         job_id: str,
         contract_id: str,
-        impact: PortfolioContractImpact,
+        impact: _d.PortfolioContractImpact,
         gazettes: Collection[str],
         statutes: Collection[str],
         is_hit: bool,
     ) -> None:
-        with sqlite_write_tx(self._conn, self._lock):
-            self._conn.execute(
-                """
-                INSERT OR REPLACE INTO portfolio_job_checkpoints
-                    (job_id, contract_id, impact_json, gazettes_json, statutes_json, is_hit)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
+        hv: Any = bool(is_hit) if self._sql.is_postgres else int(bool(is_hit))
+        with self._sql.tx():
+            self._sql.upsert(
+                "portfolio_job_checkpoints",
+                (
+                    "job_id",
+                    "contract_id",
+                    "impact_json",
+                    "gazettes_json",
+                    "statutes_json",
+                    "is_hit",
+                ),
+                ("job_id", "contract_id"),
                 (
                     job_id,
                     contract_id,
                     impact.model_dump_json(),
                     json.dumps(sorted(gazettes)),
                     json.dumps(sorted(statutes)),
-                    1 if is_hit else 0,
+                    hv,
                 ),
             )
 
-    def list_checkpoints(
-        self, job_id: str
-    ) -> dict[str, tuple[PortfolioContractImpact, list[str], list[str], bool]]:
-        with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT contract_id, impact_json, gazettes_json, statutes_json, is_hit
-                FROM portfolio_job_checkpoints
-                WHERE job_id = ?
-                """,
-                (job_id,),
-            ).fetchall()
-        out: dict[str, tuple[PortfolioContractImpact, list[str], list[str], bool]] = {}
-        for r in rows:
-            out[str(r[0])] = (
-                PortfolioContractImpact.model_validate_json(str(r[1])),
+    def list_checkpoints(self, job_id: str) -> dict[str, _CkptVal]:
+        rows = self._sql.fetchall(
+            "SELECT contract_id, impact_json, gazettes_json, statutes_json, is_hit FROM portfolio_job_checkpoints WHERE job_id = ?",
+            (job_id,),
+        )
+        return {
+            str(r[0]): (
+                _d.PortfolioContractImpact.model_validate_json(str(r[1])),
                 list(json.loads(str(r[2]))),
                 list(json.loads(str(r[3]))),
                 bool(r[4]),
             )
-        return out
+            for r in rows
+        }
 
     def clear_checkpoints(self, job_id: str) -> None:
-        with sqlite_write_tx(self._conn, self._lock):
-            self._conn.execute(
-                "DELETE FROM portfolio_job_checkpoints WHERE job_id = ?",
-                (job_id,),
-            )
+        self._sql.delete_where("portfolio_job_checkpoints", "job_id = ?", (job_id,))
 
-    def _claim_job_locked(
-        self,
-        job: PortfolioJobStatusResponse,
-        worker_id: str,
-        lease_seconds: float,
-        now_dt: datetime,
-    ) -> PortfolioJobStatusResponse | None:
-        now_iso = now_dt.isoformat()
-        exp_iso = (now_dt + timedelta(seconds=max(0.01, lease_seconds))).isoformat()
-        claimed = job.model_copy(
-            update={
-                "status": "RUNNING",
-                "worker_id": worker_id,
-                "heartbeat_at": now_iso,
-                "lease_expires_at": exp_iso,
-                "started_at": job.started_at or now_iso,
-                "attempt_count": job.attempt_count + 1,
-            }
+    def _cas(self, j: _d.PortfolioJobStatusResponse, exp: str, now: datetime) -> bool:
+        return (
+            self._sql.execute(
+                "UPDATE portfolio_jobs SET status = ?, payload_json = ?, updated_at = ? WHERE job_id = ? AND status = ?",
+                (j.status, j.model_dump_json(), now.isoformat(), j.job_id, exp),
+            )
+            == 1
         )
-        cur = self._conn.execute(
-            """
-            UPDATE portfolio_jobs
-            SET status = ?, payload_json = ?, updated_at = ?
-            WHERE job_id = ? AND status = 'QUEUED'
-            """,
-            (claimed.status, claimed.model_dump_json(), now_iso, claimed.job_id),
-        )
-        return claimed if int(cur.rowcount or 0) == 1 else None
 
     def claim_next_queued_job(
-        self,
-        worker_id: str,
-        lease_seconds: float,
-        *,
-        now: datetime | None = None,
-    ) -> PortfolioJobStatusResponse | None:
-        now_dt = now or datetime.now(UTC)
-        with sqlite_write_tx(self._conn, self._lock):
-            rows = self._conn.execute(
-                "SELECT payload_json FROM portfolio_jobs WHERE status = ?",
-                ("QUEUED",),
-            ).fetchall()
-            if not rows:
-                return None
-            candidates = sorted(
+        self, worker_id: str, lease_seconds: float, *, now: datetime | None = None
+    ) -> _d.PortfolioJobStatusResponse | None:
+        nd = now or datetime.now(UTC)
+        with self._sql.tx():
+            return next(
                 (
-                    PortfolioJobStatusResponse.model_validate_json(str(r[0]))
-                    for r in rows
+                    cl
+                    for c in self.list_jobs(status="QUEUED")
+                    if self._cas(
+                        cl := _apply_claim(c, worker_id, lease_seconds, nd),
+                        "QUEUED",
+                        nd,
+                    )
                 ),
-                key=lambda j: j.created_at,
+                None,
             )
-            for candidate in candidates:
-                claimed = self._claim_job_locked(
-                    candidate, worker_id, lease_seconds, now_dt
-                )
-                if claimed is not None:
-                    return claimed
-            return None
 
     def claim_job_by_id(
         self,
@@ -1190,17 +771,23 @@ class SQLitePortfolioJobStore:
         lease_seconds: float,
         *,
         now: datetime | None = None,
-    ) -> PortfolioJobStatusResponse | None:
-        now_dt = now or datetime.now(UTC)
-        with sqlite_write_tx(self._conn, self._lock):
-            row = self._conn.execute(
-                "SELECT payload_json FROM portfolio_jobs WHERE job_id = ? AND status = ?",
-                (job_id, "QUEUED"),
-            ).fetchone()
-            if row is None:
+    ) -> _d.PortfolioJobStatusResponse | None:
+        nd = now or datetime.now(UTC)
+        with self._sql.tx():
+            if not (
+                row := self._sql.fetchone(
+                    "SELECT payload_json FROM portfolio_jobs WHERE job_id = ? AND status = 'QUEUED'",
+                    (job_id,),
+                )
+            ):
                 return None
-            job = PortfolioJobStatusResponse.model_validate_json(str(row[0]))
-            return self._claim_job_locked(job, worker_id, lease_seconds, now_dt)
+            cl = _apply_claim(
+                _d.PortfolioJobStatusResponse.model_validate_json(str(row[0])),
+                worker_id,
+                lease_seconds,
+                nd,
+            )
+            return cl if self._cas(cl, "QUEUED", nd) else None
 
     def renew_lease(
         self,
@@ -1210,91 +797,53 @@ class SQLitePortfolioJobStore:
         *,
         now: datetime | None = None,
     ) -> bool:
-        now_dt = now or datetime.now(UTC)
-        with sqlite_write_tx(self._conn, self._lock):
-            row = self._conn.execute(
-                "SELECT payload_json FROM portfolio_jobs WHERE job_id = ? AND status = 'RUNNING'",
-                (job_id,),
-            ).fetchone()
-            if row is None:
+        nd = now or datetime.now(UTC)
+        with self._sql.tx():
+            if not (
+                row := self._sql.fetchone(
+                    "SELECT payload_json FROM portfolio_jobs WHERE job_id = ? AND status = 'RUNNING'",
+                    (job_id,),
+                )
+            ):
                 return False
-            job = PortfolioJobStatusResponse.model_validate_json(str(row[0]))
-            if job.worker_id != worker_id:
-                return False
-            nxt = job.model_copy(
-                update={
-                    "heartbeat_at": now_dt.isoformat(),
-                    "lease_expires_at": (
-                        now_dt + timedelta(seconds=max(0.01, lease_seconds))
-                    ).isoformat(),
-                }
+            j = _d.PortfolioJobStatusResponse.model_validate_json(str(row[0]))
+            return j.worker_id == worker_id and self._cas(
+                _apply_renew(j, lease_seconds, nd), "RUNNING", nd
             )
-            cur = self._conn.execute(
-                """
-                UPDATE portfolio_jobs
-                SET status = ?, payload_json = ?, updated_at = ?
-                WHERE job_id = ? AND status = 'RUNNING'
-                """,
-                (nxt.status, nxt.model_dump_json(), now_dt.isoformat(), job_id),
-            )
-            return int(cur.rowcount or 0) == 1
 
     def reap_stale_leases(
         self, *, now: datetime | None = None
-    ) -> list[PortfolioJobStatusResponse]:
-        now_dt = now or datetime.now(UTC)
-        reaped: list[PortfolioJobStatusResponse] = []
-        with sqlite_write_tx(self._conn, self._lock):
-            for job in self.list_jobs(status="RUNNING"):
-                exp_dt = _parse_iso_dt(job.lease_expires_at)
-                if exp_dt is None or exp_dt > now_dt:
-                    continue
-                if job.attempt_count >= job.max_attempts:
-                    nxt = job.model_copy(
-                        update={
-                            "status": "DEAD_LETTER",
-                            "worker_id": None,
-                            "lease_expires_at": None,
-                            "last_error_code": "LEASE_EXPIRED_MAX_ATTEMPTS",
-                            "error": (
-                                f"Worker lease expired after {job.attempt_count}/"
-                                f"{job.max_attempts} attempts; moved to DEAD_LETTER."
-                            ),
-                            "completed_at": now_dt.isoformat(),
-                        }
-                    )
-                else:
-                    nxt = job.model_copy(
-                        update={
-                            "status": "QUEUED",
-                            "worker_id": None,
-                            "lease_expires_at": None,
-                            "last_error_code": "LEASE_EXPIRED",
-                            "error": (
-                                f"Stale lease from worker '{job.worker_id}' expired at "
-                                f"{job.lease_expires_at}; re-queued for crash recovery."
-                            ),
-                        }
-                    )
-                cur = self._conn.execute(
-                    """
-                    UPDATE portfolio_jobs
-                    SET status = ?, payload_json = ?, updated_at = ?
-                    WHERE job_id = ? AND status = 'RUNNING'
-                    """,
-                    (nxt.status, nxt.model_dump_json(), now_dt.isoformat(), job.job_id),
-                )
-                if int(cur.rowcount or 0) == 1:
-                    reaped.append(nxt)
-        return reaped
-
-    def close(self) -> None:
-        with self._lock:
-            self._conn.close()
+    ) -> list[_d.PortfolioJobStatusResponse]:
+        nd = now or datetime.now(UTC)
+        with self._sql.tx():
+            return [
+                nxt
+                for j in self.list_jobs(status="RUNNING")
+                if (exp := _parse_dt(j.lease_expires_at)) is not None
+                and exp <= nd
+                and self._cas(nxt := _apply_reap(j, nd), "RUNNING", nd)
+            ]
 
 
-class PostgresPortfolioJobStore:
-    """PostgreSQL durable portfolio job store via `psycopg` or injectable `connection_factory`."""
+class SQLitePortfolioJobStore(_SQLPortfolioJobStore):
+    """SQLite WAL-backed durable portfolio job store."""
+
+    def __init__(self, db_path: str | Path | None = None) -> None:
+        self._db_path = str(
+            db_path or settings.portfolio_job_db_path or "./lexgraph_portfolio_jobs.db"
+        )
+        self._init_adapter(SQLAdapter("sqlite", db_path=self._db_path))
+
+
+class InMemoryPortfolioJobStore(SQLitePortfolioJobStore):
+    """In-memory SQLite-backed portfolio job store preserving full CAS/lease semantics."""
+
+    def __init__(self) -> None:
+        super().__init__(db_path=":memory:")
+
+
+class PostgresPortfolioJobStore(_SQLPortfolioJobStore):
+    """PostgreSQL durable portfolio job store."""
 
     def __init__(
         self,
@@ -1302,416 +851,15 @@ class PostgresPortfolioJobStore:
         *,
         connection_factory: Callable[[], Any] | None = None,
     ) -> None:
-        resolved_dsn = (
-            dsn if dsn is not None else settings.portfolio_job_postgres_dsn
-        ).strip()
-        if connection_factory is None and not resolved_dsn:
+        res = (dsn if dsn is not None else settings.portfolio_job_postgres_dsn).strip()
+        if connection_factory is None and not res:
             raise RuntimeError(
                 "PORTFOLIO_JOB_STORE='postgres' requires PORTFOLIO_JOB_POSTGRES_DSN."
             )
-        self._dsn = resolved_dsn
-        self._connection_factory = connection_factory
-        self._lock = threading.RLock()
-        self._conn: Any | None = None
-        self._ensure_schema()
-
-    def _get_conn(self) -> Any:
-        if self._conn is None:
-            if self._connection_factory is not None:
-                self._conn = self._connection_factory()
-            else:
-                psycopg = importlib.import_module("psycopg")
-                self._conn = psycopg.connect(self._dsn)
-        return self._conn
-
-    def _ensure_schema(self) -> None:
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS portfolio_jobs (
-                        job_id TEXT PRIMARY KEY,
-                        tenant_id TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        payload_json TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
-                    )
-                    """
-                )
-                cur.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS portfolio_job_idempotency (
-                        tenant_id TEXT NOT NULL,
-                        idempotency_key TEXT NOT NULL,
-                        job_id TEXT NOT NULL,
-                        payload_fingerprint TEXT NOT NULL,
-                        created_at TEXT NOT NULL,
-                        PRIMARY KEY (tenant_id, idempotency_key)
-                    )
-                    """
-                )
-                cur.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS portfolio_job_requests (
-                        job_id TEXT PRIMARY KEY,
-                        request_json TEXT NOT NULL
-                    )
-                    """
-                )
-                cur.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS portfolio_job_checkpoints (
-                        job_id TEXT NOT NULL,
-                        contract_id TEXT NOT NULL,
-                        impact_json TEXT NOT NULL,
-                        gazettes_json TEXT NOT NULL,
-                        statutes_json TEXT NOT NULL,
-                        is_hit BOOLEAN NOT NULL,
-                        PRIMARY KEY (job_id, contract_id)
-                    )
-                    """
-                )
-            conn.commit()
-
-    def save(self, job: PortfolioJobStatusResponse) -> None:
-        payload_json = job.model_dump_json()
-        updated_at = datetime.now(UTC).isoformat()
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO portfolio_jobs
-                        (job_id, tenant_id, status, payload_json, updated_at)
-                    VALUES (%s, %s, %s, %s, %s)
-                    ON CONFLICT (job_id) DO UPDATE SET
-                        tenant_id = EXCLUDED.tenant_id,
-                        status = EXCLUDED.status,
-                        payload_json = EXCLUDED.payload_json,
-                        updated_at = EXCLUDED.updated_at
-                    """,
-                    (job.job_id, job.tenant_id, job.status, payload_json, updated_at),
-                )
-            conn.commit()
-
-    def get(
-        self, job_id: str, *, tenant_id: str | None = None
-    ) -> PortfolioJobStatusResponse | None:
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                if tenant_id is not None:
-                    cur.execute(
-                        "SELECT payload_json FROM portfolio_jobs WHERE job_id = %s AND tenant_id = %s",
-                        (job_id, tenant_id),
-                    )
-                else:
-                    cur.execute(
-                        "SELECT payload_json FROM portfolio_jobs WHERE job_id = %s",
-                        (job_id,),
-                    )
-                row = cur.fetchone()
-        if row is None:
-            return None
-        return PortfolioJobStatusResponse.model_validate_json(str(row[0]))
-
-    def list_jobs(
-        self, *, tenant_id: str | None = None, status: str | None = None
-    ) -> list[PortfolioJobStatusResponse]:
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                if tenant_id is not None and status is not None:
-                    cur.execute(
-                        "SELECT payload_json FROM portfolio_jobs WHERE tenant_id = %s AND status = %s",
-                        (tenant_id, status),
-                    )
-                elif tenant_id is not None:
-                    cur.execute(
-                        "SELECT payload_json FROM portfolio_jobs WHERE tenant_id = %s",
-                        (tenant_id,),
-                    )
-                elif status is not None:
-                    cur.execute(
-                        "SELECT payload_json FROM portfolio_jobs WHERE status = %s",
-                        (status,),
-                    )
-                else:
-                    cur.execute("SELECT payload_json FROM portfolio_jobs")
-                rows = cur.fetchall() if hasattr(cur, "fetchall") else []
-        jobs = [PortfolioJobStatusResponse.model_validate_json(str(r[0])) for r in rows]
-        return sorted(jobs, key=lambda j: j.created_at)
-
-    def register_idempotency(
-        self,
-        *,
-        tenant_id: str,
-        idempotency_key: str,
-        job_id: str,
-        payload_fingerprint: str,
-    ) -> None:
-        now_iso = datetime.now(UTC).isoformat()
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO portfolio_job_idempotency
-                        (tenant_id, idempotency_key, job_id, payload_fingerprint, created_at)
-                    VALUES (%s, %s, %s, %s, %s)
-                    ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
-                        job_id = EXCLUDED.job_id,
-                        payload_fingerprint = EXCLUDED.payload_fingerprint
-                    """,
-                    (tenant_id, idempotency_key, job_id, payload_fingerprint, now_iso),
-                )
-            conn.commit()
-
-    def lookup_idempotency(
-        self, *, tenant_id: str, idempotency_key: str
-    ) -> tuple[str, str] | None:
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT job_id, payload_fingerprint
-                    FROM portfolio_job_idempotency
-                    WHERE tenant_id = %s AND idempotency_key = %s
-                    """,
-                    (tenant_id, idempotency_key),
-                )
-                row = cur.fetchone()
-        if row is None:
-            return None
-        return str(row[0]), str(row[1])
-
-    def save_request(self, job_id: str, req: PortfolioAsyncJobRequest) -> None:
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO portfolio_job_requests (job_id, request_json)
-                    VALUES (%s, %s)
-                    ON CONFLICT (job_id) DO UPDATE SET request_json = EXCLUDED.request_json
-                    """,
-                    (job_id, req.model_dump_json()),
-                )
-            conn.commit()
-
-    def get_request(self, job_id: str) -> PortfolioAsyncJobRequest | None:
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT request_json FROM portfolio_job_requests WHERE job_id = %s",
-                    (job_id,),
-                )
-                row = cur.fetchone()
-        if row is None:
-            return None
-        return PortfolioAsyncJobRequest.model_validate_json(str(row[0]))
-
-    def save_checkpoint(
-        self,
-        *,
-        job_id: str,
-        contract_id: str,
-        impact: PortfolioContractImpact,
-        gazettes: Collection[str],
-        statutes: Collection[str],
-        is_hit: bool,
-    ) -> None:
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO portfolio_job_checkpoints
-                        (job_id, contract_id, impact_json, gazettes_json, statutes_json, is_hit)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (job_id, contract_id) DO UPDATE SET
-                        impact_json = EXCLUDED.impact_json,
-                        gazettes_json = EXCLUDED.gazettes_json,
-                        statutes_json = EXCLUDED.statutes_json,
-                        is_hit = EXCLUDED.is_hit
-                    """,
-                    (
-                        job_id,
-                        contract_id,
-                        impact.model_dump_json(),
-                        json.dumps(sorted(gazettes)),
-                        json.dumps(sorted(statutes)),
-                        bool(is_hit),
-                    ),
-                )
-            conn.commit()
-
-    def list_checkpoints(
-        self, job_id: str
-    ) -> dict[str, tuple[PortfolioContractImpact, list[str], list[str], bool]]:
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT contract_id, impact_json, gazettes_json, statutes_json, is_hit
-                    FROM portfolio_job_checkpoints
-                    WHERE job_id = %s
-                    """,
-                    (job_id,),
-                )
-                rows = cur.fetchall() if hasattr(cur, "fetchall") else []
-        out: dict[str, tuple[PortfolioContractImpact, list[str], list[str], bool]] = {}
-        for r in rows:
-            out[str(r[0])] = (
-                PortfolioContractImpact.model_validate_json(str(r[1])),
-                list(json.loads(str(r[2]))),
-                list(json.loads(str(r[3]))),
-                bool(r[4]),
-            )
-        return out
-
-    def clear_checkpoints(self, job_id: str) -> None:
-        with self._lock:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                cur.execute(
-                    "DELETE FROM portfolio_job_checkpoints WHERE job_id = %s",
-                    (job_id,),
-                )
-            conn.commit()
-
-    def claim_next_queued_job(
-        self,
-        worker_id: str,
-        lease_seconds: float,
-        *,
-        now: datetime | None = None,
-    ) -> PortfolioJobStatusResponse | None:
-        now_dt = now or datetime.now(UTC)
-        with self._lock:
-            queued = self.list_jobs(status="QUEUED")
-            if not queued:
-                return None
-            job = queued[0]
-            now_iso = now_dt.isoformat()
-            claimed = job.model_copy(
-                update={
-                    "status": "RUNNING",
-                    "worker_id": worker_id,
-                    "heartbeat_at": now_iso,
-                    "lease_expires_at": (
-                        now_dt + timedelta(seconds=max(0.01, lease_seconds))
-                    ).isoformat(),
-                    "started_at": job.started_at or now_iso,
-                    "attempt_count": job.attempt_count + 1,
-                }
-            )
-            self.save(claimed)
-            return claimed
-
-    def claim_job_by_id(
-        self,
-        job_id: str,
-        worker_id: str,
-        lease_seconds: float,
-        *,
-        now: datetime | None = None,
-    ) -> PortfolioJobStatusResponse | None:
-        now_dt = now or datetime.now(UTC)
-        with self._lock:
-            job = self.get(job_id)
-            if job is None or job.status != "QUEUED":
-                return None
-            now_iso = now_dt.isoformat()
-            claimed = job.model_copy(
-                update={
-                    "status": "RUNNING",
-                    "worker_id": worker_id,
-                    "heartbeat_at": now_iso,
-                    "lease_expires_at": (
-                        now_dt + timedelta(seconds=max(0.01, lease_seconds))
-                    ).isoformat(),
-                    "started_at": job.started_at or now_iso,
-                    "attempt_count": job.attempt_count + 1,
-                }
-            )
-            self.save(claimed)
-            return claimed
-
-    def renew_lease(
-        self,
-        job_id: str,
-        worker_id: str,
-        lease_seconds: float,
-        *,
-        now: datetime | None = None,
-    ) -> bool:
-        now_dt = now or datetime.now(UTC)
-        with self._lock:
-            job = self.get(job_id)
-            if job is None or job.status != "RUNNING" or job.worker_id != worker_id:
-                return False
-            nxt = job.model_copy(
-                update={
-                    "heartbeat_at": now_dt.isoformat(),
-                    "lease_expires_at": (
-                        now_dt + timedelta(seconds=max(0.01, lease_seconds))
-                    ).isoformat(),
-                }
-            )
-            self.save(nxt)
-            return True
-
-    def reap_stale_leases(
-        self, *, now: datetime | None = None
-    ) -> list[PortfolioJobStatusResponse]:
-        now_dt = now or datetime.now(UTC)
-        reaped: list[PortfolioJobStatusResponse] = []
-        with self._lock:
-            for job in self.list_jobs(status="RUNNING"):
-                exp_dt = _parse_iso_dt(job.lease_expires_at)
-                if exp_dt is None or exp_dt > now_dt:
-                    continue
-                if job.attempt_count >= job.max_attempts:
-                    nxt = job.model_copy(
-                        update={
-                            "status": "DEAD_LETTER",
-                            "worker_id": None,
-                            "lease_expires_at": None,
-                            "last_error_code": "LEASE_EXPIRED_MAX_ATTEMPTS",
-                            "error": (
-                                f"Worker lease expired after {job.attempt_count}/"
-                                f"{job.max_attempts} attempts; moved to DEAD_LETTER."
-                            ),
-                            "completed_at": now_dt.isoformat(),
-                        }
-                    )
-                else:
-                    nxt = job.model_copy(
-                        update={
-                            "status": "QUEUED",
-                            "worker_id": None,
-                            "lease_expires_at": None,
-                            "last_error_code": "LEASE_EXPIRED",
-                            "error": (
-                                f"Stale lease from worker '{job.worker_id}' expired at "
-                                f"{job.lease_expires_at}; re-queued for crash recovery."
-                            ),
-                        }
-                    )
-                self.save(nxt)
-                reaped.append(nxt)
-        return reaped
-
-    def close(self) -> None:
-        with self._lock:
-            if self._conn is not None and hasattr(self._conn, "close"):
-                self._conn.close()
-                self._conn = None
+        self._dsn, self._connection_factory = res, connection_factory
+        self._init_adapter(
+            SQLAdapter("postgres", dsn=res, connection_factory=connection_factory)
+        )
 
 
 def build_portfolio_job_store(
@@ -1720,34 +868,28 @@ def build_portfolio_job_store(
     db_path: str | Path | None = None,
     postgres_dsn: str | None = None,
 ) -> PortfolioJobStoreBackend:
-    """Instantiates configured portfolio job persistence backend."""
-    chosen = (backend or settings.portfolio_job_store or "memory").strip().lower()
-    if chosen == "memory":
+    """Instantiate configured portfolio job persistence backend."""
+    ch = (backend or settings.portfolio_job_store or "memory").strip().lower()
+    if ch == "memory":
         return InMemoryPortfolioJobStore()
-    if chosen == "sqlite":
+    if ch == "sqlite":
         return SQLitePortfolioJobStore(db_path=db_path)
-    if chosen == "postgres":
+    if ch == "postgres":
         return PostgresPortfolioJobStore(dsn=postgres_dsn)
     raise ValueError(
-        f"Unsupported PORTFOLIO_JOB_STORE={chosen!r}; expected 'memory', 'sqlite', or 'postgres'."
+        f"Unsupported PORTFOLIO_JOB_STORE={ch!r}; expected 'memory', 'sqlite', or 'postgres'."
     )
 
 
 class PortfolioJobManager:
-    """
-    Crash-recoverable, lease-based async portfolio blast-radius queue supporting:
-      - `Idempotency-Key` deduplication (scoped by `tenant_id` + SHA-256 fingerprint)
-      - Atomic worker leases, heartbeats, and per-contract crash checkpoints
-      - Stale-lease reaper & Dead-Letter Queue (`DEAD_LETTER`) with admin requeue
-      - SSRF-validated dual-signed outbound webhooks & Clause-AST isomorphic caching
-    """
+    """Crash-recoverable, lease-based async portfolio blast-radius queue."""
 
     def __init__(
         self,
         *,
         store: TemporalGraphStore | None = None,
         job_store: PortfolioJobStoreBackend | None = None,
-        clause_cache: ClauseASTCache | None = None,
+        clause_cache: _cc.ClauseASTCache | None = None,
         webhook_transport: httpx.BaseTransport | None = None,
         dns_resolver: DNSResolver | None = None,
         signer: AttestationSigner | None = None,
@@ -1758,35 +900,37 @@ class PortfolioJobManager:
         max_attempts: int | None = None,
         worker_mode: str | None = None,
         contract_evaluator: Callable[
-            ..., tuple[PortfolioContractImpact, list[str], list[str], bool]
+            ..., tuple[_d.PortfolioContractImpact, list[str], list[str], bool]
         ]
         | None = None,
     ) -> None:
-        self._store = store
-        self._lock = threading.RLock()
-        self._job_store: PortfolioJobStoreBackend = (
+        self._store, self._lock = store, threading.RLock()
+        self._job_store = (
             job_store if job_store is not None else build_portfolio_job_store()
         )
-        self._clause_cache: ClauseASTCache | None = (
-            clause_cache if clause_cache is not None else default_clause_cache
+        self._clause_cache: _cc.ClauseASTCache | None = (
+            clause_cache if clause_cache is not None else _cc.default_clause_cache
         )
-        self._webhook_transport = webhook_transport
-        self._dns_resolver = dns_resolver
-        self._signer = signer or default_attestation_ledger.signer
-        self._hmac_secret = hmac_secret
-        self._webhook_max_attempts = webhook_max_attempts
-        self._webhook_backoff_base_seconds = webhook_backoff_base_seconds
+        self._webhook_transport, self._dns_resolver = webhook_transport, dns_resolver
+        self._signer, self._hmac_secret = (
+            signer or default_attestation_ledger.signer,
+            hmac_secret,
+        )
+        self._webhook_max_attempts, self._webhook_backoff_base_seconds = (
+            webhook_max_attempts,
+            webhook_backoff_base_seconds,
+        )
         self._lease_seconds = float(
-            lease_seconds
-            if lease_seconds is not None
-            else settings.portfolio_job_lease_seconds
+            settings.portfolio_job_lease_seconds
+            if lease_seconds is None
+            else lease_seconds
         )
         self._max_attempts = max(
             1,
             int(
-                max_attempts
-                if max_attempts is not None
-                else settings.portfolio_job_max_attempts
+                settings.portfolio_job_max_attempts
+                if max_attempts is None
+                else max_attempts
             ),
         )
         self._worker_mode = (
@@ -1810,40 +954,49 @@ class PortfolioJobManager:
         self,
         *,
         job_id: str,
-        req: PortfolioAsyncJobRequest,
-        final_job: PortfolioJobStatusResponse,
+        req: _d.PortfolioAsyncJobRequest,
+        final_job: _d.PortfolioJobStatusResponse,
     ) -> None:
         if not req.webhook_url:
             return
-        result_summary: dict[str, Any] | None = None
-        if final_job.result is not None:
-            result_summary = {
-                "total_contracts_scanned": final_job.result.total_contracts_scanned,
-                "impacted_contracts_count": final_job.result.impacted_contracts_count,
-                "newly_non_compliant_count": final_job.result.newly_non_compliant_count,
-                "newly_commenced_gazettes": final_job.result.newly_commenced_gazettes,
+        r = final_job.result
+        summary = (
+            {
+                k: getattr(r, k)
+                for k in (
+                    "total_contracts_scanned",
+                    "impacted_contracts_count",
+                    "newly_non_compliant_count",
+                    "newly_commenced_gazettes",
+                )
             }
-        webhook_payload = {
-            "event": (
-                "portfolio_job.completed"
-                if final_job.status == "COMPLETED"
-                else "portfolio_job.failed"
-            ),
-            "job_id": final_job.job_id,
-            "tenant_id": final_job.tenant_id,
-            "status": final_job.status,
-            "total_contracts": final_job.total_contracts,
-            "processed_contracts": final_job.processed_contracts,
-            "cache_hits": final_job.cache_hits,
-            "cache_misses": final_job.cache_misses,
-            "completed_at": final_job.completed_at,
-            "error": final_job.error,
-            "last_error_code": final_job.last_error_code,
-            "summary": result_summary,
+            if r
+            else None
+        )
+        payload = {
+            "event": "portfolio_job.completed"
+            if final_job.status == "COMPLETED"
+            else "portfolio_job.failed",
+            **{
+                k: getattr(final_job, k)
+                for k in (
+                    "job_id",
+                    "tenant_id",
+                    "status",
+                    "total_contracts",
+                    "processed_contracts",
+                    "cache_hits",
+                    "cache_misses",
+                    "completed_at",
+                    "error",
+                    "last_error_code",
+                )
+            },
+            "summary": summary,
         }
-        delivery = deliver_signed_webhook(
+        deliv = deliver_signed_webhook(
             webhook_url=req.webhook_url,
-            payload=webhook_payload,
+            payload=payload,
             hmac_secret=self._hmac_secret,
             signer=self._signer,
             dns_resolver=self._dns_resolver,
@@ -1852,348 +1005,287 @@ class PortfolioJobManager:
             backoff_base_seconds=self._webhook_backoff_base_seconds,
         )
         with self._lock:
-            cur = self._job_store.get(job_id) or final_job
-            self._job_store.save(cur.model_copy(update={"webhook_delivery": delivery}))
+            self._job_store.save(
+                (self._job_store.get(job_id) or final_job).model_copy(
+                    update={"webhook_delivery": deliv}
+                )
+            )
 
     def process_claimed_job(
         self,
-        claimed_job: PortfolioJobStatusResponse,
+        claimed_job: _d.PortfolioJobStatusResponse,
         *,
         worker_id: str,
         store: TemporalGraphStore | None = None,
         lease_seconds: float | None = None,
-    ) -> PortfolioJobStatusResponse:
-        """
-        Executes a claimed `RUNNING` job resuming from any persisted per-contract
-        checkpoints without re-evaluating already completed contracts.
-        """
-        job_id = claimed_job.job_id
-        tenant_id = claimed_job.tenant_id
-        eff_lease = float(
-            lease_seconds if lease_seconds is not None else self._lease_seconds
-        )
-        req = self._job_store.get_request(job_id)
-        if req is None:
-            dead = claimed_job.model_copy(
-                update={
-                    "status": "DEAD_LETTER",
-                    "worker_id": None,
-                    "lease_expires_at": None,
-                    "last_error_code": "MISSING_JOB_REQUEST",
-                    "error": f"Request payload missing for portfolio job '{job_id}'.",
-                    "completed_at": datetime.now(UTC).isoformat(),
-                }
-            )
-            self._job_store.save(dead)
-            return dead
+    ) -> _d.PortfolioJobStatusResponse:
+        """Execute a claimed `RUNNING` job resuming from persisted checkpoints."""
+        jid, tid = claimed_job.job_id, claimed_job.tenant_id
+        eff_l = float(self._lease_seconds if lease_seconds is None else lease_seconds)
 
-        active_store = store or self._get_store()
-        existing_checkpoints = self._job_store.list_checkpoints(job_id)
-
-        impacts: list[PortfolioContractImpact] = []
-        all_gazettes: set[str] = set()
-        all_statutes: set[str] = set()
-        cache_hits = 0
-        cache_misses = 0
-        remaining_contracts: list[PortfolioContractInput] = []
-
-        for contract in req.contracts:
-            cid = contract.contract_id or contract.document_id
-            ckpt = existing_checkpoints.get(cid)
-            if ckpt is not None:
-                imp, gz, st, is_hit = ckpt
-                impacts.append(imp)
-                all_gazettes.update(gz)
-                all_statutes.update(st)
-                if is_hit:
-                    cache_hits += 1
-                else:
-                    cache_misses += 1
-            else:
-                remaining_contracts.append(contract)
-
-        processed = len(impacts)
-
-        def _update_job(**updates: Any) -> PortfolioJobStatusResponse:
+        def _upd(**kw: Any) -> _d.PortfolioJobStatusResponse:
             with self._lock:
-                cur = self._job_store.get(job_id) or claimed_job
-                nxt = cur.model_copy(update=updates)
+                nxt = (self._job_store.get(jid) or claimed_job).model_copy(update=kw)
                 self._job_store.save(nxt)
                 return nxt
 
+        if (req := self._job_store.get_request(jid)) is None:
+            return _upd(
+                status="DEAD_LETTER",
+                worker_id=None,
+                lease_expires_at=None,
+                last_error_code="MISSING_JOB_REQUEST",
+                error=f"Request payload missing for portfolio job '{jid}'.",
+                completed_at=_now_iso(),
+            )
+        active_st, ckpts = (
+            store or self._get_store(),
+            self._job_store.list_checkpoints(jid),
+        )
+        impacts, all_gz, all_st, rem = (
+            list[_d.PortfolioContractImpact](),
+            set[str](),
+            set[str](),
+            list[_d.PortfolioContractInput](),
+        )
+        hits = misses = 0
+        for c in req.contracts:
+            if (ck := ckpts.get(c.contract_id or c.document_id)) is not None:
+                impacts.append(ck[0])
+                all_gz.update(ck[1])
+                all_st.update(ck[2])
+                hits, misses = hits + int(ck[3]), misses + int(not ck[3])
+            else:
+                rem.append(c)
+        proc = len(impacts)
         try:
-            with measure_latency_ms() as elapsed_holder:
-                if remaining_contracts:
-                    window_cache = _build_window_cache(
-                        contracts=remaining_contracts,
+            with measure_latency_ms() as el:
+                if rem:
+                    wc = _build_window_cache(
+                        contracts=rem,
                         from_date=req.from_date,
                         to_date=req.to_date,
                         default_regimes=req.regimes,
                         default_territorial_scope=req.default_territorial_scope,
-                        store=active_store,
+                        store=active_st,
                     )
-                    worker_count = min(
-                        req.max_workers, max(1, len(remaining_contracts))
-                    )
-                    with ThreadPoolExecutor(max_workers=worker_count) as pool:
-                        fut_to_cid: dict[Future[Any], str] = {}
-                        for contract in remaining_contracts:
-                            cid = contract.contract_id or contract.document_id
-                            reg_key, eff_scope, _ = _window_cache_key(
-                                contract, req.regimes, req.default_territorial_scope
-                            )
-                            fut = pool.submit(
+                    with ThreadPoolExecutor(
+                        max_workers=min(req.max_workers, max(1, len(rem)))
+                    ) as pool:
+                        futs = {
+                            pool.submit(
                                 self._contract_evaluator,
-                                contract=contract,
+                                contract=c,
                                 from_date=req.from_date,
                                 to_date=req.to_date,
                                 default_regimes=req.regimes,
                                 default_territorial_scope=req.default_territorial_scope,
                                 persona=req.persona,
-                                store=active_store,
-                                precomputed_window=window_cache[(reg_key, eff_scope)],
+                                store=active_st,
+                                precomputed_window=wc[
+                                    _window_cache_key(
+                                        c, req.regimes, req.default_territorial_scope
+                                    )[:2]
+                                ],
                                 clause_cache=self._clause_cache,
                                 cache_bypass=req.cache_bypass,
-                                tenant_id=tenant_id,
-                            )
-                            fut_to_cid[fut] = cid
-
-                        for fut in as_completed(fut_to_cid):
-                            cid = fut_to_cid[fut]
-                            impact, ckpt_gz, ckpt_st, is_hit = fut.result()
+                                tenant_id=tid,
+                            ): (c.contract_id or c.document_id)
+                            for c in rem
+                        }
+                        for fut in as_completed(futs):
+                            cid, (imp, cgz, cst, hit) = futs[fut], fut.result()
                             self._job_store.save_checkpoint(
-                                job_id=job_id,
+                                job_id=jid,
                                 contract_id=cid,
-                                impact=impact,
-                                gazettes=sorted(ckpt_gz),
-                                statutes=sorted(ckpt_st),
-                                is_hit=is_hit,
+                                impact=imp,
+                                gazettes=sorted(cgz),
+                                statutes=sorted(cst),
+                                is_hit=hit,
                             )
-                            impacts.append(impact)
-                            all_gazettes.update(ckpt_gz)
-                            all_statutes.update(ckpt_st)
-                            processed += 1
-                            if is_hit:
-                                cache_hits += 1
-                            else:
-                                cache_misses += 1
-                            self._job_store.renew_lease(job_id, worker_id, eff_lease)
-                            if processed % 10 == 0 or processed == len(req.contracts):
-                                _update_job(
-                                    processed_contracts=processed,
-                                    cache_hits=cache_hits,
-                                    cache_misses=cache_misses,
+                            impacts.append(imp)
+                            all_gz.update(cgz)
+                            all_st.update(cst)
+                            proc, hits, misses = (
+                                proc + 1,
+                                hits + int(hit),
+                                misses + int(not hit),
+                            )
+                            self._job_store.renew_lease(jid, worker_id, eff_l)
+                            if proc % 10 == 0 or proc == len(req.contracts):
+                                _upd(
+                                    processed_contracts=proc,
+                                    cache_hits=hits,
+                                    cache_misses=misses,
                                 )
-
-            resp = _assemble_portfolio_response(
-                from_date=req.from_date,
-                to_date=req.to_date,
-                impacts=impacts,
-                all_gazettes=all_gazettes,
-                all_statutes=all_statutes,
-                elapsed_ms=elapsed_holder[0],
-            )
             emit_otel_attributes(
                 {
-                    "lexgraph.portfolio.job_id": job_id,
-                    "lexgraph.cache_hits": cache_hits,
-                    "lexgraph.cache_misses": cache_misses,
-                    "lexgraph.cache_hit": cache_hits > 0,
-                    "lexgraph.tenant_id": tenant_id,
+                    "lexgraph.portfolio.job_id": jid,
+                    "lexgraph.cache_hits": hits,
+                    "lexgraph.cache_misses": misses,
+                    "lexgraph.cache_hit": hits > 0,
+                    "lexgraph.tenant_id": tid,
                 }
             )
-            final_job = _update_job(
+            final = _upd(
                 status="COMPLETED",
-                processed_contracts=processed,
-                cache_hits=cache_hits,
-                cache_misses=cache_misses,
+                processed_contracts=proc,
+                cache_hits=hits,
+                cache_misses=misses,
                 worker_id=None,
                 lease_expires_at=None,
                 last_error_code=None,
                 error=None,
-                completed_at=datetime.now(UTC).isoformat(),
-                result=resp,
+                completed_at=_now_iso(),
+                result=_assemble_portfolio_response(
+                    from_date=req.from_date,
+                    to_date=req.to_date,
+                    impacts=impacts,
+                    all_gazettes=all_gz,
+                    all_statutes=all_st,
+                    elapsed_ms=el[0],
+                ),
             )
-            self._deliver_webhook_if_configured(
-                job_id=job_id, req=req, final_job=final_job
-            )
-            return self._job_store.get(job_id) or final_job
+            self._deliver_webhook_if_configured(job_id=jid, req=req, final_job=final)
+            return self._job_store.get(jid) or final
         except (ValueError, TypeError, KeyError, RuntimeError, OSError) as exc:
-            cur_job = self._job_store.get(job_id) or claimed_job
-            err_code = type(exc).__name__
-            if cur_job.attempt_count >= cur_job.max_attempts:
-                dead_job = _update_job(
-                    status="DEAD_LETTER",
-                    processed_contracts=processed,
-                    cache_hits=cache_hits,
-                    cache_misses=cache_misses,
-                    worker_id=None,
-                    lease_expires_at=None,
-                    last_error_code=err_code,
-                    error=str(exc),
-                    completed_at=datetime.now(UTC).isoformat(),
-                )
-                self._deliver_webhook_if_configured(
-                    job_id=job_id, req=req, final_job=dead_job
-                )
-                return self._job_store.get(job_id) or dead_job
-
-            requeued_job = _update_job(
-                status="QUEUED",
-                processed_contracts=processed,
-                cache_hits=cache_hits,
-                cache_misses=cache_misses,
-                worker_id=None,
-                lease_expires_at=None,
-                last_error_code=err_code,
-                error=str(exc),
-            )
-            return requeued_job
+            cur = self._job_store.get(jid) or claimed_job
+            dead = cur.attempt_count >= cur.max_attempts
+            kw: dict[str, Any] = {
+                "status": "DEAD_LETTER" if dead else "QUEUED",
+                "processed_contracts": proc,
+                "cache_hits": hits,
+                "cache_misses": misses,
+                "worker_id": None,
+                "lease_expires_at": None,
+                "last_error_code": type(exc).__name__,
+                "error": str(exc),
+            }
+            if dead:
+                kw["completed_at"] = _now_iso()
+            nxt = _upd(**kw)
+            if dead:
+                self._deliver_webhook_if_configured(job_id=jid, req=req, final_job=nxt)
+                return self._job_store.get(jid) or nxt
+            return nxt
 
     def _dispatch_background_job(
-        self,
-        job_id: str,
-        *,
-        store: TemporalGraphStore | None = None,
+        self, job_id: str, *, store: TemporalGraphStore | None = None
     ) -> None:
-        worker_id = f"embedded-{uuid.uuid4().hex[:8]}"
-
-        def _run_job() -> None:
-            claimed = self._job_store.claim_job_by_id(
-                job_id, worker_id, self._lease_seconds
+        wid, pool = (
+            f"embedded-{uuid.uuid4().hex[:8]}",
+            ThreadPoolExecutor(max_workers=1),
+        )
+        fut = pool.submit(
+            lambda: (
+                (
+                    cl := self._job_store.claim_job_by_id(
+                        job_id, wid, self._lease_seconds
+                    )
+                )
+                and self.process_claimed_job(
+                    cl, worker_id=wid, store=store, lease_seconds=self._lease_seconds
+                )
             )
-            if claimed is None:
-                return
-            self.process_claimed_job(
-                claimed,
-                worker_id=worker_id,
-                store=store,
-                lease_seconds=self._lease_seconds,
-            )
-
-        runner_pool = ThreadPoolExecutor(max_workers=1)
-        runner_fut = runner_pool.submit(_run_job)
-        runner_pool.shutdown(wait=False)
+        )
+        pool.shutdown(wait=False)
         with self._lock:
-            self._futures[job_id] = runner_fut
+            self._futures[job_id] = fut  # type: ignore[assignment]
 
     def submit_job_with_meta(
         self,
-        req: PortfolioAsyncJobRequest,
+        req: _d.PortfolioAsyncJobRequest,
         *,
         tenant_id: str = "default-tenant",
         store: TemporalGraphStore | None = None,
         idempotency_key: str | None = None,
         auto_dispatch: bool | None = None,
-    ) -> tuple[PortfolioJobStatusResponse, bool]:
-        """
-        Submits an async portfolio job with optional `Idempotency-Key` deduplication.
-        Returns `(job, is_duplicate)`. Raises `IdempotencyConflictError` if the same key
-        is reused with a differing payload within the same tenant.
-        """
+    ) -> tuple[_d.PortfolioJobStatusResponse, bool]:
         if req.from_date > req.to_date:
             raise ValueError(
                 f"from_date ({req.from_date.isoformat()}) must be on or before to_date ({req.to_date.isoformat()})."
             )
-
         if req.webhook_url:
             validate_webhook_url_ssrf(req.webhook_url, dns_resolver=self._dns_resolver)
-
-        clean_key = idempotency_key.strip() if idempotency_key else None
-        if clean_key == "":
-            clean_key = None
-        fingerprint = compute_job_payload_fingerprint(req)
-
+        ck, fp = (
+            (idempotency_key.strip() or None) if idempotency_key else None,
+            compute_job_payload_fingerprint(req),
+        )
         with self._lock:
-            if clean_key is not None:
-                existing = self._job_store.lookup_idempotency(
-                    tenant_id=tenant_id, idempotency_key=clean_key
+            if ck is not None and (
+                ex := self._job_store.lookup_idempotency(
+                    tenant_id=tenant_id, idempotency_key=ck
                 )
-                if existing is not None:
-                    existing_job_id, existing_fp = existing
-                    if existing_fp != fingerprint:
-                        raise IdempotencyConflictError(
-                            f"Idempotency-Key '{clean_key}' already bound to a different payload "
-                            f"for tenant '{tenant_id}'."
-                        )
-                    existing_job = self._job_store.get(
-                        existing_job_id, tenant_id=tenant_id
+            ):
+                if ex[1] != fp:
+                    raise IdempotencyConflictError(
+                        f"Idempotency-Key '{ck}' already bound to a different payload for tenant '{tenant_id}'."
                     )
-                    if existing_job is not None:
-                        return existing_job, True
-
-            job_id = f"PJOB-{uuid.uuid4().hex[:10].upper()}"
-            now_iso = datetime.now(UTC).isoformat()
-            initial_delivery = (
-                WebhookDeliveryStatus(webhook_url=req.webhook_url, status="PENDING")
-                if req.webhook_url
-                else None
-            )
-            initial = PortfolioJobStatusResponse(
-                job_id=job_id,
+                if ej := self._job_store.get(ex[0], tenant_id=tenant_id):
+                    return ej, True
+            jid = f"PJOB-{uuid.uuid4().hex[:10].upper()}"
+            init = _d.PortfolioJobStatusResponse(
+                job_id=jid,
                 tenant_id=tenant_id,
                 status="QUEUED",
                 total_contracts=len(req.contracts),
-                processed_contracts=0,
                 max_workers=req.max_workers,
-                created_at=now_iso,
+                created_at=_now_iso(),
                 webhook_url=req.webhook_url,
-                webhook_delivery=initial_delivery,
-                cache_hits=0,
-                cache_misses=0,
-                idempotency_key=clean_key,
-                payload_fingerprint=fingerprint,
-                attempt_count=0,
+                webhook_delivery=_d.WebhookDeliveryStatus(
+                    webhook_url=req.webhook_url, status="PENDING"
+                )
+                if req.webhook_url
+                else None,
+                idempotency_key=ck,
+                payload_fingerprint=fp,
                 max_attempts=self._max_attempts,
             )
-            self._job_store.save(initial)
-            self._job_store.save_request(job_id, req)
-            if clean_key is not None:
+            self._job_store.save(init)
+            self._job_store.save_request(jid, req)
+            if ck is not None:
                 self._job_store.register_idempotency(
                     tenant_id=tenant_id,
-                    idempotency_key=clean_key,
-                    job_id=job_id,
-                    payload_fingerprint=fingerprint,
+                    idempotency_key=ck,
+                    job_id=jid,
+                    payload_fingerprint=fp,
                 )
-
-        should_dispatch = (
+        if (
             auto_dispatch
             if auto_dispatch is not None
             else (self._worker_mode != "external")
-        )
-        if should_dispatch:
-            self._dispatch_background_job(job_id, store=store)
-        return initial, False
+        ):
+            self._dispatch_background_job(jid, store=store)
+        return init, False
 
     def submit_job(
         self,
-        req: PortfolioAsyncJobRequest,
+        req: _d.PortfolioAsyncJobRequest,
         *,
         tenant_id: str = "default-tenant",
         store: TemporalGraphStore | None = None,
         idempotency_key: str | None = None,
         auto_dispatch: bool | None = None,
-    ) -> PortfolioJobStatusResponse:
-        job, _is_dup = self.submit_job_with_meta(
+    ) -> _d.PortfolioJobStatusResponse:
+        return self.submit_job_with_meta(
             req,
             tenant_id=tenant_id,
             store=store,
             idempotency_key=idempotency_key,
             auto_dispatch=auto_dispatch,
-        )
-        return job
+        )[0]
 
     def get_job(
         self, job_id: str, *, tenant_id: str | None = None
-    ) -> PortfolioJobStatusResponse | None:
+    ) -> _d.PortfolioJobStatusResponse | None:
         return self._job_store.get(job_id, tenant_id=tenant_id)
 
     def reap_stale_leases(
         self, *, now: datetime | None = None
-    ) -> list[PortfolioJobStatusResponse]:
+    ) -> list[_d.PortfolioJobStatusResponse]:
         return self._job_store.reap_stale_leases(now=now)
 
-    def list_dlq(self, *, tenant_id: str) -> list[PortfolioJobStatusResponse]:
+    def list_dlq(self, *, tenant_id: str) -> list[_d.PortfolioJobStatusResponse]:
         return self._job_store.list_jobs(tenant_id=tenant_id, status="DEAD_LETTER")
 
     def requeue_job(
@@ -2203,20 +1295,17 @@ class PortfolioJobManager:
         tenant_id: str,
         reset_checkpoints: bool = False,
         auto_dispatch: bool | None = None,
-    ) -> PortfolioJobStatusResponse | None:
+    ) -> _d.PortfolioJobStatusResponse | None:
         with self._lock:
-            job = self._job_store.get(job_id, tenant_id=tenant_id)
-            if job is None:
+            if (j := self._job_store.get(job_id, tenant_id=tenant_id)) is None:
                 return None
-            if job.status not in {"DEAD_LETTER", "FAILED"}:
+            if j.status not in {"DEAD_LETTER", "FAILED"}:
                 raise PortfolioJobStateError(
-                    f"Job '{job_id}' in status '{job.status}' cannot be requeued; "
-                    f"only DEAD_LETTER or FAILED jobs may be requeued."
+                    f"Job '{job_id}' in status '{j.status}' cannot be requeued; only DEAD_LETTER or FAILED jobs may be requeued."
                 )
             if reset_checkpoints:
                 self._job_store.clear_checkpoints(job_id)
-            now_iso = datetime.now(UTC).isoformat()
-            requeued = job.model_copy(
+            rq = j.model_copy(
                 update={
                     "status": "QUEUED",
                     "attempt_count": 0,
@@ -2226,19 +1315,17 @@ class PortfolioJobManager:
                     "completed_at": None,
                     "last_error_code": None,
                     "error": None,
-                    "requeued_at": now_iso,
+                    "requeued_at": _now_iso(),
                 }
             )
-            self._job_store.save(requeued)
-
-        should_dispatch = (
+            self._job_store.save(rq)
+        if (
             auto_dispatch
             if auto_dispatch is not None
             else (self._worker_mode != "external")
-        )
-        if should_dispatch:
+        ):
             self._dispatch_background_job(job_id)
-        return requeued
+        return rq
 
     def run_worker_once(
         self,
@@ -2247,26 +1334,22 @@ class PortfolioJobManager:
         lease_seconds: float | None = None,
         now: datetime | None = None,
         store: TemporalGraphStore | None = None,
-    ) -> PortfolioJobStatusResponse | None:
-        """Reaps expired leases and processes at most one queued job synchronously."""
-        eff_worker = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
-        eff_lease = float(
-            lease_seconds if lease_seconds is not None else self._lease_seconds
+    ) -> _d.PortfolioJobStatusResponse | None:
+        ew, el = (
+            worker_id or f"worker-{uuid.uuid4().hex[:8]}",
+            float(self._lease_seconds if lease_seconds is None else lease_seconds),
         )
         self.reap_stale_leases(now=now)
-        claimed = self._job_store.claim_next_queued_job(eff_worker, eff_lease, now=now)
-        if claimed is None:
-            return None
-        return self.process_claimed_job(
-            claimed,
-            worker_id=eff_worker,
-            store=store,
-            lease_seconds=eff_lease,
+        cl = self._job_store.claim_next_queued_job(ew, el, now=now)
+        return (
+            self.process_claimed_job(cl, worker_id=ew, store=store, lease_seconds=el)
+            if cl is not None
+            else None
         )
 
     def wait_for_job(
         self, job_id: str, *, timeout: float = 30.0
-    ) -> PortfolioJobStatusResponse | None:
+    ) -> _d.PortfolioJobStatusResponse | None:
         with self._lock:
             fut = self._futures.get(job_id)
         if fut is not None:

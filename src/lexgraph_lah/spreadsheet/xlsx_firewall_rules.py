@@ -8,19 +8,13 @@ from dataclasses import dataclass, field
 from lxml import etree
 
 from lexgraph_lah.config import settings
+from lexgraph_lah.core.ooxml import SAFE_XML_PARSER
 from lexgraph_lah.schemas.domain import DocumentSecurityFinding, RiskSeverity
 from lexgraph_lah.security.doc_firewall import _safe_excerpt
 
-SAFE_XML_PARSER = etree.XMLParser(
-    resolve_entities=False,
-    no_network=True,
-    load_dtd=False,
-    huge_tree=False,
-)
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-
-_FORMULA_INJECT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+_FORMULA_INJECT_RULES = (
     (
         re.compile(
             r"^[=+@-]\s*(?:cmd|powershell|wscript|cscript|mshta|certutil)\s*[|!]",
@@ -41,16 +35,13 @@ _FORMULA_INJECT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"HYPERLINK\s*\([^)]*(?:https?://|ftp://|\\\\)[^)]*&",
-            re.IGNORECASE,
+            r"HYPERLINK\s*\([^)]*(?:https?://|ftp://|\\\\)[^)]*&", re.IGNORECASE
         ),
         "Dynamic HYPERLINK exfiltration concatenation quarantined.",
     ),
 )
-
 _PART_CEILING_RE = re.compile(
-    r"^xl/(?:workbook\.xml|sharedStrings\.xml|styles\.xml|_rels/[^/]+\.rels|"
-    r"worksheets/[^/]+\.xml|comments\d*\.xml|threadedComments/[^/]+\.xml)$",
+    r"^xl/(?:workbook\.xml|sharedStrings\.xml|styles\.xml|_rels/[^/]+\.rels|worksheets/[^/]+\.xml|comments\d*\.xml|threadedComments/[^/]+\.xml)$",
     re.IGNORECASE,
 )
 
@@ -70,29 +61,25 @@ class XlsxFirewallResult:
 
 
 def parse_safe_xml(
-    raw_bytes: bytes,
-    part_name: str,
-    *,
-    max_part_bytes: int | None = None,
+    raw_bytes: bytes, part_name: str, *, max_part_bytes: int | None = None
 ) -> etree._Element:
     """Enforces per-part byte ceiling and parses XML safely with XXE/network disabled."""
-    limit = max_part_bytes or settings.docx_max_xml_part_bytes
-    if _PART_CEILING_RE.match(part_name) and len(raw_bytes) > limit:
+    lim = max_part_bytes or settings.docx_max_xml_part_bytes
+    if _PART_CEILING_RE.match(part_name) and len(raw_bytes) > lim:
         raise ValueError(
-            f"XML part '{part_name}' ({len(raw_bytes)} bytes) exceeds ceiling ({limit} bytes)."
+            f"XML part '{part_name}' ({len(raw_bytes)} bytes) exceeds ceiling ({lim} bytes)."
         )
     return etree.fromstring(raw_bytes, parser=SAFE_XML_PARSER)
 
 
 def detect_formula_injection(expr: str) -> str | None:
     """Returns rationale if formula/cell text contains DDE/CSV or exfiltration payload."""
-    cleaned = expr.strip()
-    if not cleaned:
-        return None
-    for pat, rationale in _FORMULA_INJECT_RULES:
-        if pat.search(cleaned):
-            return rationale
-    return None
+    cl = expr.strip()
+    return (
+        next((r for p, r in _FORMULA_INJECT_RULES if p.search(cl)), None)
+        if cl
+        else None
+    )
 
 
 def add_xlsx_finding(
@@ -105,7 +92,7 @@ def add_xlsx_finding(
     excerpt: str,
     rationale: str,
 ) -> None:
-    safe_ex = _safe_excerpt(excerpt)
+    ex = _safe_excerpt(excerpt)
     findings.append(
         DocumentSecurityFinding(
             finding_id=f"SEC-{len(findings) + 1:03d}",
@@ -113,9 +100,9 @@ def add_xlsx_finding(
             severity=severity,
             source_format="xlsx",
             location=location,
-            excerpt=safe_ex,
+            excerpt=ex,
             rationale=rationale,
             quarantined=True,
         )
     )
-    quarantined.append(safe_ex)
+    quarantined.append(ex)

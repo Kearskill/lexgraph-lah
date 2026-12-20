@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import cast
 
+from lexgraph_lah.cli.audit_cli import add_args_dsl
 from lexgraph_lah.cli.diff_rounds_formatters import render_diff_rounds_output
 from lexgraph_lah.deal_room.models import DealRoomDocRole
 from lexgraph_lah.deal_room.round_diff import DealRoomRoundDiffSolver
@@ -25,14 +26,25 @@ _BREACH_EQUIV = {
     "DIRECT_DEONTIC_REGRESSION",
     "STALLED_UNRESOLVED",
 }
+_DIFF_ARGS = """
+--baseline|req_path|-|-|-|Round t-1 dir, .zip, or .docx
+--incoming|req_path|-|-|-|Round t dir, .zip, or .docx
+--as-of|opt|as_of|None|-|Point-in-time ISO date (YYYY-MM-DD)
+--territory|opt|-|@t|-|-
+--regimes|opt|-|-|-|Comma-separated regime IDs
+--roles-json|opt|roles_json|None|-|Inline JSON or path mapping filenames to roles
+--format|opt|output_format|table|table,json,sarif,junit,lexpack|-
+--output|path|-|None|-|Output file path
+--fail-on|opt|fail_on|-|-|Comma-separated delta classes or NONE
+--fail-on-evasion|flag|-|-|-|Fail with exit code 1 when any CROSS_DOCUMENT_EVASION is detected
+"""
 
 
 def _parse_roles_arg(raw: str | None) -> dict[str, DealRoomDocRole] | None:
     if not raw:
         return None
     p = Path(raw)
-    text = p.read_text(encoding="utf-8") if p.is_file() else raw
-    obj = json.loads(text)
+    obj = json.loads(p.read_text(encoding="utf-8") if p.is_file() else raw)
     if not isinstance(obj, dict):
         raise TypeError("--roles-json must resolve to a JSON object.")
     return {str(k): cast(DealRoomDocRole, str(v)) for k, v in obj.items()}
@@ -43,58 +55,28 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="lexgraph-lah diff-rounds",
         description="Zero-token multi-round deal-room convergence & evasion diff gate.",
     )
-    ap.add_argument(
-        "--baseline", required=True, type=Path, help="Round t-1 dir, .zip, or .docx"
-    )
-    ap.add_argument(
-        "--incoming", required=True, type=Path, help="Round t dir, .zip, or .docx"
-    )
-    ap.add_argument("--as-of", dest="as_of", help="Point-in-time ISO date (YYYY-MM-DD)")
-    ap.add_argument("--territory", default=TerritorialScope.ALL_MALAYSIA.value)
-    ap.add_argument("--regimes", default="", help="Comma-separated regime IDs")
-    ap.add_argument(
-        "--roles-json",
-        dest="roles_json",
-        help="Inline JSON or path mapping filenames to roles",
-    )
-    ap.add_argument(
-        "--format",
-        dest="output_format",
-        choices=("table", "json", "sarif", "junit", "lexpack"),
-        default="table",
-    )
-    ap.add_argument("--output", type=Path, help="Output file path")
-    ap.add_argument(
-        "--fail-on",
-        dest="fail_on",
-        default="",
-        help="Comma-separated delta classes or NONE",
-    )
-    ap.add_argument(
-        "--fail-on-evasion",
-        action="store_true",
-        help="Fail with exit code 1 when any CROSS_DOCUMENT_EVASION is detected",
-    )
+    add_args_dsl(ap, _DIFF_ARGS, {"t": TerritorialScope.ALL_MALAYSIA.value})
     return ap
 
 
 def _evaluate_diff_exit(
     report: DealRoomRoundDiffReport, *, fail_on: str, fail_on_evasion: bool
 ) -> int:
-    tokens = {tok.strip().upper() for tok in (fail_on or "").split(",") if tok.strip()}
-    tokens.discard("NONE")
-    if "BREACH" in tokens:
-        tokens.discard("BREACH")
-        tokens.update(_BREACH_EQUIV)
+    toks = {t.strip().upper() for t in (fail_on or "").split(",") if t.strip()}
+    toks.discard("NONE")
+    if "BREACH" in toks:
+        toks.discard("BREACH")
+        toks.update(_BREACH_EQUIV)
     if fail_on_evasion:
-        tokens.add("CROSS_DOCUMENT_EVASION")
-    if not tokens:
+        toks.add("CROSS_DOCUMENT_EVASION")
+    if not toks:
         return 0
-    if any(d.classification in tokens for d in report.clause_deltas):
-        return 1
-    if "CROSS_DOCUMENT_EVASION" in tokens and report.evasion_witnesses:
-        return 1
-    return 0
+    return (
+        1
+        if any(d.classification in toks for d in report.clause_deltas)
+        or ("CROSS_DOCUMENT_EVASION" in toks and report.evasion_witnesses)
+        else 0
+    )
 
 
 def run_diff_rounds_cli(argv: Sequence[str] | None = None) -> int:
@@ -104,16 +86,13 @@ def run_diff_rounds_cli(argv: Sequence[str] | None = None) -> int:
         if not p.exists():
             print(f"Error: {lbl} path not found: {p}", file=sys.stderr)
             return 2
-
     try:
-        eff_date = date.fromisoformat(args.as_of) if args.as_of else date.today()
-        territory = TerritorialScope(args.territory)
+        eff_d = date.fromisoformat(args.as_of) if args.as_of else date.today()
         regs = (
-            [r.strip() for r in args.regimes.split(",") if r.strip()]
-            if args.regimes.strip()
+            [r.strip() for r in (args.regimes or "").split(",") if r.strip()]
+            if (args.regimes or "").strip()
             else None
         )
-        roles = _parse_roles_arg(args.roles_json)
         store = get_default_temporal_store()
         report = DealRoomRoundDiffSolver(
             store=store,
@@ -122,47 +101,43 @@ def run_diff_rounds_cli(argv: Sequence[str] | None = None) -> int:
         ).diff(
             args.baseline,
             args.incoming,
-            as_of_date=eff_date,
-            territory=territory,
+            as_of_date=eff_d,
+            territory=TerritorialScope(args.territory),
             regimes=regs,
             tenant_id="cli-offline",
             baseline_label=args.baseline.name,
             incoming_label=args.incoming.name,
-            role_overrides=roles,
+            role_overrides=_parse_roles_arg(args.roles_json),
             record_telemetry=False,
         )
     except (ZipBombError, ValueError, TypeError, FileNotFoundError) as exc:
         print(f"Error running diff-rounds: {exc}", file=sys.stderr)
         return 2
-
-    exit_code = _evaluate_diff_exit(
+    rc = _evaluate_diff_exit(
         report, fail_on=args.fail_on, fail_on_evasion=bool(args.fail_on_evasion)
     )
-    rendered_text, bundle_bytes = render_diff_rounds_output(
+    txt, bundle = render_diff_rounds_output(
         report,
         output_format=args.output_format,
         ledger=default_attestation_ledger,
         store=store,
     )
-    if bundle_bytes is not None:
+    if bundle is not None:
         out_p = args.output or Path(
             f"{report.baseline_packet_id}_VS_{report.incoming_packet_id}.lexpack.zip"
         )
         out_p.parent.mkdir(parents=True, exist_ok=True)
-        out_p.write_bytes(bundle_bytes)
-        print(
-            f"Wrote diff-rounds LEXPACK -> {out_p} (exit={exit_code})", file=sys.stderr
-        )
-        return exit_code
-
-    assert rendered_text is not None
+        out_p.write_bytes(bundle)
+        print(f"Wrote diff-rounds LEXPACK -> {out_p} (exit={rc})", file=sys.stderr)
+        return rc
+    assert txt is not None
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(rendered_text + "\n", encoding="utf-8")
+        args.output.write_text(txt + "\n", encoding="utf-8")
         print(
-            f"Wrote diff-rounds {args.output_format.upper()} -> {args.output} (exit={exit_code})",
+            f"Wrote diff-rounds {args.output_format.upper()} -> {args.output} (exit={rc})",
             file=sys.stderr,
         )
     else:
-        print(rendered_text)
-    return exit_code
+        print(txt)
+    return rc

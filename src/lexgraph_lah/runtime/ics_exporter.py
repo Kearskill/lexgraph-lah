@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from lexgraph_lah.runtime.calendar_my import MYT_TZ, to_myt
 from lexgraph_lah.runtime.models import ObligationLedgerRecord
 
-_VTIMEZONE_MYT: tuple[str, ...] = (
+_VTIMEZONE_MYT = (
     "BEGIN:VTIMEZONE",
     "TZID:Asia/Kuala_Lumpur",
     "X-LIC-LOCATION:Asia/Kuala_Lumpur",
@@ -21,7 +21,7 @@ _VTIMEZONE_MYT: tuple[str, ...] = (
 )
 
 
-def _escape_ics_text(text: str) -> str:
+def _esc(text: str) -> str:
     return (
         text.replace("\\", "\\\\")
         .replace(";", "\\;")
@@ -33,54 +33,41 @@ def _escape_ics_text(text: str) -> str:
 
 def fold_ics_line(line: str, max_octets: int = 75) -> str:
     """Folds an iCalendar content line safely at UTF-8 <= 75-octet boundaries."""
-    raw_bytes = line.encode("utf-8")
-    if len(raw_bytes) <= max_octets:
+    if len(line.encode("utf-8")) <= max_octets:
         return line
-    chunks: list[str] = []
-    cur = ""
-    cur_len = 0
-    limit = max_octets
+    chunks, cur, cur_len = list[str](), "", 0
     for ch in line:
-        ch_len = len(ch.encode("utf-8"))
-        if cur_len + ch_len > limit:
+        n = len(ch.encode("utf-8"))
+        if cur_len + n > max_octets:
             chunks.append(cur)
-            cur = " " + ch
-            cur_len = 1 + ch_len
-            limit = max_octets
+            cur, cur_len = " " + ch, 1 + n
         else:
-            cur += ch
-            cur_len += ch_len
+            cur, cur_len = cur + ch, cur_len + n
     if cur:
         chunks.append(cur)
     return "\r\n".join(chunks)
 
 
-def _fmt_myt_local(dt: datetime) -> str:
-    return to_myt(dt).strftime("%Y%m%dT%H%M%S")
-
-
 def export_obligations_ics(
-    record: ObligationLedgerRecord,
-    *,
-    include_dormant: bool = False,
+    record: ObligationLedgerRecord, *, include_dormant: bool = False
 ) -> str:
     """Exports tenant-scoped ObligationLedgerRecord as valid RFC 5545 .ics calendar."""
-    lines: list[str] = [
+    lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID:-//lexgraph-lah//v2.0.0 Malaysian Obligation Runtime//EN",
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
-        f"X-WR-CALNAME:{_escape_ics_text(f'LexGraph Obligations ({record.document_id})')}",
+        f"X-WR-CALNAME:{_esc(f'LexGraph Obligations ({record.document_id})')}",
         "X-WR-TIMEZONE:Asia/Kuala_Lumpur",
         *_VTIMEZONE_MYT,
     ]
-
+    dtstamp = record.updated_at.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
     for ob in record.obligations:
         if ob.effective_due_at is None:
             if not include_dormant:
                 continue
-            due_dt = datetime(
+            due = trig = datetime(
                 record.as_of_date.year,
                 record.as_of_date.month,
                 record.as_of_date.day,
@@ -89,37 +76,35 @@ def export_obligations_ics(
                 59,
                 tzinfo=MYT_TZ,
             )
-            trig_dt = due_dt
         else:
-            due_dt = to_myt(ob.effective_due_at)
-            trig_dt = to_myt(ob.triggered_at or due_dt)
-
-        total_mins = max(15, int((due_dt - trig_dt).total_seconds() // 60))
-        alarm_mins = max(15, total_mins // 4)
+            due, trig = (
+                to_myt(ob.effective_due_at),
+                to_myt(ob.triggered_at or ob.effective_due_at),
+            )
+        ds = due.strftime("%Y%m%dT%H%M%S")
+        alarm_m = max(15, max(15, int((due - trig).total_seconds() // 60)) // 4)
         desc = (
-            f"Obligation: {ob.obligation_id}\nRegime: {ob.regime_code}\n"
-            f"State: {ob.state}\nTerritory: {record.territory} ({record.weekend_override})\n"
-            f"Citation: {ob.statutory_citation}\n"
+            f"Obligation: {ob.obligation_id}\nRegime: {ob.regime_code}\nState: {ob.state}\n"
+            f"Territory: {record.territory} ({record.weekend_override})\nCitation: {ob.statutory_citation}\n"
             f"Chain Tip: {record.chain_tip_hash[:16]}"
         )
         lines.extend(
             [
                 "BEGIN:VEVENT",
                 f"UID:{ob.obligation_id}@{record.ledger_id}.lexgraph-lah",
-                f"DTSTAMP:{record.updated_at.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}",
-                f"DTSTART;TZID=Asia/Kuala_Lumpur:{_fmt_myt_local(due_dt)}",
-                f"DTEND;TZID=Asia/Kuala_Lumpur:{_fmt_myt_local(due_dt)}",
-                f"SUMMARY:{_escape_ics_text(f'[{ob.state}] {ob.title_en}')}",
-                f"DESCRIPTION:{_escape_ics_text(desc)}",
+                f"DTSTAMP:{dtstamp}",
+                f"DTSTART;TZID=Asia/Kuala_Lumpur:{ds}",
+                f"DTEND;TZID=Asia/Kuala_Lumpur:{ds}",
+                f"SUMMARY:{_esc(f'[{ob.state}] {ob.title_en}')}",
+                f"DESCRIPTION:{_esc(desc)}",
                 f"STATUS:{'COMPLETED' if ob.state == 'SATISFIED' else 'CONFIRMED'}",
                 "BEGIN:VALARM",
                 "ACTION:DISPLAY",
-                f"TRIGGER:-PT{alarm_mins}M",
-                f"DESCRIPTION:{_escape_ics_text(f'25% triage buffer: {ob.title_en}')}",
+                f"TRIGGER:-PT{alarm_m}M",
+                f"DESCRIPTION:{_esc(f'25% triage buffer: {ob.title_en}')}",
                 "END:VALARM",
                 "END:VEVENT",
             ]
         )
-
     lines.append("END:VCALENDAR")
     return "\r\n".join(fold_ics_line(ln) for ln in lines) + "\r\n"

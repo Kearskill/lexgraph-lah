@@ -26,8 +26,9 @@ def compute_obligations_state_hash(obligations: list[ExecutableObligation]) -> s
         o.model_dump(mode="json")
         for o in sorted(obligations, key=lambda x: x.obligation_id)
     ]
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def compile_obligations(
@@ -42,42 +43,37 @@ def compile_obligations(
     include_all_12: bool = False,
 ) -> ObligationLedgerRecord:
     """Compiles a tenant-scoped ObligationLedgerRecord with deterministic DORMANT nodes."""
-    eff_regimes = set(normalize_regimes(regimes or list(ALL_SUPPORTED_REGIMES)))
-    eff_date = as_of_date or date(2026, 9, 15)
-    canon_terr = normalize_territory(territory)
+    eff_reg = set(normalize_regimes(regimes or list(ALL_SUPPORTED_REGIMES)))
     lid = ledger_id or f"OBL-{uuid.uuid4().hex[:10].upper()}"
-
     nodes: list[ExecutableObligation] = []
-    for spec in OBLIGATION_CATALOG:
-        if not include_all_12 and spec["regime"] not in eff_regimes:
+    for sp in OBLIGATION_CATALOG:
+        if not include_all_12 and sp["regime"] not in eff_reg:
             continue
-        kind: ObligationKind = spec["kind"]
+        kind: ObligationKind = sp["kind"]
         nodes.append(
             ExecutableObligation(
                 obligation_id=f"{lid}:{kind}",
                 kind=kind,
-                regime_code=str(spec["regime"]),
-                title_en=str(spec["title_en"]),
-                title_bm=str(spec["title_bm"]),
-                trigger_event=spec["trigger"],
-                duration_amount=int(spec["amount"]),
-                duration_unit=spec["unit"],
+                regime_code=str(sp["regime"]),
+                title_en=str(sp["title_en"]),
+                title_bm=str(sp["title_bm"]),
+                trigger_event=sp["trigger"],
+                duration_amount=int(sp["amount"]),
+                duration_unit=sp["unit"],
                 state="DORMANT",
-                statutory_citation=str(spec["citation"]),
-                span_ids=list(spec["spans"]),
+                statutory_citation=str(sp["citation"]),
+                span_ids=list(sp["spans"]),
             )
         )
-
-    state_hash = compute_obligations_state_hash(nodes)
     return ObligationLedgerRecord(
         ledger_id=lid,
         tenant_id=tenant_id,
         document_id=document_id,
-        territory=canon_terr,
+        territory=normalize_territory(territory),
         weekend_override=weekend_override,
-        as_of_date=eff_date,
+        as_of_date=as_of_date or date(2026, 9, 15),
         version=1,
-        state_hash=state_hash,
+        state_hash=compute_obligations_state_hash(nodes),
         chain_tip_hash=GENESIS_CHAIN_HASH,
         obligations=nodes,
         receipts=[],

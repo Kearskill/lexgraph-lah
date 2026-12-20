@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date
 from typing import Any, Literal
 
+from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.ingestion.text_canonicalizer import canonicalize_legal_text
 
 _NEG_GUARD_RE = re.compile(
@@ -73,12 +74,9 @@ def compute_ebos_deadline_s54(
     state_weekend: Literal["sat_sun", "fri_sat"] = "sat_sun",
 ) -> dict[str, Any]:
     """Computes SSM e-BOS deadline applying Act 388 s. 54 holiday rollover."""
-    raw_due = trigger_date + timedelta(days=days)
-    due = raw_due
-    weekend_days = {5, 6} if state_weekend == "sat_sun" else {4, 5}
-    holidays = public_holidays or set()
-    while due.weekday() in weekend_days or due in holidays:
-        due += timedelta(days=1)
+    raw_due, due = _rl.roll_act_388_s54(
+        trigger_date, days, state_weekend=state_weekend, public_holidays=public_holidays
+    )
     return {
         "trigger_date": trigger_date.isoformat(),
         "raw_due_date": raw_due.isoformat(),
@@ -143,14 +141,7 @@ def extract_bo_metrics(
 
 def span_ids_for_nodes(store: Any, nids: list[str]) -> list[str]:
     """Collects unique SourceSpan IDs for statutory node IDs."""
-    return list(
-        dict.fromkeys(
-            sp.span_id
-            for nid in nids
-            if (node := store.nodes.get(nid)) is not None
-            for sp in node.source_spans
-        )
-    )
+    return _rl.span_ids_for(store, nids)
 
 
 __all__ = ["compute_ebos_deadline_s54", "extract_bo_metrics", "span_ids_for_nodes"]

@@ -1,24 +1,14 @@
-"""
-Offline Zero-Token "Contract-as-Code" CLI with OASIS SARIF 2.1.0 Output (`lexgraph-lah audit`).
-
-Recursively scans single contracts, directories, or multi-document Deal-Room packets
-(`.docx`, `.pdf`, `.txt`) in $0.00 USD deterministic mode (`0` LLM tokens), supporting:
-  - `--as-of YYYY-MM-DD`
-  - `--territory "<Malaysian Scope>"`
-  - `--regimes ACT_709,ACT_854,...`
-  - `--deal-room`
-  - `--format table|json|markdown|sarif`
-  - `--fail-on BREACH|WARNING|NONE`
-"""
+"""Offline Zero-Token Contract-as-Code CLI with OASIS SARIF 2.1.0 & JUnit output."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from lexgraph_lah.cli.junit import build_junit_xml
 from lexgraph_lah.cli.sarif import (
@@ -43,67 +33,121 @@ from lexgraph_lah.ingestion.contract_ast import (
     extract_contract_paragraphs,
 )
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
-from lexgraph_lah.schemas.domain import (
-    DealRoomDocumentInput,
-    DealRoomVerifyRequest,
-    RiskSeverity,
-    TerritorialScope,
-)
+from lexgraph_lah.schemas import domain as _d
 from lexgraph_lah.security.doc_firewall import scan_document_security
 
-_SUPPORTED_EXTS: frozenset[str] = frozenset({".docx", ".pdf", ".txt"})
-_FAIL_ON_CHOICES: tuple[str, ...] = ("BREACH", "WARNING", "NONE")
-_FORMAT_CHOICES: tuple[str, ...] = ("table", "json", "markdown", "sarif", "junit")
+_SUPPORTED_EXTS = frozenset({".docx", ".pdf", ".txt"})
+_TYPES: dict[str, Any] = {"path": Path, "float": float, "int": int, "str": str}
+
+
+def add_args_dsl(
+    parser: argparse.ArgumentParser,
+    spec: str,
+    defaults: Mapping[str, Any] | None = None,
+    choices: Mapping[str, tuple[str, ...]] | None = None,
+) -> None:
+    """Adds CLI arguments from pipe-delimited rows: `flags|kind|dest|default_or_key|choices_or_nargs|help`."""
+    dm, cm = defaults or {}, choices or {}
+    for raw in spec.splitlines():
+        if not (ln := raw.strip()) or ln.startswith("#"):
+            continue
+        fl, kind, dest, dval, extra, hlp = ln.split("|", 5)
+        names = fl.split(",")
+        kw: dict[str, Any] = {}
+        if dest != "-":
+            kw["dest"] = dest
+        if hlp != "-":
+            kw["help"] = hlp
+        if kind == "flag":
+            kw["action"] = "store_true"
+        elif kind == "pos":
+            if dval not in ("-", "None"):
+                kw["nargs"] = dval
+        else:
+            if kind == "req":
+                kw["required"] = True
+            elif kind in _TYPES:
+                kw["type"] = _TYPES[kind]
+            elif kind == "req_path":
+                kw["type"], kw["required"] = Path, True
+            if dval != "-":
+                kw["default"] = (
+                    dm[dval[1:]]
+                    if dval.startswith("@")
+                    else (None if dval == "None" else dval)
+                )
+            if extra != "-":
+                kw["choices"] = (
+                    cm[extra[1:]] if extra.startswith("@") else tuple(extra.split(","))
+                )
+        parser.add_argument(*names, **kw)
 
 
 def _discover_target_files(raw_paths: list[str]) -> list[Path]:
-    found: list[Path] = []
-    seen: set[Path] = set()
+    found, seen = list[Path](), set[Path]()
     for raw in raw_paths:
-        p = Path(raw)
-        if not p.exists():
+        if not (p := Path(raw)).exists():
             raise FileNotFoundError(f"Audit path not found: {raw}")
-        if p.is_file():
-            resolved = p.resolve()
-            if resolved not in seen:
-                seen.add(resolved)
-                found.append(p)
-        elif p.is_dir():
-            for child in sorted(p.rglob("*")):
-                if child.is_file() and child.suffix.lower() in _SUPPORTED_EXTS:
-                    resolved = child.resolve()
-                    if resolved not in seen:
-                        seen.add(resolved)
-                        found.append(child)
+        for ch in (
+            [p]
+            if p.is_file()
+            else [
+                c
+                for c in sorted(p.rglob("*"))
+                if c.is_file() and c.suffix.lower() in _SUPPORTED_EXTS
+            ]
+        ):
+            if (res := ch.resolve()) not in seen:
+                seen.add(res)
+                found.append(ch)
     return found
 
 
 def _to_sarif_uri(file_path: Path, base_dir: Path) -> str:
     try:
-        rel = file_path.resolve().relative_to(base_dir.resolve())
-        return rel.as_posix()
+        return file_path.resolve().relative_to(base_dir.resolve()).as_posix()
     except ValueError:
         return file_path.name
 
 
 def _estimate_start_line(text: str, quote: str) -> int:
-    if not text or not quote:
-        return 1
-    snippet = quote.strip()[:60]
-    idx = text.find(snippet)
-    if idx == -1:
-        return 1
-    return text[:idx].count("\n") + 1
+    return (
+        text[:idx].count("\n") + 1
+        if text and quote and (idx := text.find(quote.strip()[:60])) != -1
+        else 1
+    )
 
 
-def _make_rule_id(statutory_nodes: list[str], fallback_label: str) -> str:
-    if statutory_nodes:
-        primary = statutory_nodes[0].upper().replace(" ", "-")
-        return f"LEX-{primary}"
-    slug = "".join(c if c.isalnum() else "-" for c in fallback_label.upper()).strip("-")
-    while "--" in slug:
-        slug = slug.replace("--", "-")
+def _make_rule_id(sids: list[str], fallback: str) -> str:
+    if sids:
+        return f"LEX-{sids[0].upper().replace(' ', '-')}"
+    slug = "-".join(
+        p
+        for p in "".join(c if c.isalnum() else "-" for c in fallback.upper()).split("-")
+        if p
+    )
     return f"LEX-{slug[:36] or 'RULE'}"
+
+
+def _dr_conflict_to_finding(
+    conf: _d.DealRoomConflict,
+    uri_by_doc_id: dict[str, str],
+    *,
+    use_source_ref: bool = False,
+) -> CLIAuditFinding:
+    pair = f"{conf.source_doc_id}->{conf.target_doc_id}"
+    return CLIAuditFinding(
+        rule_id=f"LEX-DR-{conf.conflict_type}",
+        category=f"Deal-Room {conf.conflict_type}",
+        severity=conf.severity,
+        artifact_uri=uri_by_doc_id.get(conf.source_doc_id, conf.source_doc_id),
+        clause_id=(conf.source_clause_ref or pair) if use_source_ref else pair,
+        start_line=1,
+        deontic_modality="PROHIBITION",
+        statutory_node_ids=list(conf.statutory_node_ids),
+        message=conf.description,
+        recommended_redline=conf.remediation_en,
+    )
 
 
 def _scan_single_file(
@@ -111,187 +155,150 @@ def _scan_single_file(
     *,
     artifact_uri: str,
     as_of_date: date,
-    territorial_scope: TerritorialScope,
+    territorial_scope: _d.TerritorialScope,
     regimes: list[str],
     store: TemporalGraphStore,
 ) -> tuple[list[CLIAuditFinding], str]:
-    raw_bytes = file_path.read_bytes()
-    doc_id = file_path.stem
-    sec_report = scan_document_security(
-        document_id=doc_id,
-        file_bytes=raw_bytes,
-        filename=file_path.name,
+    raw_b, doc_id = file_path.read_bytes(), file_path.stem
+    sec = scan_document_security(
+        document_id=doc_id, file_bytes=raw_b, filename=file_path.name
     )
-    findings: list[CLIAuditFinding] = []
-    for sf in sec_report.findings:
-        findings.append(
-            CLIAuditFinding(
-                rule_id=f"LEX-SEC-{sf.category}",
-                category=sf.category,
-                severity=sf.severity,
-                artifact_uri=artifact_uri,
-                clause_id=sf.location or "SECURITY-LAYER",
-                start_line=1,
-                deontic_modality="PROHIBITION",
-                statutory_node_ids=["CCA-1997-SEC-5-V1"],
-                message=sf.rationale,
-                recommended_redline="Remove hidden/adversarial OOXML/PDF/BiDi payload prior to execution.",
-            )
+    findings = [
+        CLIAuditFinding(
+            rule_id=f"LEX-SEC-{sf.category}",
+            category=sf.category,
+            severity=sf.severity,
+            artifact_uri=artifact_uri,
+            clause_id=sf.location or "SECURITY-LAYER",
+            start_line=1,
+            deontic_modality="PROHIBITION",
+            statutory_node_ids=["CCA-1997-SEC-5-V1"],
+            message=sf.rationale,
+            recommended_redline="Remove hidden/adversarial OOXML/PDF/BiDi payload prior to execution.",
         )
-
-    _, _, extracted_raw, doc_tables, _ = extract_contract_paragraphs(
-        raw_text=sec_report.sanitized_text,
-        file_bytes=raw_bytes,
-        filename=file_path.name,
+        for sf in sec.findings
+    ]
+    _, _, ex_raw, tbls, _ = extract_contract_paragraphs(
+        raw_text=sec.sanitized_text, file_bytes=raw_b, filename=file_path.name
     )
-    visible_text = sec_report.sanitized_text or extracted_raw
-    if doc_tables:
-        table_lines = [" | ".join(row) for tbl in doc_tables for row in tbl.rows if row]
-        if table_lines:
-            visible_text = f"{visible_text}\n" + "\n".join(table_lines)
-
-    scrubbed = scrub_malaysian_pii(visible_text)
-    ast_graph, _ = build_contract_ast(
+    vis = sec.sanitized_text or ex_raw
+    if tl := [" | ".join(r) for t in tbls for r in t.rows if r]:
+        vis = f"{vis}\n" + "\n".join(tl)
+    scr = scrub_malaysian_pii(vis)
+    ast_g, _ = build_contract_ast(
         document_id=doc_id,
-        raw_text=scrubbed.masked_text or "[EMPTY_DOCUMENT]",
+        raw_text=scr.masked_text or "[EMPTY_DOCUMENT]",
         token_style="vault",
     )
-
-    resolver = DeonticEnvelopeResolver(store)
-    envelope = resolver.resolve(
-        regimes=regimes,
-        as_of_date=as_of_date,
-        territorial_scope=territorial_scope,
+    env = DeonticEnvelopeResolver(store).resolve(
+        regimes=regimes, as_of_date=as_of_date, territorial_scope=territorial_scope
     )
-
-    # Zero-token fiscal, AI governance, Gig Act 872, Insolvency Act 877 & Procurement Act 882 checks
-    fiscal_clauses = evaluate_fiscal_aige_clauses(
-        ast_graph=ast_graph,
-        envelope=envelope,
-        as_of_date=as_of_date,
-        store=store,
-        active_statute_ids=set(envelope.active_node_ids),
-    )
-    for fc in fiscal_clauses:
-        findings.append(
-            CLIAuditFinding(
-                rule_id=_make_rule_id(fc.violated_statute_ids, fc.category),
-                category=fc.category,
-                severity=fc.severity,
-                artifact_uri=artifact_uri,
-                clause_id=fc.clause_id,
-                start_line=_estimate_start_line(scrubbed.masked_text, fc.exact_quote),
-                deontic_modality=fc.deontic_modality or "OBLIGATION",
-                is_voluntary_guideline=fc.is_voluntary_guideline,
-                is_pre_commencement_advisory=fc.is_pre_commencement_advisory,
-                statutory_node_ids=list(fc.violated_statute_ids),
-                message=fc.rationale,
-                recommended_redline=fc.recommended_redline,
-            )
+    findings.extend(
+        CLIAuditFinding(
+            rule_id=_make_rule_id(fc.violated_statute_ids, fc.category),
+            category=fc.category,
+            severity=fc.severity,
+            artifact_uri=artifact_uri,
+            clause_id=fc.clause_id,
+            start_line=_estimate_start_line(scr.masked_text, fc.exact_quote),
+            deontic_modality=fc.deontic_modality or "OBLIGATION",
+            is_voluntary_guideline=fc.is_voluntary_guideline,
+            is_pre_commencement_advisory=fc.is_pre_commencement_advisory,
+            statutory_node_ids=list(fc.violated_statute_ids),
+            message=fc.rationale,
+            recommended_redline=fc.recommended_redline,
         )
-
-    # Zero-token Core PDPA / Act 854 / BNM RMiT Notice SLA & Statutory Liability Checks
-    notice_bound = envelope.resolved_bounds.get("incident_notice_max_hours")
-    target_hours = (
-        float(notice_bound.strictest_value)
-        if notice_bound
-        and isinstance(notice_bound.strictest_value, (int, float))
-        and not isinstance(notice_bound.strictest_value, bool)
+        for fc in evaluate_fiscal_aige_clauses(
+            ast_graph=ast_g,
+            envelope=env,
+            as_of_date=as_of_date,
+            store=store,
+            active_statute_ids=set(env.active_node_ids),
+        )
+    )
+    nb = env.resolved_bounds.get("incident_notice_max_hours")
+    th = (
+        float(nb.strictest_value)
+        if nb
+        and isinstance(nb.strictest_value, (int, float))
+        and not isinstance(nb.strictest_value, bool)
         else 72.0
     )
-    dom_node_id = (
-        notice_bound.dominating_node_id if notice_bound else "PDPA-2010-SEC-12B-V1"
+    dnid, dcit = (
+        (nb.dominating_node_id, nb.dominating_citation)
+        if nb
+        else ("PDPA-2010-SEC-12B-V1", "Act 709 s. 12B")
     )
-    dom_cite = notice_bound.dominating_citation if notice_bound else "Act 709 s. 12B"
-
-    for cnode in ast_graph.clauses:
-        m = cnode.extracted_metrics
-        notice_h = m.get("incident_notice_max_hours")
-        if (
-            isinstance(notice_h, (int, float))
-            and not isinstance(notice_h, bool)
-            and float(notice_h) > target_hours
-        ):
+    for cn in ast_g.clauses:
+        m, nh, sl = (
+            cn.extracted_metrics,
+            cn.extracted_metrics.get("incident_notice_max_hours"),
+            _estimate_start_line(scr.masked_text, cn.text),
+        )
+        if isinstance(nh, (int, float)) and not isinstance(nh, bool) and float(nh) > th:
             findings.append(
                 CLIAuditFinding(
-                    rule_id=_make_rule_id([dom_node_id], "INCIDENT-NOTICE-SLA"),
+                    rule_id=_make_rule_id([dnid], "INCIDENT-NOTICE-SLA"),
                     category="Mandatory Incident Notification Window Breach",
-                    severity=RiskSeverity.HIGH,
+                    severity=_d.RiskSeverity.HIGH,
                     artifact_uri=artifact_uri,
-                    clause_id=cnode.clause_id,
-                    start_line=_estimate_start_line(scrubbed.masked_text, cnode.text),
+                    clause_id=cn.clause_id,
+                    start_line=sl,
                     deontic_modality="OBLIGATION",
-                    statutory_node_ids=[dom_node_id],
-                    message=(
-                        f"{cnode.clause_id} permits {float(notice_h):g}h incident notification, "
-                        f"violating strictest Malaysian statutory envelope <= {target_hours:g}h ({dom_cite})."
-                    ),
-                    recommended_redline=(
-                        f"Notify Client and relevant regulators strictly within <= {target_hours:g} hours "
-                        f"of incident discovery pursuant to {dom_cite}."
-                    ),
+                    statutory_node_ids=[dnid],
+                    message=f"{cn.clause_id} permits {float(nh):g}h incident notification, violating strictest Malaysian statutory envelope <= {th:g}h ({dcit}).",
+                    recommended_redline=f"Notify Client and relevant regulators strictly within <= {th:g} hours of incident discovery pursuant to {dcit}.",
                 )
             )
-
         if m.get("processor_direct_liability") == "zero_statutory_liability_waiver":
             findings.append(
                 CLIAuditFinding(
                     rule_id="LEX-PDPA-2010-SEC-9-V2",
                     category="Unlawful Data Processor Statutory Liability Exclusion",
-                    severity=RiskSeverity.CRITICAL,
+                    severity=_d.RiskSeverity.CRITICAL,
                     artifact_uri=artifact_uri,
-                    clause_id=cnode.clause_id,
-                    start_line=_estimate_start_line(scrubbed.masked_text, cnode.text),
+                    clause_id=cn.clause_id,
+                    start_line=sl,
                     deontic_modality="PROHIBITION",
                     statutory_node_ids=["PDPA-2010-SEC-9-V2"],
-                    message=(
-                        f"{cnode.clause_id} excludes direct Data Processor statutory liability contrary "
-                        "to PDPA 2010 [Act 709 / Act A1727] Section 9."
-                    ),
-                    recommended_redline=(
-                        "Data Processor shall comply directly with PDPA 2010 [Act 709 / Act A1727] s. 9 "
-                        "security safeguards and bear direct statutory accountability."
-                    ),
+                    message=f"{cn.clause_id} excludes direct Data Processor statutory liability contrary to PDPA 2010 [Act 709 / Act A1727] Section 9.",
+                    recommended_redline="Data Processor shall comply directly with PDPA 2010 [Act 709 / Act A1727] s. 9 security safeguards and bear direct statutory accountability.",
                 )
             )
-
-    return findings, scrubbed.masked_text
+    return findings, scr.masked_text
 
 
 def _evaluate_exit_code(
-    findings: list[CLIAuditFinding],
-    *,
-    fail_on: Literal["BREACH", "WARNING", "NONE"],
+    findings: list[CLIAuditFinding], *, fail_on: Literal["BREACH", "WARNING", "NONE"]
 ) -> int:
     if fail_on == "NONE":
         return 0
     if fail_on == "WARNING":
-        return 1 if len(findings) > 0 else 0
-    # fail_on == "BREACH"
-    breaches = [
-        f
-        for f in findings
-        if f.severity in {RiskSeverity.HIGH, RiskSeverity.CRITICAL}
-        and not f.is_voluntary_guideline
-        and not f.is_pre_commencement_advisory
-    ]
-    return 1 if len(breaches) > 0 else 0
+        return int(bool(findings))
+    return int(
+        any(
+            f.severity in {_d.RiskSeverity.HIGH, _d.RiskSeverity.CRITICAL}
+            and not f.is_voluntary_guideline
+            and not f.is_pre_commencement_advisory
+            for f in findings
+        )
+    )
 
 
 def _format_table_output(findings: list[CLIAuditFinding], file_count: int) -> str:
     if not findings:
         return f"PASS: Scanned {file_count} contract artifact(s) with 0 statutory findings ($0.00 USD / 0 tokens)."
-    lines = [
-        f"lexgraph-lah Contract-as-Code Audit ({file_count} file(s), {len(findings)} finding(s), $0.00 USD):",
-        "SEVERITY  | RULE ID                     | FILE -> CLAUSE               | SUMMARY",
-        "-" * 96,
-    ]
-    for f in findings:
-        loc = f"{f.artifact_uri}:{f.clause_id}"
-        lines.append(
-            f"{f.severity.value:<9} | {f.rule_id:<27} | {loc:<28} | {f.message[:80]}"
-        )
-    return "\n".join(lines)
+    return "\n".join(
+        [
+            f"lexgraph-lah Contract-as-Code Audit ({file_count} file(s), {len(findings)} finding(s), $0.00 USD):",
+            "SEVERITY  | RULE ID                     | FILE -> CLAUSE               | SUMMARY",
+            "-" * 96,
+            *(
+                f"{f.severity.value:<9} | {f.rule_id:<27} | {f.artifact_uri + ':' + f.clause_id:<28} | {f.message[:80]}"
+                for f in findings
+            ),
+        ]
+    )
 
 
 def _format_markdown_output(
@@ -299,32 +306,32 @@ def _format_markdown_output(
     *,
     file_count: int,
     as_of_date: date,
-    scope: TerritorialScope,
+    scope: _d.TerritorialScope,
 ) -> str:
-    header = (
-        f"## lexgraph-lah Contract Compliance Audit\n\n"
-        f"- **Files Scanned:** `{file_count}` | **As-Of Date:** `{as_of_date.isoformat()}` | "
-        f"**Territory:** `{scope.value}` | **Cost:** `$0.00 USD` (`0` tokens)\n\n"
-    )
+    hdr = f"## lexgraph-lah Contract Compliance Audit\n\n- **Files Scanned:** `{file_count}` | **As-Of Date:** `{as_of_date.isoformat()}` | **Territory:** `{scope.value}` | **Cost:** `$0.00 USD` (`0` tokens)\n\n"
     if not findings:
-        return header + "Zero statutory regressions or deal-room conflicts detected.\n"
-    rows = [
-        "| Severity | Rule ID | File & Clause | Statutory Citation | Summary |",
-        "| :--- | :--- | :--- | :--- | :--- |",
-    ]
-    for f in findings:
-        cites = ", ".join(f.statutory_node_ids) or "-"
-        rows.append(
-            f"| `{f.severity.value}` | `{f.rule_id}` | `{f.artifact_uri}` (`{f.clause_id}`) | `{cites}` | {f.message} |"
+        return hdr + "Zero statutory regressions or deal-room conflicts detected.\n"
+    return (
+        hdr
+        + "\n".join(
+            [
+                "| Severity | Rule ID | File & Clause | Statutory Citation | Summary |",
+                "| :--- | :--- | :--- | :--- | :--- |",
+                *(
+                    f"| `{f.severity.value}` | `{f.rule_id}` | `{f.artifact_uri}` (`{f.clause_id}`) | `{', '.join(f.statutory_node_ids) or '-'}` | {f.message} |"
+                    for f in findings
+                ),
+            ]
         )
-    return header + "\n".join(rows) + "\n"
+        + "\n"
+    )
 
 
 def run_cli_audit(
     *,
     paths: list[str],
     as_of_date: date,
-    territorial_scope: TerritorialScope,
+    territorial_scope: _d.TerritorialScope,
     regimes: list[str],
     deal_room: bool = False,
     output_format: Literal["table", "json", "markdown", "sarif", "junit"] = "table",
@@ -335,265 +342,183 @@ def run_cli_audit(
     horizon_until: date | None = None,
     store: TemporalGraphStore | None = None,
 ) -> tuple[int, str]:
-    """Executes offline contract-as-code scanning and returns `(exit_code, formatted_output)`."""
-    target_files = _discover_target_files(paths)
-    base_dir = Path.cwd()
-    graph_store = store or get_default_temporal_store()
-
-    all_findings: list[CLIAuditFinding] = []
-    deal_room_inputs: list[DealRoomDocumentInput] = []
-    uri_by_doc_id: dict[str, str] = {}
-
-    for fp in target_files:
+    tfiles, base_dir, gs = (
+        _discover_target_files(paths),
+        Path.cwd(),
+        store or get_default_temporal_store(),
+    )
+    all_f, dr_in, uris = (
+        list[CLIAuditFinding](),
+        list[_d.DealRoomDocumentInput](),
+        dict[str, str](),
+    )
+    for fp in tfiles:
         uri = _to_sarif_uri(fp, base_dir)
-        file_findings, masked_txt = _scan_single_file(
+        fl, mtxt = _scan_single_file(
             fp,
             artifact_uri=uri,
             as_of_date=as_of_date,
             territorial_scope=territorial_scope,
             regimes=regimes,
-            store=graph_store,
+            store=gs,
         )
-        all_findings.extend(file_findings)
-        uri_by_doc_id[fp.stem] = uri
+        all_f.extend(fl)
+        uris[fp.stem] = uri
         if deal_room:
-            deal_room_inputs.append(
-                DealRoomDocumentInput(
-                    doc_id=fp.stem,
-                    title=fp.name,
-                    filename=fp.name,
-                    raw_text=masked_txt,
+            dr_in.append(
+                _d.DealRoomDocumentInput(
+                    doc_id=fp.stem, title=fp.name, filename=fp.name, raw_text=mtxt
                 )
             )
-
-    if deal_room and len(deal_room_inputs) >= 2:
-        packet = deal_room_inputs[:15]
-        dr_report = verify_deal_room_coherence(
-            DealRoomVerifyRequest(
+    if deal_room and len(dr_in) >= 2:
+        dr = verify_deal_room_coherence(
+            _d.DealRoomVerifyRequest(
                 packet_id="CLI-DEAL-ROOM",
-                documents=packet,
+                documents=dr_in[:15],
                 as_of_date=as_of_date,
                 regimes=regimes,
                 territorial_scope=territorial_scope,
             ),
-            store=graph_store,
+            store=gs,
         )
-        for conf in dr_report.conflicts:
-            all_findings.append(
-                CLIAuditFinding(
-                    rule_id=f"LEX-DR-{conf.conflict_type}",
-                    category=f"Deal-Room {conf.conflict_type}",
-                    severity=conf.severity,
-                    artifact_uri=uri_by_doc_id.get(
-                        conf.source_doc_id, conf.source_doc_id
-                    ),
-                    clause_id=f"{conf.source_doc_id}->{conf.target_doc_id}",
-                    start_line=1,
-                    deontic_modality="PROHIBITION",
-                    statutory_node_ids=list(conf.statutory_node_ids),
-                    message=conf.description,
-                    recommended_redline=conf.remediation_en,
-                )
-            )
-
+        all_f.extend(_dr_conflict_to_finding(c, uris) for c in dr.conflicts)
     if persona.strip().upper() == "RAKYAT":
-        for f in all_findings:
+        for f in all_f:
             f.persona_summary = f"[Plain Language] {f.category}: {f.recommended_redline[:180] or f.message}"
-
     if horizon_until is not None and horizon_until > as_of_date:
         from lexgraph_lah.graph.horizon_sweep import sweep_contract_horizon
 
-        for fp in target_files:
-            raw_b = fp.read_bytes()
-            uri = _to_sarif_uri(fp, base_dir)
-            is_bin = fp.suffix.lower() in {".docx", ".pdf"}
+        for fp in tfiles:
+            rb, uri, is_b = (
+                fp.read_bytes(),
+                _to_sarif_uri(fp, base_dir),
+                fp.suffix.lower() in {".docx", ".pdf"},
+            )
             hs = sweep_contract_horizon(
                 document_id=fp.stem,
-                raw_text=None if is_bin else raw_b.decode("utf-8", errors="replace"),
-                file_bytes=raw_b if is_bin else None,
+                raw_text=None if is_b else rb.decode("utf-8", errors="replace"),
+                file_bytes=rb if is_b else None,
                 filename=fp.name,
                 start_date=as_of_date,
                 end_date=horizon_until,
                 regimes=regimes,
                 territorial_scope=territorial_scope,
-                store=graph_store,
+                store=gs,
             )
-            for bp in hs.breakpoints:
-                all_findings.append(
-                    CLIAuditFinding(
-                        rule_id=f"LEX-HORIZON-{bp.effective_date.isoformat()}",
-                        category=f"Horizon Breakpoint ({bp.effective_date.isoformat()}) {bp.category}",
-                        severity=bp.severity,
-                        artifact_uri=uri,
-                        clause_id=bp.clause_id,
-                        start_line=1,
-                        deontic_modality="PROHIBITION",
-                        statutory_node_ids=list(bp.statutory_trigger_ids),
-                        message=f"[Effective {bp.effective_date.isoformat()} | {bp.regime}] {bp.explanation}",
-                        recommended_redline=f"Remediate {bp.clause_id} prior to {bp.effective_date.isoformat()} cutover.",
-                    )
+            all_f.extend(
+                CLIAuditFinding(
+                    rule_id=f"LEX-HORIZON-{bp.effective_date.isoformat()}",
+                    category=f"Horizon Breakpoint ({bp.effective_date.isoformat()}) {bp.category}",
+                    severity=bp.severity,
+                    artifact_uri=uri,
+                    clause_id=bp.clause_id,
+                    start_line=1,
+                    deontic_modality="PROHIBITION",
+                    statutory_node_ids=list(bp.statutory_trigger_ids),
+                    message=f"[Effective {bp.effective_date.isoformat()} | {bp.regime}] {bp.explanation}",
+                    recommended_redline=f"Remediate {bp.clause_id} prior to {bp.effective_date.isoformat()} cutover.",
                 )
-
-    suppressed_count = 0
+                for bp in hs.breakpoints
+            )
+    supp = 0
     if baseline_sarif is not None:
-        base_fps = load_baseline_fingerprints(baseline_sarif)
-        all_findings, suppressed_count = filter_baseline_findings(
-            all_findings, base_fps
+        all_f, supp = filter_baseline_findings(
+            all_f, load_baseline_fingerprints(baseline_sarif)
         )
-
-    exit_code = _evaluate_exit_code(all_findings, fail_on=fail_on)
-
+    code = _evaluate_exit_code(all_f, fail_on=fail_on)
     if output_format == "sarif":
         rendered = json.dumps(
             build_sarif_210_log(
-                findings=all_findings,
+                findings=all_f,
                 as_of_date=as_of_date,
                 territorial_scope=territorial_scope,
                 regimes=regimes,
-                suppressed_count=suppressed_count,
+                suppressed_count=supp,
             ),
             indent=2,
         )
     elif output_format == "junit":
-        rendered = build_junit_xml(
-            all_findings,
-            file_count=len(target_files),
-            as_of_date=as_of_date,
-        )
+        rendered = build_junit_xml(all_f, file_count=len(tfiles), as_of_date=as_of_date)
     elif output_format == "json":
         rendered = json.dumps(
             {
-                "files_scanned": len(target_files),
+                "files_scanned": len(tfiles),
                 "as_of_date": as_of_date.isoformat(),
                 "territorial_scope": territorial_scope.value,
                 "regimes": regimes,
                 "persona": persona.strip().upper(),
-                "baseline_suppressed_count": suppressed_count,
+                "baseline_suppressed_count": supp,
                 "fail_on": fail_on,
-                "exit_code": exit_code,
+                "exit_code": code,
                 "llm_tokens": 0,
                 "cost_usd": 0.0,
-                "findings": [f.model_dump(mode="json") for f in all_findings],
+                "findings": [f.model_dump(mode="json") for f in all_f],
             },
             indent=2,
         )
     elif output_format == "markdown":
         rendered = _format_markdown_output(
-            all_findings,
-            file_count=len(target_files),
+            all_f,
+            file_count=len(tfiles),
             as_of_date=as_of_date,
             scope=territorial_scope,
         )
     else:
-        rendered = _format_table_output(all_findings, len(target_files))
-
+        rendered = _format_table_output(all_f, len(tfiles))
     if output_path is not None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(rendered + "\n", encoding="utf-8")
+    return code, rendered
 
-    return exit_code, rendered
+
+_AUDIT_ARGS_DSL = """
+paths|pos|-|+|-|Contract file(s) or directory (.docx, .pdf, .txt) to audit.
+--as-of|opt|as_of|2026-03-15|-|Point-in-time Malaysian statutory evaluation date (YYYY-MM-DD).
+--horizon-until,--horizon-end|opt|horizon_until|None|-|Optional contract expiry date (YYYY-MM-DD) for cutover sweep.
+--territory|opt|-|@t|-|Malaysian territorial scope.
+--regimes|opt|-|@r|-|Comma-separated statutory regime codes.
+--deal-room|flag|-|-|-|Run cross-document Deal-Room coherence checks across scanned files.
+--baseline-sarif|path|baseline_sarif|None|-|Prior SARIF 2.1.0 baseline file to suppress pre-existing findings.
+--persona|opt|-|practitioner|practitioner,rakyat|Explanation voice persona.
+--format|opt|output_format|table|table,json,markdown,sarif,junit|Output format.
+--output|path|-|None|-|Optional output file path.
+--fail-on|opt|fail_on|BREACH|BREACH,WARNING,NONE|Exit status threshold.
+"""
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    p = argparse.ArgumentParser(
         prog="lexgraph-lah audit",
         description="Zero-server Contract-as-Code compliance scanner with OASIS SARIF 2.1.0 & JUnit output ($0.00 USD).",
     )
-    parser.add_argument(
-        "paths",
-        nargs="+",
-        help="Contract file(s) or directory (.docx, .pdf, .txt) to audit.",
+    add_args_dsl(
+        p,
+        _AUDIT_ARGS_DSL,
+        {
+            "t": _d.TerritorialScope.ALL_MALAYSIA.value,
+            "r": ",".join(ALL_SUPPORTED_REGIMES),
+        },
     )
-    parser.add_argument(
-        "--as-of",
-        dest="as_of",
-        default="2026-03-15",
-        help="Point-in-time Malaysian statutory evaluation date (YYYY-MM-DD).",
+    a = p.parse_args(argv)
+    code, out = run_cli_audit(
+        paths=a.paths,
+        as_of_date=date.fromisoformat(a.as_of),
+        territorial_scope=_d.TerritorialScope(a.territory),
+        regimes=normalize_regimes(
+            [r.strip() for r in a.regimes.split(",") if r.strip()]
+        ),
+        deal_room=bool(a.deal_room),
+        output_format=a.output_format,
+        output_path=a.output,
+        baseline_sarif=a.baseline_sarif,
+        persona=a.persona,
+        fail_on=a.fail_on,
+        horizon_until=date.fromisoformat(a.horizon_until) if a.horizon_until else None,
     )
-    parser.add_argument(
-        "--horizon-until",
-        "--horizon-end",
-        dest="horizon_until",
-        default=None,
-        help="Optional contract expiry date (YYYY-MM-DD) for stateless multi-year cutover sweep.",
+    print(out) if a.output is None else print(
+        f"Wrote {a.output_format.upper()} report -> {a.output} (exit={code})",
+        file=sys.stderr,
     )
-    parser.add_argument(
-        "--territory",
-        default=TerritorialScope.ALL_MALAYSIA.value,
-        help="Malaysian territorial scope (e.g., 'All Malaysia', 'Sabah', 'Sarawak').",
-    )
-    parser.add_argument(
-        "--regimes",
-        default=",".join(ALL_SUPPORTED_REGIMES),
-        help="Comma-separated statutory regime codes (default: all seeded regimes).",
-    )
-    parser.add_argument(
-        "--deal-room",
-        action="store_true",
-        help="Also run cross-document Deal-Room Precedence & Flow-Down Coherence checks across scanned files.",
-    )
-    parser.add_argument(
-        "--baseline-sarif",
-        dest="baseline_sarif",
-        type=Path,
-        default=None,
-        help="Optional prior SARIF 2.1.0 baseline file to suppress pre-existing findings.",
-    )
-    parser.add_argument(
-        "--persona",
-        choices=("practitioner", "rakyat"),
-        default="practitioner",
-        help="Explanation voice persona (practitioner | rakyat).",
-    )
-    parser.add_argument(
-        "--format",
-        dest="output_format",
-        choices=_FORMAT_CHOICES,
-        default="table",
-        help="Output format (table | json | markdown | sarif | junit).",
-    )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=None,
-        help="Optional output file path (defaults to stdout).",
-    )
-    parser.add_argument(
-        "--fail-on",
-        dest="fail_on",
-        choices=_FAIL_ON_CHOICES,
-        default="BREACH",
-        help="Exit status threshold: BREACH (HIGH/CRITICAL mandatory), WARNING (any), or NONE (always 0).",
-    )
-    args = parser.parse_args(argv)
-
-    eff_date = date.fromisoformat(args.as_of)
-    horizon_d = date.fromisoformat(args.horizon_until) if args.horizon_until else None
-    scope = TerritorialScope(args.territory)
-    regimes = normalize_regimes(
-        [r.strip() for r in args.regimes.split(",") if r.strip()]
-    )
-
-    code, rendered = run_cli_audit(
-        paths=args.paths,
-        as_of_date=eff_date,
-        territorial_scope=scope,
-        regimes=regimes,
-        deal_room=bool(args.deal_room),
-        output_format=args.output_format,
-        output_path=args.output,
-        baseline_sarif=args.baseline_sarif,
-        persona=args.persona,
-        fail_on=args.fail_on,
-        horizon_until=horizon_d,
-    )
-    if args.output is None:
-        print(rendered)
-    else:
-        print(
-            f"Wrote {args.output_format.upper()} report -> {args.output} (exit={code})",
-            file=sys.stderr,
-        )
     return code
 
 

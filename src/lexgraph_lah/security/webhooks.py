@@ -1,7 +1,4 @@
-"""
-SSRF-hardened & Dual-Signed Outbound Webhook Delivery (`X-LexGraph-Signature-256` +
-`X-LexGraph-Ed25519`) for asynchronous portfolio blast-radius jobs.
-"""
+"""SSRF-hardened dual-signed outbound webhook delivery for portfolio jobs."""
 
 from __future__ import annotations
 
@@ -14,7 +11,7 @@ import socket
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -27,60 +24,52 @@ from lexgraph_lah.security.attestation_ledger import (
 )
 
 DNSResolver = Callable[[str, int], list[str]]
-
-_BLOCKED_HOSTNAMES: set[str] = {
-    "localhost",
-    "localhost.localdomain",
-    "ip6-localhost",
-    "ip6-loopback",
-    "metadata.google.internal",
-    "metadata.goog",
-}
+_BLOCKED_RAW = (
+    "localhost localhost.localdomain ip6-localhost ip6-loopback "
+    "metadata.google.internal metadata.goog"
+)
+_BLOCKED_HOSTS = frozenset(_BLOCKED_RAW.split())
+_IP_RULES = (
+    ("is_loopback", "Loopback address"),
+    ("is_link_local", "Link-local / cloud metadata address"),
+    ("is_private", "RFC1918 / private IP address"),
+    ("is_multicast", "Multicast IP address"),
+    ("is_reserved", "Reserved IP address"),
+    ("is_unspecified", "Unspecified IP address"),
+)
 
 
 class SSRFViolationError(ValueError):
-    """Raised when a webhook URL targets a prohibited internal, loopback, metadata, or insecure host."""
+    """Raised when a webhook URL targets a prohibited internal/insecure host."""
 
 
 def _default_dns_resolver(host: str, port: int) -> list[str]:
-    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     ips: list[str] = []
-    for info in infos:
-        sockaddr = info[4]
-        if sockaddr and isinstance(sockaddr[0], str):
-            raw_ip = sockaddr[0].split("%", 1)[0]
-            if raw_ip not in ips:
-                ips.append(raw_ip)
+    for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+        if (
+            info[4]
+            and isinstance(info[4][0], str)
+            and (ip := info[4][0].split("%", 1)[0]) not in ips
+        ):
+            ips.append(ip)
     return ips
 
 
 def _is_forbidden_ip(ip_str: str) -> str | None:
     try:
-        ip_obj = ipaddress.ip_address(ip_str)
+        ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return f"Invalid IP address '{ip_str}'."
-
-    # Unwrap IPv4-mapped IPv6 addresses (e.g., ::ffff:127.0.0.1, ::ffff:169.254.169.254)
-    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
-        ip_obj = ip_obj.ipv4_mapped
-
-    if ip_obj.is_loopback:
-        return f"Loopback address '{ip_obj}' is blocked by SSRF guard."
-    if ip_obj.is_link_local:
-        return (
-            f"Link-local / cloud metadata address '{ip_obj}' is blocked by SSRF guard."
-        )
-    if ip_obj.is_private:
-        return f"RFC1918 / private IP address '{ip_obj}' is blocked by SSRF guard."
-    if ip_obj.is_multicast:
-        return f"Multicast IP address '{ip_obj}' is blocked by SSRF guard."
-    if ip_obj.is_reserved:
-        return f"Reserved IP address '{ip_obj}' is blocked by SSRF guard."
-    if ip_obj.is_unspecified:
-        return f"Unspecified IP address '{ip_obj}' is blocked by SSRF guard."
-    if not ip_obj.is_global:
-        return f"Non-global IP address '{ip_obj}' is blocked by SSRF guard."
-    return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    for attr, lbl in _IP_RULES:
+        if getattr(ip, attr):
+            return f"{lbl} '{ip}' is blocked by SSRF guard."
+    return (
+        None
+        if ip.is_global
+        else f"Non-global IP address '{ip}' is blocked by SSRF guard."
+    )
 
 
 def validate_webhook_url_ssrf(
@@ -89,72 +78,51 @@ def validate_webhook_url_ssrf(
     dns_resolver: DNSResolver | None = None,
     is_production: bool | None = None,
 ) -> list[str]:
-    """
-    Validates `webhook_url` against SSRF vectors:
-      - Requires `http` or `https` (`https` mandatory when `ENV=production`)
-      - Rejects embedded userinfo credentials (`user:pass@host`)
-      - Rejects loopback (`127.0.0.0/8`, `::1`), RFC1918 private IPs, link-local
-        `169.254.0.0/16` / `fe80::/10` metadata endpoints, multicast, and non-global IPs
-      - Re-resolves DNS records to detect DNS rebinding to internal IPs
-    Returns resolved public IP list on success; raises `SSRFViolationError` otherwise.
-    """
-    raw = (url or "").strip()
-    if not raw:
+    """Validates `webhook_url` against scheme, credentials, private IPs, and DNS rebinding."""
+    if not (raw := (url or "").strip()):
         raise SSRFViolationError("Webhook URL cannot be empty.")
-
-    parsed = urlparse(raw)
-    scheme = parsed.scheme.lower()
-    prod_mode = settings.is_production if is_production is None else is_production
-
-    if scheme not in {"http", "https"}:
+    p = urlparse(raw)
+    if (sc := p.scheme.lower()) not in {"http", "https"}:
         raise SSRFViolationError(
-            f"Unsupported webhook URL scheme '{scheme or 'none'}'; only http/https allowed."
+            f"Unsupported webhook URL scheme '{sc or 'none'}'; only http/https allowed."
         )
-    if prod_mode and scheme != "https":
+    if (
+        settings.is_production if is_production is None else is_production
+    ) and sc != "https":
         raise SSRFViolationError(
             "Non-HTTPS webhook URL is rejected in production (ENV=production)."
         )
-    if parsed.username or parsed.password:
+    if p.username or p.password:
         raise SSRFViolationError("Embedded credentials in webhook URL are prohibited.")
-
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
-    if not host:
+    if not (host := (p.hostname or "").strip().lower().rstrip(".")):
         raise SSRFViolationError("Webhook URL missing hostname.")
-    if host in _BLOCKED_HOSTNAMES or host.endswith((".localhost", ".internal")):
+    if host in _BLOCKED_HOSTS or host.endswith((".localhost", ".internal")):
         raise SSRFViolationError(f"Webhook hostname '{host}' is blocked by SSRF guard.")
-
-    port = parsed.port or (443 if scheme == "https" else 80)
-
-    # Direct IP literal check
     try:
-        ip_literal = ipaddress.ip_address(host)
-        err = _is_forbidden_ip(str(ip_literal))
-        if err:
+        ip_lit = str(ipaddress.ip_address(host))
+        if err := _is_forbidden_ip(ip_lit):
             raise SSRFViolationError(err)
-        return [str(ip_literal)]
+        return [ip_lit]
     except ValueError:
         pass
-
-    resolver = dns_resolver or _default_dns_resolver
     try:
-        resolved_ips = resolver(host, port)
+        res = (dns_resolver or _default_dns_resolver)(
+            host, p.port or (443 if sc == "https" else 80)
+        )
     except OSError as exc:
         raise SSRFViolationError(
             f"DNS resolution failed for webhook host '{host}': {exc}"
         ) from exc
-
-    if not resolved_ips:
+    if not res:
         raise SSRFViolationError(
             f"Webhook host '{host}' resolved to zero IP addresses."
         )
-
-    for ip_str in resolved_ips:
-        err = _is_forbidden_ip(ip_str)
-        if err:
+    for ip_s in res:
+        if err := _is_forbidden_ip(ip_s):
             raise SSRFViolationError(
-                f"Webhook host '{host}' resolved to forbidden IP '{ip_str}': {err}"
+                f"Webhook host '{host}' resolved to forbidden IP '{ip_s}': {err}"
             )
-    return resolved_ips
+    return res
 
 
 def sign_webhook_payload(
@@ -163,19 +131,14 @@ def sign_webhook_payload(
     hmac_secret: str | None = None,
     signer: AttestationSigner | None = None,
 ) -> tuple[str, str]:
-    """
-    Returns `(hmac_sha256_header, ed25519_b64_header)` for canonical webhook `payload_bytes`.
-    """
-    secret = (
-        hmac_secret
-        if hmac_secret is not None
-        else settings.portfolio_webhook_hmac_secret
+    sec = (
+        settings.portfolio_webhook_hmac_secret if hmac_secret is None else hmac_secret
     ).encode("utf-8")
-    sig_hmac = "sha256=" + hmac.new(secret, payload_bytes, hashlib.sha256).hexdigest()
-
-    active_signer = signer or default_attestation_ledger.signer
-    sig_ed = base64.b64encode(active_signer.sign(payload_bytes)).decode("ascii")
-    return sig_hmac, sig_ed
+    sh = "sha256=" + hmac.new(sec, payload_bytes, hashlib.sha256).hexdigest()
+    se = base64.b64encode(
+        (signer or default_attestation_ledger.signer).sign(payload_bytes)
+    ).decode("ascii")
+    return sh, se
 
 
 def deliver_signed_webhook(
@@ -191,107 +154,90 @@ def deliver_signed_webhook(
     timeout_seconds: float | None = None,
     is_production: bool | None = None,
 ) -> WebhookDeliveryStatus:
-    """
-    Delivers a dual-signed webhook (`X-LexGraph-Signature-256` + `X-LexGraph-Ed25519`)
-    with pre-attempt DNS rebinding SSRF checks, redirect blocking (`follow_redirects=False`),
-    and bounded exponential backoff (`3` attempts by default).
-    """
-    attempts_limit = max(
+    """Delivers a dual-signed webhook with pre-attempt SSRF checks and backoff."""
+    lim = max(
         1,
         int(
-            max_attempts
-            if max_attempts is not None
-            else settings.portfolio_webhook_max_attempts
+            settings.portfolio_webhook_max_attempts
+            if max_attempts is None
+            else max_attempts
         ),
     )
-    backoff_base = max(
+    bo = max(
         0.0,
         float(
-            backoff_base_seconds
-            if backoff_base_seconds is not None
-            else settings.portfolio_webhook_backoff_base_seconds
+            settings.portfolio_webhook_backoff_base_seconds
+            if backoff_base_seconds is None
+            else backoff_base_seconds
         ),
     )
-    timeout = max(
+    to = max(
         0.5,
         float(
-            timeout_seconds
-            if timeout_seconds is not None
-            else settings.portfolio_webhook_timeout_seconds
+            settings.portfolio_webhook_timeout_seconds
+            if timeout_seconds is None
+            else timeout_seconds
         ),
     )
-
-    payload_bytes = json.dumps(
+    pb = json.dumps(
         payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
     ).encode("utf-8")
-    sig_hmac, sig_ed = sign_webhook_payload(
-        payload_bytes, hmac_secret=hmac_secret, signer=signer
-    )
-    active_signer = signer or default_attestation_ledger.signer
-
-    headers = {
+    sg = signer or default_attestation_ledger.signer
+    sh, se = sign_webhook_payload(pb, hmac_secret=hmac_secret, signer=sg)
+    hdrs = {
         "Content-Type": "application/json",
-        "X-LexGraph-Signature-256": sig_hmac,
-        "X-LexGraph-Ed25519": sig_ed,
-        "X-LexGraph-Signing-Key-Id": active_signer.key_id,
+        "X-LexGraph-Signature-256": sh,
+        "X-LexGraph-Ed25519": se,
+        "X-LexGraph-Signing-Key-Id": sg.key_id,
+    }
+    kw: dict[str, Any] = {
+        "timeout": to,
+        "follow_redirects": False,
+        **({"transport": transport} if transport is not None else {}),
     }
 
-    last_status: int | None = None
-    last_error: str | None = None
+    def _st(
+        st: Literal["PENDING", "DELIVERED", "FAILED", "BLOCKED_SSRF"],
+        att: int,
+        hs: int | None,
+        err: str | None,
+        dl: str | None = None,
+    ) -> WebhookDeliveryStatus:
+        return WebhookDeliveryStatus(
+            webhook_url=webhook_url,
+            status=st,
+            attempts=att,
+            last_http_status=hs,
+            last_error=err,
+            delivered_at=dl,
+            signature_hmac_256=sh,
+            signature_ed25519=se,
+        )
 
-    for attempt in range(1, attempts_limit + 1):
-        # Re-validate DNS before EVERY attempt to defeat DNS rebinding
+    last_s: int | None = None
+    last_e: str | None = None
+    for att in range(1, lim + 1):
         try:
             validate_webhook_url_ssrf(
-                webhook_url,
-                dns_resolver=dns_resolver,
-                is_production=is_production,
+                webhook_url, dns_resolver=dns_resolver, is_production=is_production
             )
         except SSRFViolationError as exc:
-            return WebhookDeliveryStatus(
-                webhook_url=webhook_url,
-                status="BLOCKED_SSRF",
-                attempts=attempt,
-                last_http_status=last_status,
-                last_error=str(exc),
-                signature_hmac_256=sig_hmac,
-                signature_ed25519=sig_ed,
-            )
-
+            return _st("BLOCKED_SSRF", att, last_s, str(exc))
         try:
-            client_kwargs: dict[str, Any] = {
-                "timeout": timeout,
-                "follow_redirects": False,
-            }
-            if transport is not None:
-                client_kwargs["transport"] = transport
-            with httpx.Client(**client_kwargs) as client:
-                resp = client.post(webhook_url, content=payload_bytes, headers=headers)
-            last_status = resp.status_code
+            with httpx.Client(**kw) as cli:
+                resp = cli.post(webhook_url, content=pb, headers=hdrs)
+            last_s = resp.status_code
             if 200 <= resp.status_code < 300:
-                return WebhookDeliveryStatus(
-                    webhook_url=webhook_url,
-                    status="DELIVERED",
-                    attempts=attempt,
-                    last_http_status=resp.status_code,
-                    last_error=None,
-                    delivered_at=datetime.now(UTC).isoformat(),
-                    signature_hmac_256=sig_hmac,
-                    signature_ed25519=sig_ed,
+                return _st(
+                    "DELIVERED",
+                    att,
+                    resp.status_code,
+                    None,
+                    datetime.now(UTC).isoformat(),
                 )
-            last_error = f"HTTP {resp.status_code}"
+            last_e = f"HTTP {resp.status_code}"
         except (httpx.HTTPError, OSError, TimeoutError) as exc:
-            last_error = str(exc)
-
-        if attempt < attempts_limit and backoff_base > 0.0:
-            time.sleep(backoff_base * (2 ** (attempt - 1)))
-
-    return WebhookDeliveryStatus(
-        webhook_url=webhook_url,
-        status="FAILED",
-        attempts=attempts_limit,
-        last_http_status=last_status,
-        last_error=last_error or "Webhook delivery exhausted retries.",
-        signature_hmac_256=sig_hmac,
-        signature_ed25519=sig_ed,
-    )
+            last_e = str(exc)
+        if att < lim and bo > 0.0:
+            time.sleep(bo * (2 ** (att - 1)))
+    return _st("FAILED", lim, last_s, last_e or "Webhook delivery exhausted retries.")

@@ -10,20 +10,13 @@ from lexgraph_lah.compliance.bo_metrics import span_ids_for_nodes
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.deal_room.round_diff_models import PersistedClauseSnapshot
 from lexgraph_lah.graph.temporal_store import TemporalGraphStore
-from lexgraph_lah.schemas.domain import (
-    ClauseAudit,
-    CompositeDeonticEnvelope,
-    ContractASTGraph,
-    ContractClauseNode,
-    RiskSeverity,
-    SourceSpan,
-)
+from lexgraph_lah.schemas import domain as _d
 
 
 @dataclass(frozen=True)
 class ClauseBreach:
     breach_key: str
-    severity: RiskSeverity
+    severity: _d.RiskSeverity
     statutory_node_ids: list[str]
     source_span_ids: list[str]
     rationale: str
@@ -32,8 +25,8 @@ class ClauseBreach:
     modality: str = "OBLIGATION"
 
 
-def _mini_ast(snap: PersistedClauseSnapshot) -> ContractASTGraph:
-    sp = SourceSpan(
+def _mini_ast(snap: PersistedClauseSnapshot) -> _d.ContractASTGraph:
+    sp = _d.SourceSpan(
         span_id=f"SNAP-{snap.doc_id}-{snap.clause_id}",
         doc_id=snap.doc_id,
         act_number=snap.doc_id,
@@ -43,7 +36,7 @@ def _mini_ast(snap: PersistedClauseSnapshot) -> ContractASTGraph:
         end_char=max(1, len(snap.scrubbed_text)),
         text=snap.scrubbed_text or "[EMPTY]",
     )
-    cn = ContractClauseNode(
+    cn = _d.ContractClauseNode(
         clause_id=snap.clause_id,
         heading=snap.heading,
         section_type=snap.section_type,  # type: ignore[arg-type]
@@ -52,7 +45,7 @@ def _mini_ast(snap: PersistedClauseSnapshot) -> ContractASTGraph:
         extracted_metrics=dict(snap.extracted_metrics),
         table_rows=[list(r) for r in snap.table_rows],
     )
-    return ContractASTGraph(
+    return _d.ContractASTGraph(
         document_id=snap.doc_id,
         raw_sha256=snap.ast_fingerprint,
         scrubbed_text=snap.scrubbed_text,
@@ -62,7 +55,7 @@ def _mini_ast(snap: PersistedClauseSnapshot) -> ContractASTGraph:
 
 def _br(
     key: str,
-    sev: RiskSeverity,
+    sev: _d.RiskSeverity,
     nid: str,
     store: TemporalGraphStore,
     rat: str,
@@ -78,14 +71,14 @@ def _br(
 def extract_snapshot_breaches(
     snap: PersistedClauseSnapshot,
     *,
-    envelope: CompositeDeonticEnvelope,
+    envelope: _d.CompositeDeonticEnvelope,
     as_of_date: date,
     store: TemporalGraphStore,
     regimes: list[str],
-) -> tuple[dict[str, ClauseBreach], list[ClauseAudit]]:
+) -> tuple[dict[str, ClauseBreach], list[_d.ClauseAudit]]:
     """Extracts mandatory active breaches & non-blocking advisories for one clause."""
     breaches: dict[str, ClauseBreach] = {}
-    advisories: list[ClauseAudit] = []
+    advisories: list[_d.ClauseAudit] = []
     m, bounds = snap.extracted_metrics, envelope.resolved_bounds
     nb, rb = bounds.get("incident_notice_max_hours"), bounds.get("full_report_max_days")
     ab, lb = (
@@ -101,9 +94,9 @@ def extract_snapshot_breaches(
         and float(nh) > float(nb.strictest_value)
     ):
         sev = (
-            RiskSeverity.HIGH
+            _d.RiskSeverity.HIGH
             if float(nb.strictest_value) > 6.0
-            else RiskSeverity.CRITICAL
+            else _d.RiskSeverity.CRITICAL
         )
         breaches["SLA:INCIDENT_NOTICE_MAX_HOURS"] = _br(
             "SLA:INCIDENT_NOTICE_MAX_HOURS",
@@ -123,7 +116,7 @@ def extract_snapshot_breaches(
     ):
         breaches["SLA:FULL_REPORT_MAX_DAYS"] = _br(
             "SLA:FULL_REPORT_MAX_DAYS",
-            RiskSeverity.HIGH,
+            _d.RiskSeverity.HIGH,
             rb.dominating_node_id,
             store,
             f"Report {float(rd):g}d > {rb.dominating_citation} {float(rb.strictest_value):g}d.",
@@ -133,7 +126,7 @@ def extract_snapshot_breaches(
     if ab and m.get("regulator_audit_access") is False:
         breaches["BNM:REGULATOR_AUDIT_EXCLUSION"] = _br(
             "BNM:REGULATOR_AUDIT_EXCLUSION",
-            RiskSeverity.CRITICAL,
+            _d.RiskSeverity.CRITICAL,
             ab.dominating_node_id,
             store,
             f"Restricts regulator audit ({ab.dominating_citation}).",
@@ -151,7 +144,7 @@ def extract_snapshot_breaches(
     ):
         breaches["PDPA:PROCESSOR_LIABILITY_WAIVER"] = _br(
             "PDPA:PROCESSOR_LIABILITY_WAIVER",
-            RiskSeverity.CRITICAL,
+            _d.RiskSeverity.CRITICAL,
             lb.dominating_node_id,
             store,
             f"Waives or caps Processor liability ({lb.dominating_citation}).",

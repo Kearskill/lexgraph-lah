@@ -15,29 +15,24 @@ from lexgraph_lah.deal_room.round_diff_models import (
 )
 from lexgraph_lah.deal_room.round_diff_snapshots import RoundPacketView
 from lexgraph_lah.graph.temporal_store import TemporalGraphStore
-from lexgraph_lah.schemas.domain import (
-    ClauseAudit,
-    CompositeDeonticEnvelope,
-    RiskSeverity,
-    TerritorialScope,
-)
+from lexgraph_lah.schemas import domain as _d
 
 
 def scan_round_view(
     view: RoundPacketView,
-    env: CompositeDeonticEnvelope,
+    env: _d.CompositeDeonticEnvelope,
     eff_date: Any,
     gs: TemporalGraphStore,
     regs: list[str],
 ) -> tuple[
     dict[tuple[str, str], dict[str, ClauseBreach]],
     dict[str, list[tuple[PersistedClauseSnapshot, ClauseBreach]]],
-    list[ClauseAudit],
+    list[_d.ClauseAudit],
 ]:
     """Scans all clause snapshots in a round view into breach/advisory indexes."""
     by_dc: dict[tuple[str, str], dict[str, ClauseBreach]] = {}
     by_key: dict[str, list[tuple[PersistedClauseSnapshot, ClauseBreach]]] = {}
-    advs: list[ClauseAudit] = []
+    advs: list[_d.ClauseAudit] = []
     for s in view.snapshots:
         brs, adv = extract_snapshot_breaches(
             s, envelope=env, as_of_date=eff_date, store=gs, regimes=regs
@@ -55,7 +50,7 @@ def within_floor_concession(
     pb: Any,
     tid: str,
     regs: list[str],
-    sc: TerritorialScope,
+    sc: _d.TerritorialScope,
 ) -> float | None:
     """Checks if incoming clause reflects a fallback concession within statutory floor."""
     for mk in ("incident_notice_max_hours", "ebos_lodgement_max_days"):
@@ -84,7 +79,7 @@ def within_floor_concession(
 def mk_delta(
     did: str,
     cls: RoundDeltaClassification,
-    sev: RiskSeverity,
+    sev: _d.RiskSeverity,
     ref: PersistedClauseSnapshot,
     summary: str,
     bs: PersistedClauseSnapshot | None = None,

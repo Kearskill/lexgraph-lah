@@ -7,19 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from lexgraph_lah.schemas.domain import (
-    DEFAULT_LEGAL_DISCLAIMER,
-    AttestationLedgerRecord,
-    ClauseAudit,
-    ComplianceAttestationManifest,
-    DealRoomDocRole,
-    DealRoomDocumentInput,
-    DocumentSecurityFinding,
-    PIIScrubSummary,
-    RiskSeverity,
-    TelemetrySummary,
-    TerritorialScope,
-)
+from lexgraph_lah.schemas import domain as _d
 
 RoundDeltaClassification = Literal[
     "CONVERGED_COMPLIANT",
@@ -50,7 +38,7 @@ EvasionKind = Literal[
 
 class PersistedClauseSnapshot(BaseModel):
     doc_id: str
-    doc_role: DealRoomDocRole
+    doc_role: _d.DealRoomDocRole
     title: str = ""
     clause_id: str
     heading: str = ""
@@ -104,9 +92,9 @@ class EvasionWitness(BaseModel):
 class ClauseRoundDelta(BaseModel):
     delta_id: str
     classification: RoundDeltaClassification
-    severity: RiskSeverity
+    severity: _d.RiskSeverity
     doc_id: str
-    doc_role: DealRoomDocRole
+    doc_role: _d.DealRoomDocRole
     clause_id: str
     heading: str = ""
     baseline_fingerprint: str | None = None
@@ -143,10 +131,10 @@ class SignOffMatrix(BaseModel):
 class DealRoomRoundDiffRequest(BaseModel):
     baseline_packet_id: str | None = None
     incoming_packet_id: str | None = None
-    baseline_documents: list[DealRoomDocumentInput] | None = None
-    incoming_documents: list[DealRoomDocumentInput] | None = None
+    baseline_documents: list[_d.DealRoomDocumentInput] | None = None
+    incoming_documents: list[_d.DealRoomDocumentInput] | None = None
     as_of_date: date | None = None
-    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
+    territorial_scope: _d.TerritorialScope = _d.TerritorialScope.ALL_MALAYSIA
     regimes: list[str] | None = None
     audit_session_id: str | None = None
 
@@ -155,26 +143,26 @@ class DealRoomRoundDiffReport(BaseModel):
     baseline_packet_id: str
     incoming_packet_id: str
     as_of_date: date
-    territorial_scope: TerritorialScope
+    territorial_scope: _d.TerritorialScope
     regimes_evaluated: list[str] = Field(default_factory=list)
     audit_session_id: str
     convergence_score: float
     summary_counts: dict[str, int] = Field(default_factory=dict)
     clause_deltas: list[ClauseRoundDelta] = Field(default_factory=list)
     evasion_witnesses: list[EvasionWitness] = Field(default_factory=list)
-    advisories: list[ClauseAudit] = Field(default_factory=list)
+    advisories: list[_d.ClauseAudit] = Field(default_factory=list)
     signoff_matrix: SignOffMatrix
     concession_margins: list[ConcessionMargin] = Field(default_factory=list)
     baseline_conflict_count: int = 0
     incoming_conflict_count: int = 0
     pii_token_consistency_verified: bool = True
-    pii_scrub_summary: PIIScrubSummary
-    security_findings: list[DocumentSecurityFinding] = Field(default_factory=list)
+    pii_scrub_summary: _d.PIIScrubSummary
+    security_findings: list[_d.DocumentSecurityFinding] = Field(default_factory=list)
     manifest_id: str
-    attestation_manifest: ComplianceAttestationManifest
-    attestation_record: AttestationLedgerRecord
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
+    attestation_manifest: _d.ComplianceAttestationManifest
+    attestation_record: _d.AttestationLedgerRecord
+    telemetry: _d.TelemetrySummary
+    disclaimer: str = _d.DEFAULT_LEGAL_DISCLAIMER
 
 
 class SignOffMemoPayload(BaseModel):
@@ -182,7 +170,7 @@ class SignOffMemoPayload(BaseModel):
     baseline_packet_id: str | None = None
     round_number: int = 1
     as_of_date: date
-    territorial_scope: TerritorialScope
+    territorial_scope: _d.TerritorialScope
     regimes_evaluated: list[str] = Field(default_factory=list)
     signoff_matrix: SignOffMatrix
     concession_margins: list[ConcessionMargin] = Field(default_factory=list)
@@ -192,5 +180,5 @@ class SignOffMemoPayload(BaseModel):
     bilingual_executive_summary_bm: str
     pii_rehydrated: bool = False
     manifest_id: str
-    attestation_record: AttestationLedgerRecord
+    attestation_record: _d.AttestationLedgerRecord
     output_sha256: str

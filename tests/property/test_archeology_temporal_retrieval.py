@@ -842,6 +842,14 @@ def test_hist53_clause_ast_cache_memory_ttl_lru_and_redis() -> None:
     rcache.delete("rk")
     assert rcache.get("rk") is None
 
+    n_none = _make_node("N-NONE").model_copy(update={"regime_code": None})
+    n_act = _make_node("N-ACT", regime="ACT_709")
+    assert compute_statutory_graph_digest(
+        as_of_date=date(2026, 9, 15), regimes=["ACT_709"], active_nodes=[n_none, n_act]
+    ) == compute_statutory_graph_digest(
+        as_of_date=date(2026, 9, 15), regimes=["ACT_709"], active_nodes=[n_act]
+    )
+
 
 # --- HIST-59 / HIST-60 / HIST-61 / HIST-64 / HIST-68 / HIST-69 ---
 

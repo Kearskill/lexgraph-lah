@@ -1,11 +1,4 @@
-"""
-Deal-Room Document Precedence, Amendment & Flow-Down Directed Graph (`PrecedenceDAG`).
-
-Extracts explicit `Order of Precedence` / `Keutamaan Dokumen` clauses and
-`Amendment / Supersession` edges across `2..15` Deal-Room instruments, computes
-effective amended commercial terms, establishes topological precedence ordering,
-and reconstructs shortest multi-hop `ConflictWitnessStep` paths.
-"""
+"""Deal-Room Document Precedence, Amendment & Flow-Down Directed Graph (`PrecedenceDAG`)."""
 
 from __future__ import annotations
 
@@ -13,87 +6,42 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 
+from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.deal_room.models import AnalyzedDealDoc
-from lexgraph_lah.schemas.domain import (
-    ConflictWitnessStep,
-    DealRoomDocRole,
-    DealRoomEdgeRelation,
-    DealRoomPrecedenceEdge,
-)
+from lexgraph_lah.schemas import domain as _d
 
 PRECEDENCE_TRIGGER_RE = re.compile(
-    r"\b(?:order\s+of\s+precedence|keutamaan\s+dokumen|in\s+the\s+event\s+of\s+(?:any\s+)?conflict|"
-    r"prevails?\s+over|shall\s+prevail\s+over|mengatasi\s+peruntukan)\b",
+    r"\b(?:order\s+of\s+precedence|keutamaan\s+dokumen|in\s+the\s+event\s+of\s+(?:any\s+)?conflict|prevails?\s+over|shall\s+prevail\s+over|mengatasi\s+peruntukan)\b",
     re.IGNORECASE,
 )
-
 AMENDMENT_TRIGGER_RE = re.compile(
-    r"\b(?:amends?\s+and\s+supersedes?|hereby\s+amends?|supersedes?\s+(?:clause|section|the\s+terms)|"
-    r"varies\s+and\s+overrides?|meminda\s+dan\s+menggantikan|mengatasi\s+klausa)\b",
+    r"\b(?:amends?\s+and\s+supersedes?|hereby\s+amends?|supersedes?\s+(?:clause|section|the\s+terms)|varies\s+and\s+overrides?|meminda\s+dan\s+menggantikan|mengatasi\s+klausa)\b",
     re.IGNORECASE,
 )
-
-_ROLE_SORT_RANK: dict[DealRoomDocRole, int] = {
-    "AMENDMENT_SIDE_LETTER": 1,
-    "MSA": 2,
-    "DPA": 3,
-    "SLA_SCHEDULE": 4,
-    "SOW_PRICING": 5,
-    "CORPORATE_GUARANTEE": 6,
-    "SUBPROCESSOR_FLOWDOWN": 7,
-    "UNKNOWN": 8,
+_ROLE_ORDER: tuple[_d.DealRoomDocRole, ...] = (
+    "AMENDMENT_SIDE_LETTER",
+    "MSA",
+    "DPA",
+    "SLA_SCHEDULE",
+    "SOW_PRICING",
+    "CORPORATE_GUARANTEE",
+    "SUBPROCESSOR_FLOWDOWN",
+    "UNKNOWN",
+)
+_ROLE_SORT_RANK: dict[_d.DealRoomDocRole, int] = {
+    r: i for i, r in enumerate(_ROLE_ORDER, start=1)
 }
-
-_ROLE_MENTION_PATTERNS: tuple[tuple[DealRoomDocRole, re.Pattern[str]], ...] = (
-    (
-        "MSA",
-        re.compile(
-            r"\b(?:master\s+services?\s+agreement|this\s+msa|\bmsa\b)",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "DPA",
-        re.compile(
-            r"\b(?:data\s+processing\s+(?:agreement|addendum)|this\s+dpa|\bdpa\b|perjanjian\s+pemprosesan\s+data)\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "SLA_SCHEDULE",
-        re.compile(
-            r"\b(?:sla\s+schedule|service\s+level\s+(?:schedule|agreement)|jadual\s+sla|\bsla\b)\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "SUBPROCESSOR_FLOWDOWN",
-        re.compile(
-            r"\b(?:sub-?processor|flow-?down|vendor\s+schedule)\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "SOW_PRICING",
-        re.compile(
-            r"\b(?:statement\s+of\s+work|pricing\s+schedule|\bsow\b|jadual\s+pembayaran)\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "CORPORATE_GUARANTEE",
-        re.compile(
-            r"\b(?:corporate\s+guarantee|parent\s+guarantee|jaminan\s+korporat)\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "AMENDMENT_SIDE_LETTER",
-        re.compile(
-            r"\b(?:side\s+letter|amendment|surat\s+sampingan)\b",
-            re.IGNORECASE,
-        ),
-    ),
+_ROLE_MENTION_PATTERNS: tuple[tuple[_d.DealRoomDocRole, re.Pattern[str]], ...] = tuple(
+    (r, p)  # type: ignore[misc]
+    for r, p in _rl.compile_regex_dsl(r"""
+MSA|\b(?:master\s+services?\s+agreement|this\s+msa|\bmsa\b)
+DPA|\b(?:data\s+processing\s+(?:agreement|addendum)|this\s+dpa|\bdpa\b|perjanjian\s+pemprosesan\s+data)\b
+SLA_SCHEDULE|\b(?:sla\s+schedule|service\s+level\s+(?:schedule|agreement)|jadual\s+sla|\bsla\b)\b
+SUBPROCESSOR_FLOWDOWN|\b(?:sub-?processor|flow-?down|vendor\s+schedule)\b
+SOW_PRICING|\b(?:statement\s+of\s+work|pricing\s+schedule|\bsow\b|jadual\s+pembayaran)\b
+CORPORATE_GUARANTEE|\b(?:corporate\s+guarantee|parent\s+guarantee|jaminan\s+korporat)\b
+AMENDMENT_SIDE_LETTER|\b(?:side\s+letter|amendment|surat\s+sampingan)\b
+""")
 )
 
 
@@ -114,128 +62,110 @@ class PrecedenceDAG:
     """Directed precedence, amendment, guarantee, and flow-down graph across Deal-Room docs."""
 
     docs_by_id: dict[str, AnalyzedDealDoc]
-    edges: list[DealRoomPrecedenceEdge]
+    edges: list[_d.DealRoomPrecedenceEdge]
     precedence_order: list[str]
     effective_terms: dict[str, EffectiveDocTerms]
     explicit_precedence_sources: dict[str, list[str]]
 
     def mark_edge_conflict(
-        self,
-        source_doc_id: str,
-        target_doc_id: str,
-        *,
-        relation: DealRoomEdgeRelation | None = None,
+        self, src: str, dst: str, *, relation: _d.DealRoomEdgeRelation | None = None
     ) -> None:
-        for idx, edge in enumerate(self.edges):
+        for i, e in enumerate(self.edges):
             if (
-                edge.source_doc_id == source_doc_id
-                and edge.target_doc_id == target_doc_id
-                and (relation is None or edge.relation == relation)
+                e.source_doc_id == src
+                and e.target_doc_id == dst
+                and (relation is None or e.relation == relation)
             ):
-                self.edges[idx] = edge.model_copy(update={"is_conflict": True})
+                self.edges[i] = e.model_copy(update={"is_conflict": True})
 
-    def ensure_edge(self, edge: DealRoomPrecedenceEdge) -> None:
-        for idx, existing in enumerate(self.edges):
-            if (
-                existing.source_doc_id == edge.source_doc_id
-                and existing.target_doc_id == edge.target_doc_id
-                and existing.relation == edge.relation
+    def ensure_edge(self, edge: _d.DealRoomPrecedenceEdge) -> None:
+        for i, e in enumerate(self.edges):
+            if (e.source_doc_id, e.target_doc_id, e.relation) == (
+                edge.source_doc_id,
+                edge.target_doc_id,
+                edge.relation,
             ):
-                if edge.is_conflict and not existing.is_conflict:
-                    self.edges[idx] = existing.model_copy(update={"is_conflict": True})
+                if edge.is_conflict and not e.is_conflict:
+                    self.edges[i] = e.model_copy(update={"is_conflict": True})
                 return
         self.edges.append(edge)
 
     def find_witness_chain(
         self,
-        source_doc_id: str,
-        target_doc_id: str,
+        src: str,
+        dst: str,
         *,
         source_clause_ref: str = "SEC-1.0",
         target_clause_ref: str = "SEC-1.0",
-    ) -> list[ConflictWitnessStep]:
+    ) -> list[_d.ConflictWitnessStep]:
         """Reconstructs shortest directed (or bridge fallback) witness path between two docs."""
-        if source_doc_id not in self.docs_by_id or target_doc_id not in self.docs_by_id:
+        if src not in self.docs_by_id or dst not in self.docs_by_id:
             return []
-        if source_doc_id == target_doc_id:
-            doc = self.docs_by_id[source_doc_id]
-            clause, span_id, excerpt = _pick_clause_excerpt(doc, source_clause_ref)
+        if src == dst:
+            d = self.docs_by_id[src]
+            cid, sid, exc = _pick_clause_excerpt(d, source_clause_ref)
             return [
-                ConflictWitnessStep(
+                _d.ConflictWitnessStep(
                     step_index=1,
-                    doc_id=doc.doc_id,
-                    doc_role=doc.role,
-                    clause_id=clause,
-                    span_id=span_id,
-                    excerpt=excerpt,
+                    doc_id=d.doc_id,
+                    doc_role=d.role,
+                    clause_id=cid,
+                    span_id=sid,
+                    excerpt=exc,
                     relation_to_next=None,
                 )
             ]
-
         adj: dict[str, list[tuple[str, str]]] = {}
-        undirected: dict[str, list[tuple[str, str]]] = {}
-        for edge in self.edges:
-            adj.setdefault(edge.source_doc_id, []).append(
-                (edge.target_doc_id, edge.relation)
-            )
-            undirected.setdefault(edge.source_doc_id, []).append(
-                (edge.target_doc_id, edge.relation)
-            )
-            undirected.setdefault(edge.target_doc_id, []).append(
-                (edge.source_doc_id, edge.relation)
-            )
-
-        path = _bfs_path(adj, source_doc_id, target_doc_id)
-        if not path:
-            path = _bfs_path(undirected, source_doc_id, target_doc_id)
-        if not path:
-            path = [(source_doc_id, "CONFLICTS_WITH"), (target_doc_id, None)]
-
-        steps: list[ConflictWitnessStep] = []
-        last_idx = len(path) - 1
+        und: dict[str, list[tuple[str, str]]] = {}
+        for e in self.edges:
+            adj.setdefault(e.source_doc_id, []).append((e.target_doc_id, e.relation))
+            und.setdefault(e.source_doc_id, []).append((e.target_doc_id, e.relation))
+            und.setdefault(e.target_doc_id, []).append((e.source_doc_id, e.relation))
+        path = (
+            _bfs_path(adj, src, dst)
+            or _bfs_path(und, src, dst)
+            or [(src, "CONFLICTS_WITH"), (dst, None)]
+        )
+        last = len(path) - 1
+        out: list[_d.ConflictWitnessStep] = []
         for idx, (did, rel) in enumerate(path):
-            doc = self.docs_by_id[did]
-            hint = (
+            d = self.docs_by_id[did]
+            cid, sid, exc = _pick_clause_excerpt(
+                d,
                 source_clause_ref
                 if idx == 0
-                else (target_clause_ref if idx == last_idx else "")
+                else (target_clause_ref if idx == last else ""),
             )
-            clause, span_id, excerpt = _pick_clause_excerpt(doc, hint)
-            steps.append(
-                ConflictWitnessStep(
+            out.append(
+                _d.ConflictWitnessStep(
                     step_index=idx + 1,
-                    doc_id=doc.doc_id,
-                    doc_role=doc.role,
-                    clause_id=clause,
-                    span_id=span_id,
-                    excerpt=excerpt,
-                    relation_to_next=rel if idx < last_idx else None,
+                    doc_id=d.doc_id,
+                    doc_role=d.role,
+                    clause_id=cid,
+                    span_id=sid,
+                    excerpt=exc,
+                    relation_to_next=rel if idx < last else None,
                 )
             )
-        return steps
+        return out
 
 
 def _bfs_path(
-    graph: dict[str, list[tuple[str, str]]],
-    start: str,
-    goal: str,
+    graph: dict[str, list[tuple[str, str]]], start: str, goal: str
 ) -> list[tuple[str, str | None]] | None:
-    queue: deque[list[tuple[str, str | None]]] = deque([[(start, None)]])
-    visited: set[str] = {start}
-    while queue:
-        cur_path = queue.popleft()
-        cur_node = cur_path[-1][0]
-        if cur_node == goal:
-            # Shift relation labels so step[i] holds edge relation to step[i+1]
-            normalized: list[tuple[str, str | None]] = []
-            for idx, (nid, _) in enumerate(cur_path):
-                next_rel = cur_path[idx + 1][1] if idx + 1 < len(cur_path) else None
-                normalized.append((nid, next_rel))
-            return normalized
-        for nxt, rel in graph.get(cur_node, []):
-            if nxt not in visited:
-                visited.add(nxt)
-                queue.append([*cur_path, (nxt, rel)])
+    q: deque[list[tuple[str, str | None]]] = deque([[(start, None)]])
+    seen = {start}
+    while q:
+        cur = q.popleft()
+        if cur[-1][0] == goal:
+            return [
+                (nid, cur[i + 1][1] if i + 1 < len(cur) else None)
+                for i, (nid, _) in enumerate(cur)
+            ]
+        for nxt, rel in graph.get(cur[-1][0], []):
+            if nxt not in seen:
+                seen.add(nxt)
+                q.append([*cur, (nxt, rel)])
     return None
 
 
@@ -244,62 +174,49 @@ def _pick_clause_excerpt(
 ) -> tuple[str, str | None, str]:
     clauses = doc.ast_graph.clauses
     if not clauses:
-        return (
-            hint or doc.role,
-            None,
-            doc.scrubbed_text[:180],
-        )
-    hint_low = (hint or "").lower()
-    if hint_low:
-        for c in clauses:
-            if (
-                hint_low in c.clause_id.lower()
-                or hint_low in c.heading.lower()
-                or hint_low in c.text.lower()
-            ):
-                return (
-                    c.clause_id,
-                    c.source_span.span_id if c.source_span else None,
-                    c.text[:200],
-                )
-    c0 = clauses[0]
+        return hint or doc.role, None, doc.scrubbed_text[:180]
+    hl = (hint or "").lower()
+    ch = next(
+        (
+            c
+            for c in clauses
+            if hl
+            and (
+                hl in c.clause_id.lower()
+                or hl in c.heading.lower()
+                or hl in c.text.lower()
+            )
+        ),
+        clauses[0],
+    )
     return (
-        c0.clause_id,
-        c0.source_span.span_id if c0.source_span else None,
-        c0.text[:200],
+        ch.clause_id,
+        ch.source_span.span_id if ch.source_span else None,
+        ch.text[:200],
     )
 
 
 def _find_mentioned_docs(
-    text: str,
-    docs: list[AnalyzedDealDoc],
-    *,
-    exclude_doc_id: str,
+    text: str, docs: list[AnalyzedDealDoc], *, exclude_doc_id: str
 ) -> list[AnalyzedDealDoc]:
     matches: list[tuple[int, AnalyzedDealDoc]] = []
-    seen_ids: set[str] = set()
+    seen: set[str] = set()
     low = text.lower()
     for d in docs:
-        if d.doc_id == exclude_doc_id:
-            continue
-        pos = low.find(d.doc_id.lower())
-        if pos != -1:
+        if d.doc_id != exclude_doc_id and (pos := low.find(d.doc_id.lower())) != -1:
             matches.append((pos, d))
-            seen_ids.add(d.doc_id)
-
+            seen.add(d.doc_id)
     for role, pat in _ROLE_MENTION_PATTERNS:
-        m = pat.search(text)
-        if m:
+        if m := pat.search(text):
             for d in docs:
                 if (
                     d.doc_id != exclude_doc_id
                     and d.role == role
-                    and d.doc_id not in seen_ids
+                    and d.doc_id not in seen
                 ):
                     matches.append((m.start(), d))
-                    seen_ids.add(d.doc_id)
-
-    matches.sort(key=lambda item: item[0])
+                    seen.add(d.doc_id)
+    matches.sort(key=lambda x: x[0])
     return [d for _, d in matches]
 
 
@@ -308,11 +225,10 @@ def is_statutory_remediation_addendum(doc: AnalyzedDealDoc) -> bool:
     if doc.role != "AMENDMENT_SIDE_LETTER" or doc.foreign_seats:
         return False
     low = doc.scrubbed_text.lower()
-    if "omnibus statutory variation" in low and (
-        "amends and supersedes" in low or "meminda dan menggantikan" in low
-    ):
-        return True
     return (
+        "omnibus statutory variation" in low
+        and ("amends and supersedes" in low or "meminda dan menggantikan" in low)
+    ) or (
         "amends and supersedes" in low
         and "deleted in their entirety" in low
         and ("federal laws of malaysia" in low or "laws of malaysia" in low)
@@ -320,82 +236,80 @@ def is_statutory_remediation_addendum(doc: AnalyzedDealDoc) -> bool:
 
 
 def build_precedence_dag(analyzed_docs: list[AnalyzedDealDoc]) -> PrecedenceDAG:
-    """
-    Constructs a directed Precedence & Amendment DAG over `analyzed_docs`, resolving
-    explicit `Order of Precedence` clauses, `Amendment / Supersession` overrides,
-    corporate guarantees, and sub-processor flow-down relationships.
-    """
+    """Constructs a directed Precedence & Amendment DAG over `analyzed_docs`."""
     docs_by_id = {d.doc_id: d for d in analyzed_docs}
-    edges: list[DealRoomPrecedenceEdge] = []
-    seen_edges: set[tuple[str, str, DealRoomEdgeRelation]] = set()
-    explicit_precedence_sources: dict[str, list[str]] = {}
+    edges: list[_d.DealRoomPrecedenceEdge] = []
+    seen_e: set[tuple[str, str, _d.DealRoomEdgeRelation]] = set()
+    explicit_src: dict[str, list[str]] = {}
 
-    def _add_edge(
+    def _add(
         src: AnalyzedDealDoc,
         dst: AnalyzedDealDoc,
-        relation: DealRoomEdgeRelation,
+        rel: _d.DealRoomEdgeRelation,
         summary: str,
-        *,
-        clause_ref: str = "",
-        is_conflict: bool = False,
+        ref: str = "",
     ) -> None:
-        if src.doc_id == dst.doc_id:
-            return
-        key = (src.doc_id, dst.doc_id, relation)
-        if key in seen_edges:
-            return
-        seen_edges.add(key)
-        edges.append(
-            DealRoomPrecedenceEdge(
-                source_doc_id=src.doc_id,
-                source_role=src.role,
-                target_doc_id=dst.doc_id,
-                target_role=dst.role,
-                relation=relation,
-                is_conflict=is_conflict,
-                summary=summary,
-                source_clause_ref=clause_ref,
+        key = (src.doc_id, dst.doc_id, rel)
+        if src.doc_id != dst.doc_id and key not in seen_e:
+            seen_e.add(key)
+            edges.append(
+                _d.DealRoomPrecedenceEdge(
+                    source_doc_id=src.doc_id,
+                    source_role=src.role,
+                    target_doc_id=dst.doc_id,
+                    target_role=dst.role,
+                    relation=rel,
+                    is_conflict=False,
+                    summary=summary,
+                    source_clause_ref=ref,
+                )
             )
-        )
 
-    effective: dict[str, EffectiveDocTerms] = {
+    eff = {
         d.doc_id: EffectiveDocTerms(
-            doc_id=d.doc_id,
-            notice_hours=d.notice_hours,
-            liability_cap_myr=d.liability_cap_myr,
-            foreign_seats=list(d.foreign_seats),
-            territorial_hints=list(d.territorial_hints),
+            d.doc_id,
+            d.notice_hours,
+            d.liability_cap_myr,
+            list(d.foreign_seats),
+            list(d.territorial_hints),
         )
         for d in analyzed_docs
     }
-
-    # 1. Explicit Amendment / Side-Letter Supersession Edges
-    msas = [d for d in analyzed_docs if d.role == "MSA"]
-    dpas = [d for d in analyzed_docs if d.role == "DPA"]
-    slas = [d for d in analyzed_docs if d.role == "SLA_SCHEDULE"]
-    sows = [d for d in analyzed_docs if d.role == "SOW_PRICING"]
-    subprocs = [d for d in analyzed_docs if d.role == "SUBPROCESSOR_FLOWDOWN"]
-    amendments = [d for d in analyzed_docs if d.role == "AMENDMENT_SIDE_LETTER"]
-    guarantees = [d for d in analyzed_docs if d.role == "CORPORATE_GUARANTEE"]
+    by_r = {r: [d for d in analyzed_docs if d.role == r] for r in _ROLE_SORT_RANK}
+    msas, dpas, slas, sows, subprocs, amds, guars = (
+        by_r[k]
+        for k in (
+            "MSA",
+            "DPA",
+            "SLA_SCHEDULE",
+            "SOW_PRICING",
+            "SUBPROCESSOR_FLOWDOWN",
+            "AMENDMENT_SIDE_LETTER",
+            "CORPORATE_GUARANTEE",
+        )
+    )
 
     for doc in analyzed_docs:
-        has_amend_phrase = bool(AMENDMENT_TRIGGER_RE.search(doc.scrubbed_text))
-        if doc.role != "AMENDMENT_SIDE_LETTER" and not has_amend_phrase:
+        if doc.role != "AMENDMENT_SIDE_LETTER" and not AMENDMENT_TRIGGER_RE.search(
+            doc.scrubbed_text
+        ):
             continue
-
-        is_curative_addendum = is_statutory_remediation_addendum(doc)
-        if is_curative_addendum:
-            targets = [d for d in analyzed_docs if d.doc_id != doc.doc_id]
-        else:
-            targets = _find_mentioned_docs(
-                doc.scrubbed_text, analyzed_docs, exclude_doc_id=doc.doc_id
-            )
-            if not targets and doc.role == "AMENDMENT_SIDE_LETTER":
-                targets = (
-                    msas or [d for d in analyzed_docs if d.doc_id != doc.doc_id][:1]
+        cur = is_statutory_remediation_addendum(doc)
+        tgts = (
+            [d for d in analyzed_docs if d.doc_id != doc.doc_id]
+            if cur
+            else (
+                _find_mentioned_docs(
+                    doc.scrubbed_text, analyzed_docs, exclude_doc_id=doc.doc_id
                 )
-
-        clause_ref = next(
+                or (
+                    msas or [d for d in analyzed_docs if d.doc_id != doc.doc_id][:1]
+                    if doc.role == "AMENDMENT_SIDE_LETTER"
+                    else []
+                )
+            )
+        )
+        cref = next(
             (
                 c.clause_id
                 for c in doc.ast_graph.clauses
@@ -403,200 +317,164 @@ def build_precedence_dag(analyzed_docs: list[AnalyzedDealDoc]) -> PrecedenceDAG:
             ),
             "Amendment / Variation",
         )
-        doc_low = doc.scrubbed_text.lower()
-        for tgt in targets:
-            _add_edge(
+        dlow = doc.scrubbed_text.lower()
+        for tgt in tgts:
+            _add(
                 doc,
                 tgt,
                 "AMENDS_SUPERSEDES",
                 f"{doc.doc_id} amends and supersedes terms in {tgt.doc_id}",
-                clause_ref=clause_ref,
+                cref,
             )
-            eff = effective[tgt.doc_id]
-            eff.amended_by_doc_ids.append(doc.doc_id)
+            ed = eff[tgt.doc_id]
+            ed.amended_by_doc_ids.append(doc.doc_id)
             if doc.notice_hours is not None:
-                eff.notice_hours = doc.notice_hours
+                ed.notice_hours = doc.notice_hours
             if doc.liability_cap_myr is not None:
-                eff.liability_cap_myr = doc.liability_cap_myr
-            elif is_curative_addendum and any(
-                kw in doc_low
-                for kw in (
+                ed.liability_cap_myr = doc.liability_cap_myr
+            elif cur and any(
+                k in dlow
+                for k in (
                     "no commercial cap shall limit statutory",
                     "no commercial cap shall restrict statutory",
                     "deleted and superseded",
                 )
             ):
-                eff.liability_cap_myr = None
-
+                ed.liability_cap_myr = None
             if doc.foreign_seats:
-                for fs in doc.foreign_seats:
-                    if fs not in eff.foreign_seats:
-                        eff.foreign_seats.append(fs)
-            elif is_curative_addendum:
-                eff.foreign_seats.clear()
-
+                ed.foreign_seats.extend(
+                    f for f in doc.foreign_seats if f not in ed.foreign_seats
+                )
+            elif cur:
+                ed.foreign_seats.clear()
             if PRECEDENCE_TRIGGER_RE.search(doc.scrubbed_text):
-                explicit_precedence_sources.setdefault(doc.doc_id, []).append(
-                    tgt.doc_id
-                )
+                explicit_src.setdefault(doc.doc_id, []).append(tgt.doc_id)
 
-    # 2. Explicit Order of Precedence / Keutamaan Dokumen Extraction
     for doc in analyzed_docs:
-        for clause in doc.ast_graph.clauses:
-            if not PRECEDENCE_TRIGGER_RE.search(clause.text):
+        for cl in doc.ast_graph.clauses:
+            if not PRECEDENCE_TRIGGER_RE.search(cl.text):
                 continue
-            targets = _find_mentioned_docs(
-                clause.text, analyzed_docs, exclude_doc_id=doc.doc_id
+            tgts = _find_mentioned_docs(
+                cl.text, analyzed_docs, exclude_doc_id=doc.doc_id
+            ) or (dpas + slas + sows if doc.role == "MSA" else [])
+            is_ovr = doc.role == "AMENDMENT_SIDE_LETTER" or bool(
+                AMENDMENT_TRIGGER_RE.search(cl.text)
             )
-            if not targets and doc.role == "MSA":
-                targets = dpas + slas + sows
-            for tgt in targets:
-                if doc.role == "AMENDMENT_SIDE_LETTER" or AMENDMENT_TRIGGER_RE.search(
-                    clause.text
-                ):
-                    _add_edge(
-                        doc,
-                        tgt,
-                        "TAKES_PRECEDENCE_OVER",
-                        f"{doc.doc_id} overrides {tgt.doc_id} via explicit precedence clause",
-                        clause_ref=clause.clause_id,
-                    )
-                else:
-                    _add_edge(
-                        doc,
-                        tgt,
-                        "TAKES_PRECEDENCE_OVER",
-                        f"{doc.doc_id} claims commercial priority over {tgt.doc_id}",
-                        clause_ref=clause.clause_id,
-                    )
-                explicit_precedence_sources.setdefault(doc.doc_id, []).append(
-                    tgt.doc_id
+            for tgt in tgts:
+                _add(
+                    doc,
+                    tgt,
+                    "TAKES_PRECEDENCE_OVER",
+                    f"{doc.doc_id} {'overrides' if is_ovr else 'claims commercial priority over'} {tgt.doc_id}"
+                    + (" via explicit precedence clause" if is_ovr else ""),
+                    cl.clause_id,
                 )
+                explicit_src.setdefault(doc.doc_id, []).append(tgt.doc_id)
 
-    # 3. Canonical Deal-Room Hierarchy & Flow-Down Edges
-    primary_msa = msas[0] if msas else (analyzed_docs[0] if analyzed_docs else None)
-    for amd in amendments:
-        if primary_msa and not any(
-            e.source_doc_id == amd.doc_id and e.target_doc_id == primary_msa.doc_id
-            for e in edges
-        ):
-            _add_edge(
-                amd,
-                primary_msa,
-                "AMENDS_SUPERSEDES",
-                f"{amd.doc_id} varies {primary_msa.doc_id}",
-                clause_ref="Amendment",
-            )
-
-    if primary_msa is not None:
-        for dpa in dpas:
-            _add_edge(
-                primary_msa,
-                dpa,
+    pmsa = msas[0] if msas else (analyzed_docs[0] if analyzed_docs else None)
+    if pmsa is not None:
+        for a in amds:
+            if not any(
+                e.source_doc_id == a.doc_id and e.target_doc_id == pmsa.doc_id
+                for e in edges
+            ):
+                _add(
+                    a,
+                    pmsa,
+                    "AMENDS_SUPERSEDES",
+                    f"{a.doc_id} varies {pmsa.doc_id}",
+                    "Amendment",
+                )
+        for d in dpas:
+            _add(
+                pmsa,
+                d,
                 "TAKES_PRECEDENCE_OVER",
-                f"{primary_msa.doc_id} linked with {dpa.doc_id}",
-                clause_ref="MSA <-> DPA",
+                f"{pmsa.doc_id} linked with {d.doc_id}",
+                "MSA <-> DPA",
             )
-        for sla in slas:
-            parent_for_sla = dpas[0] if dpas else primary_msa
-            _add_edge(
-                parent_for_sla,
-                sla,
+        for s in slas:
+            p = dpas[0] if dpas else pmsa
+            _add(
+                p,
+                s,
                 "TAKES_PRECEDENCE_OVER",
-                f"{parent_for_sla.doc_id} governs {sla.doc_id}",
-                clause_ref="Service Schedule",
+                f"{p.doc_id} governs {s.doc_id}",
+                "Service Schedule",
             )
-        for sow in sows:
-            _add_edge(
-                sow,
-                primary_msa,
+        for s in sows:
+            _add(
+                s,
+                pmsa,
                 "SCHEDULES_CONSIDERATION_FOR",
-                f"{sow.doc_id} schedules consideration and fiscal terms for {primary_msa.doc_id}",
-                clause_ref="Pricing Schedule",
+                f"{s.doc_id} schedules consideration and fiscal terms for {pmsa.doc_id}",
+                "Pricing Schedule",
             )
-        for guar in guarantees:
-            _add_edge(
-                guar,
-                primary_msa,
+        for g in guars:
+            _add(
+                g,
+                pmsa,
                 "GUARANTEES",
-                f"{guar.doc_id} guarantees obligations under {primary_msa.doc_id}",
-                clause_ref="Guarantee",
+                f"{g.doc_id} guarantees obligations under {pmsa.doc_id}",
+                "Guarantee",
             )
-
     if analyzed_docs:
-        upstream_anchor = (
+        up = (
             slas[0]
             if slas
             else (dpas[0] if dpas else (msas[0] if msas else analyzed_docs[0]))
         )
         for sub in subprocs:
-            _add_edge(
-                upstream_anchor,
+            _add(
+                up,
                 sub,
                 "FLOWS_DOWN_TO",
-                f"{upstream_anchor.doc_id} incident, transfer & audit duties flow down to {sub.doc_id}",
-                clause_ref=upstream_anchor.role,
+                f"{up.doc_id} incident, transfer & audit duties flow down to {sub.doc_id}",
+                up.role,
             )
 
-    # 4. Topological precedence ordering (AMENDMENT -> MSA -> DPA -> SLA -> SOW -> GUARANTEE -> SUBPROC)
-    order = _compute_topological_order(analyzed_docs, edges)
-
     return PrecedenceDAG(
-        docs_by_id=docs_by_id,
-        edges=edges,
-        precedence_order=order,
-        effective_terms=effective,
-        explicit_precedence_sources=explicit_precedence_sources,
+        docs_by_id,
+        edges,
+        _compute_topological_order(analyzed_docs, edges),
+        eff,
+        explicit_src,
     )
 
 
 def _compute_topological_order(
-    docs: list[AnalyzedDealDoc],
-    edges: list[DealRoomPrecedenceEdge],
+    docs: list[AnalyzedDealDoc], edges: list[_d.DealRoomPrecedenceEdge]
 ) -> list[str]:
-    doc_ids = [d.doc_id for d in docs]
-    role_by_id = {d.doc_id: d.role for d in docs}
-    hier_relations = {
-        "AMENDS_SUPERSEDES",
-        "TAKES_PRECEDENCE_OVER",
-        "FLOWS_DOWN_TO",
-    }
-    in_degree: dict[str, int] = {did: 0 for did in doc_ids}
-    adj: dict[str, list[str]] = {did: [] for did in doc_ids}
+    dids = [d.doc_id for d in docs]
+    rbid = {d.doc_id: d.role for d in docs}
+    in_deg = dict.fromkeys(dids, 0)
+    adj: dict[str, list[str]] = {i: [] for i in dids}
     for e in edges:
         if (
-            e.relation in hier_relations
+            e.relation
+            in {"AMENDS_SUPERSEDES", "TAKES_PRECEDENCE_OVER", "FLOWS_DOWN_TO"}
             and e.source_doc_id in adj
-            and e.target_doc_id in in_degree
+            and e.target_doc_id in in_deg
         ):
             adj[e.source_doc_id].append(e.target_doc_id)
-            in_degree[e.target_doc_id] += 1
+            in_deg[e.target_doc_id] += 1
 
-    ready = sorted(
-        [did for did, deg in in_degree.items() if deg == 0],
-        key=lambda did: (_ROLE_SORT_RANK.get(role_by_id[did], 9), did),
-    )
-    ordered: list[str] = []
-    remaining = set(doc_ids)
+    def _sk(i: str) -> tuple[int, str]:
+        return (_ROLE_SORT_RANK.get(rbid[i], 9), i)
 
-    while remaining:
-        if not ready:
-            # Break any cycle deterministically by role priority
-            nxt = min(
-                remaining,
-                key=lambda did: (_ROLE_SORT_RANK.get(role_by_id[did], 9), did),
-            )
-        else:
-            nxt = ready.pop(0)
-        if nxt not in remaining:
+    ready = sorted([i for i, d in in_deg.items() if d == 0], key=_sk)
+    out: list[str] = []
+    rem = set(dids)
+    while rem:
+        nxt = ready.pop(0) if ready else min(rem, key=_sk)
+        if nxt not in rem:
             continue
-        remaining.remove(nxt)
-        ordered.append(nxt)
-        for child in adj.get(nxt, []):
-            if child in remaining:
-                in_degree[child] = max(0, in_degree[child] - 1)
-                if in_degree[child] == 0 and child not in ready:
-                    ready.append(child)
-        ready.sort(key=lambda did: (_ROLE_SORT_RANK.get(role_by_id[did], 9), did))
-
-    return ordered
+        rem.remove(nxt)
+        out.append(nxt)
+        for ch in adj.get(nxt, []):
+            if ch in rem:
+                in_deg[ch] = max(0, in_deg[ch] - 1)
+                if in_deg[ch] == 0 and ch not in ready:
+                    ready.append(ch)
+        ready.sort(key=_sk)
+    return out

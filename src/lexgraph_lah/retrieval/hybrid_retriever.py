@@ -1,12 +1,4 @@
-"""
-Bilingual (EN + BM) Hybrid Statutory Retriever: Field-Weighted BM25F + Vector/Subword + RRF (k=60).
-
-Designed to close the semantic retrieval gap on oblique, euphemistic, Manglish/code-switched,
-and OCR-degraded contract clauses (e.g., "follow-the-sun global telemetry replication" ->
-Act 709 s. 129; "automated customer risk scoring without manual review" -> MOSTI AIGE & Act 873;
-"discretionary deferred fee splitting" -> Act 873 BNPL) while strictly enforcing bi-temporal
-(`as_of_date`) and 5-tier East/West/Offshore Malaysian territorial filters BEFORE scoring.
-"""
+"""Bilingual (EN + BM) Hybrid Statutory Retriever: BM25F + Vector/Subword + RRF (k=60)."""
 
 from __future__ import annotations
 
@@ -24,781 +16,145 @@ from urllib.parse import urlparse
 import httpx
 
 from lexgraph_lah.config import settings
+from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.graph.bilingual_router import normalize_and_expand_query
-from lexgraph_lah.graph.reranker import (
-    AUTHORITY_WEIGHTS,
-    filter_by_territorial_scope,
-)
-from lexgraph_lah.schemas.domain import (
-    HierarchyLevel,
-    RetrievalExplainCandidate,
-    RetrievalExplainResponse,
-    StatutoryNode,
-    TemporalEdgeType,
-    TerritorialScope,
-)
+from lexgraph_lah.graph.reranker import AUTHORITY_WEIGHTS, filter_by_territorial_scope
+from lexgraph_lah.schemas import domain as _d
 
 if TYPE_CHECKING:
     from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 
 TerritorialTierLiteral = Literal["Sabah", "Sarawak", "Labuan", "Peninsular", "Federal"]
+_STOPWORDS_RAW = "a ada adalah an and are as at atau bagi bahawa be boleh by can dalam dan dari daripada dengan di do does for from how if in ini into is it its itu jika juga ke kepada kerana lah may must of oleh on or our pada sebagai secara serta shall should supaya that the their this tidak to under untuk was were what when where which who why will with within without yang"
+_STOPWORDS: set[str] = set(_STOPWORDS_RAW.split())
 
-_STOPWORDS: set[str] = {
-    "a",
-    "an",
-    "and",
-    "are",
-    "as",
-    "at",
-    "be",
-    "by",
-    "can",
-    "do",
-    "does",
-    "for",
-    "from",
-    "how",
-    "if",
-    "in",
-    "into",
-    "is",
-    "it",
-    "its",
-    "may",
-    "must",
-    "of",
-    "on",
-    "or",
-    "our",
-    "shall",
-    "should",
-    "that",
-    "the",
-    "their",
-    "this",
-    "to",
-    "under",
-    "was",
-    "were",
-    "what",
-    "when",
-    "where",
-    "which",
-    "who",
-    "why",
-    "will",
-    "with",
-    "within",
-    "without",
-    # Bahasa Melayu functional stopwords
-    "ada",
-    "adalah",
-    "atau",
-    "bagi",
-    "bahawa",
-    "boleh",
-    "dalam",
-    "dan",
-    "dari",
-    "daripada",
-    "dengan",
-    "di",
-    "ini",
-    "itu",
-    "jika",
-    "juga",
-    "ke",
-    "kepada",
-    "kerana",
-    "oleh",
-    "pada",
-    "sebagai",
-    "secara",
-    "serta",
-    "supaya",
-    "tidak",
-    "untuk",
-    "yang",
-    "lah",
-}
 
-# Explicit Bahasa Melayu nasal-assimilation & legal root map before affix stripping
-_BM_ROOT_EXCEPTIONS: dict[str, str] = {
-    "pemindahan": "pindah",
-    "memindahkan": "pindah",
-    "dipindahkan": "pindah",
-    "perpindahan": "pindah",
-    "pemprosesan": "proses",
-    "memproses": "proses",
-    "diproses": "proses",
-    "pemproses": "proses",
-    "pengawalan": "kawal",
-    "mengawal": "kawal",
-    "dikawal": "kawal",
-    "pengawal": "kawal",
-    "pelantikan": "lantik",
-    "melantik": "lantik",
-    "dilantik": "lantik",
-    "pendedahan": "dedah",
-    "mendedahkan": "dedah",
-    "didedahkan": "dedah",
-    "terdedah": "dedah",
-    "pemberitahuan": "beritahu",
-    "memberitahu": "beritahu",
-    "diberitahu": "beritahu",
-    "pengiraan": "kira",
-    "mengira": "kira",
-    "dikira": "kira",
-    "pembayaran": "bayar",
-    "membayar": "bayar",
-    "dibayar": "bayar",
-    "bayaran": "bayar",
-    "penyimpanan": "simpan",
-    "menyimpan": "simpan",
-    "disimpan": "simpan",
-    "simpanan": "simpan",
-    "perlindungan": "lindung",
-    "pelindungan": "lindung",
-    "melindungi": "lindung",
-    "dilindungi": "lindung",
-    "pelanggaran": "langgar",
-    "melanggar": "langgar",
-    "dilanggar": "langgar",
-    "pelesenan": "lesen",
-    "melesenkan": "lesen",
-    "dilesenkan": "lesen",
-    "pendaftaran": "daftar",
-    "mendaftar": "daftar",
-    "didaftarkan": "daftar",
-    "didaftar": "daftar",
-    "penggunaan": "guna",
-    "menggunakan": "guna",
-    "digunakan": "guna",
-    "pengguna": "guna",
-    "penghantaran": "hantar",
-    "menghantar": "hantar",
-    "dihantar": "hantar",
-    "persetujuan": "setuju",
-    "bersetuju": "setuju",
-    "disetujui": "setuju",
-    "keizinan": "izin",
-    "mengizinkan": "izin",
-    "diizinkan": "izin",
-    "kebocoran": "bocor",
-    "membocorkan": "bocor",
-    "keselamatan": "selamat",
-    "kewajipan": "wajib",
-    "mewajibkan": "wajib",
-    "diwajibkan": "wajib",
-    "larangan": "larang",
-    "melarang": "larang",
-    "dilarang": "larang",
-    "pengecualian": "kecuali",
-    "mengecualikan": "kecuali",
-    "dikecualikan": "kecuali",
-    "penyelarasan": "selaras",
-    "menyelaraskan": "selaras",
-    "pemantauan": "pantau",
-    "memantau": "pantau",
-    "dipantau": "pantau",
-    "pengauditan": "audit",
-    "mengaudit": "audit",
-    "diaudit": "audit",
-    "pengesahan": "sah",
-    "mengesahkan": "sah",
-    "disahkan": "sah",
-    "pengehadan": "had",
-    "mengehadkan": "had",
-    "dihadkan": "had",
-    "pemansuhan": "mansuh",
-    "memansuhkan": "mansuh",
-    "dimansuhkan": "mansuh",
-    "peraturan": "atur",
-    "pengaturan": "atur",
-    "pendakwaan": "dakwa",
-    "penyumberan": "sumber",
-    "kekerapan": "kerap",
-    "ketelusan": "telus",
-    "kebertanggungjawaban": "tanggungjawab",
-    "akauntabiliti": "accountab",
-    "peminjaman": "pinjam",
-    "meminjam": "pinjam",
-    "kredit": "credit",
-    "ansuran": "installment",
-    "faedah": "interest",
-    "disatukan": "satu",
-    "penyatuan": "satu",
-    "menyatukan": "satu",
-    "pematuhan": "patuh",
-    "mematuhi": "patuh",
-    "ketidakpatuhan": "patuh",
-    "penalti": "penalti",
-    "sekatan": "sekat",
-    "menyekat": "sekat",
-}
+def _parse_root_tbl(tbl: str) -> dict[str, str]:
+    return {w: root for root, ws in _rl.parse_dsl_rows(tbl, 2) for w in ws.split()}
 
-_EN_STEM_OVERRIDES: dict[str, str] = {
-    "notifications": "notifi",
-    "notification": "notifi",
-    "notifying": "notifi",
-    "notify": "notifi",
-    "notified": "notifi",
-    "transferring": "transfer",
-    "transferred": "transfer",
-    "transfers": "transfer",
-    "replicated": "replicat",
-    "replication": "replicat",
-    "replicating": "replicat",
-    "telemetry": "telemetri",
-    "automated": "automat",
-    "automatically": "automat",
-    "automation": "automat",
-    "algorithmic": "algorithm",
-    "algorithms": "algorithm",
-    "scoring": "score",
-    "scored": "score",
-    "splitting": "split",
-    "deferred": "defer",
-    "deferral": "defer",
-    "discretionary": "discretion",
-    "installments": "installment",
-    "instalments": "installment",
-    "instalment": "installment",
-    "processors": "processor",
-    "processing": "process",
-    "processed": "process",
-    "controllers": "controller",
-    "outsourced": "outsourc",
-    "outsourcing": "outsourc",
-    "subcontractors": "subcontract",
-    "subcontractor": "subcontract",
-    "subprocessors": "subprocessor",
-    "penalties": "penalti",
-    "penalty": "penalti",
-    "liabilities": "liabil",
-    "liability": "liabil",
-    "invoices": "invoic",
-    "invoicing": "invoic",
-    "invoiced": "invoic",
-    "consolidated": "consolid",
-    "consolidation": "consolid",
-    "unstamped": "unstamp",
-    "stamping": "stamp",
-    "stamped": "stamp",
-    "safeguards": "safeguard",
-    "biometric": "biometr",
-    "biometrics": "biometr",
-    "employees": "employe",
-    "employers": "employ",
-    "employment": "employ",
-    "overtime": "overtim",
-    "jurisdictions": "jurisdict",
-    "jurisdiction": "jurisdict",
-    "exclusions": "exclus",
-    "exclusion": "exclus",
-    "exemptions": "exempt",
-    "exemption": "exempt",
-    "licensing": "licens",
-    "licensed": "licens",
-    "licensing_regime": "licens",
-    "auditing": "audit",
-    "audits": "audit",
-    "audited": "audit",
-    "encryption": "encrypt",
-    "encrypted": "encrypt",
-    "cryptographic": "cryptograph",
-    "cross-border": "crossborder",
-    "crossborder": "crossborder",
-}
 
-_BM_CIRCUMFIXES: tuple[tuple[str, str], ...] = (
-    ("memper", "kan"),
-    ("memper", "i"),
-    ("diper", "kan"),
-    ("diper", "i"),
-    ("meng", "kan"),
-    ("meny", "kan"),
-    ("mem", "kan"),
-    ("men", "kan"),
-    ("me", "kan"),
-    ("ber", "an"),
-    ("ter", "an"),
-    ("ke", "an"),
-    ("pem", "an"),
-    ("pen", "an"),
-    ("peng", "an"),
-    ("peny", "an"),
-    ("per", "an"),
-    ("pe", "an"),
-    ("di", "kan"),
-    ("di", "i"),
-    ("me", "i"),
-    ("men", "i"),
-    ("mem", "i"),
-    ("meng", "i"),
-    ("meny", "i"),
+_BM_ROOT_EXCEPTIONS = _parse_root_tbl(
+    """
+pindah|pemindahan memindahkan dipindahkan perpindahan
+proses|pemprosesan memproses diproses pemproses
+kawal|pengawalan mengawal dikawal pengawal
+lantik|pelantikan melantik dilantik
+dedah|pendedahan mendedahkan didedahkan terdedah
+beritahu|pemberitahuan memberitahu diberitahu
+kira|pengiraan mengira dikira
+bayar|pembayaran membayar dibayar bayaran
+simpan|penyimpanan menyimpan disimpan simpanan
+lindung|perlindungan pelindungan melindungi dilindungi
+langgar|pelanggaran melanggar dilanggar
+lesen|pelesenan melesenkan dilesenkan
+daftar|pendaftaran mendaftar didaftarkan didaftar
+guna|penggunaan menggunakan digunakan pengguna
+hantar|penghantaran menghantar dihantar
+setuju|persetujuan bersetuju disetujui
+izin|keizinan mengizinkan diizinkan
+bocor|kebocoran membocorkan
+selamat|keselamatan
+wajib|kewajipan mewajibkan diwajibkan
+larang|larangan melarang dilarang
+kecuali|pengecualian mengecualikan dikecualikan
+selaras|penyelarasan menyelaraskan
+pantau|pemantauan memantau dipantau
+audit|pengauditan mengaudit diaudit
+sah|pengesahan mengesahkan disahkan
+had|pengehadan mengehadkan dihadkan
+mansuh|pemansuhan memansuhkan dimansuhkan
+atur|peraturan pengaturan
+dakwa|pendakwaan
+sumber|penyumberan
+kerap|kekerapan
+telus|ketelusan
+tanggungjawab|kebertanggungjawaban
+accountab|akauntabiliti
+pinjam|peminjaman meminjam
+credit|kredit
+installment|ansuran
+interest|faedah
+satu|disatukan penyatuan menyatukan
+patuh|pematuhan mematuhi ketidakpatuhan
+penalti|penalti
+sekat|sekatan menyekat
+"""
 )
-_BM_PREFIXES: tuple[str, ...] = (
-    "memper",
-    "diper",
-    "meng",
-    "meny",
-    "mem",
-    "men",
-    "me",
-    "ber",
-    "ter",
-    "di",
-    "pe",
-    "ke",
+_EN_STEM_OVERRIDES = _parse_root_tbl(
+    """
+notifi|notifications notification notifying notify notified
+transfer|transferring transferred transfers
+replicat|replicated replication replicating
+telemetri|telemetry
+automat|automated automatically automation
+algorithm|algorithmic algorithms
+score|scoring scored
+split|splitting
+defer|deferred deferral
+discretion|discretionary
+installment|installments instalments instalment
+processor|processors
+process|processing processed
+controller|controllers
+outsourc|outsourced outsourcing
+subcontract|subcontractors subcontractor
+subprocessor|subprocessors
+penalti|penalties penalty
+liabil|liabilities liability
+invoic|invoices invoicing invoiced
+consolid|consolidated consolidation
+unstamp|unstamped
+stamp|stamping stamped
+safeguard|safeguards
+biometr|biometric biometrics
+employe|employees
+employ|employers employment
+overtim|overtime
+jurisdict|jurisdictions jurisdiction
+exclus|exclusions exclusion
+exempt|exemptions exemption
+licens|licensing licensed licensing_regime
+audit|auditing audits audited
+encrypt|encryption encrypted
+cryptograph|cryptographic
+crossborder|cross-border crossborder
+"""
 )
-_BM_SUFFIXES: tuple[str, ...] = ("kan", "nya", "lah", "an", "i")
-
-# Curated bilingual EN + BM oblique concept clusters mapping euphemisms to canonical statutory concepts
-_CONCEPT_CLUSTERS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], str], ...] = (
-    (
-        "CONCEPT_CROSS_BORDER_TRANSFER",
-        ("PDPA-2010-SEC-129", "PDPD-CBPDT"),
-        (
-            "follow-the-sun",
-            "follow the sun",
-            "telemetry replication",
-            "global telemetry",
-            "regional support hub",
-            "regional support hubs",
-            "overseas hub",
-            "overseas support",
-            "offshore mirror",
-            "mirroring customer",
-            "mirroring logs",
-            "cross-border",
-            "outside malaysia",
-            "luar malaysia",
-            "hab sokongan serantau",
-            "salinan data luar negara",
-            "pemindahan rentas sempadan",
-            "replikasi telemetri",
-            "singapore hub",
-            "foreign data center",
-            "foreign cloud",
-        ),
-        "crossborder transfer outside malaysia section 129 cbpdt adequacy telemetry replication overseas hub",
-    ),
-    (
-        "CONCEPT_AI_GOVERNANCE_HITL",
-        ("MOSTI-AIGE",),
-        (
-            "automated customer risk scoring",
-            "automated risk scoring",
-            "without manual review",
-            "no manual review",
-            "without human",
-            "human-in-the-loop",
-            "human on the loop",
-            "human-on-the-loop",
-            "algorithmic decision",
-            "autonomous scoring",
-            "black-box scoring",
-            "auto-scoring",
-            "tanpa semakan manusia",
-            "penilaian risiko automatik",
-            "tadbir urus ai",
-            "prinsip ai bertanggungjawab",
-            "aige",
-            "keputusan automatik",
-        ),
-        "aige mosti ai governance ethics human-in-the-loop automated customer risk scoring manual review audit trail",
-    ),
-    (
-        "CONCEPT_BNPL_DEFERRED_CREDIT",
-        ("ACT-873",),
-        (
-            "discretionary deferred fee splitting",
-            "deferred fee splitting",
-            "fee splitting",
-            "split-pay",
-            "split payment",
-            "pay in 4",
-            "pay later",
-            "bnpl",
-            "buy now pay later",
-            "deferred installment",
-            "installment plan",
-            "flat-rate interest",
-            "flat rate charge",
-            "rule-of-78",
-            "rule of 78",
-            "peraturan 78",
-            "bayaran tangguh",
-            "ansuran tertangguh",
-            "caj rata",
-            "beli sekarang bayar kemudian",
-            "kredit pengguna",
-            "skp",
-            "non-bank credit",
-            "automated customer risk scoring",
-            "debt collection",
-        ),
-        "consumer credit act 873 bnpl deferred fee splitting rule-of-78 flat-rate interest skp licensing",
-    ),
-    (
-        "CONCEPT_DATA_BREACH_SLA",
-        (
-            "PDPA-2010-SEC-12B",
-            "PDPD-DBN",
-            "ACT-854-PUA220",
-            "CSA-2024-SEC-23",
-            "BNM-RMIT",
-        ),
-        (
-            "breach notification",
-            "data breach",
-            "cyber security incident",
-            "security incident",
-            "unauthorized access",
-            "data exposure",
-            "exfiltration",
-            "kebocoran data",
-            "insiden siber",
-            "pencerobohan data",
-            "pemberitahuan insiden",
-            "72 hours",
-            "72 jam",
-            "6 hours",
-            "6 jam",
-            "1 hour",
-            "1 jam",
-            "14 days",
-            "14 hari",
-            "notis insiden",
-            "notify affected",
-        ),
-        "breach notification incident reporting 72 hours 7 days 6 hours 1 hour pdpa section 12b act 854 bnm rmit",
-    ),
-    (
-        "CONCEPT_PROCESSOR_SECURITY_DUTY",
-        ("PDPA-2010-SEC-9",),
-        (
-            "bear zero statutory liability",
-            "waives statutory liability",
-            "disclaims all security responsibility",
-            "processor exclusion",
-            "tiada liabiliti berkanun",
-            "pengecualian liabiliti pemproses",
-            "technical and organizational safeguards",
-            "encryption safeguards",
-            "pemproses data",
-            "kawalan keselamatan",
-        ),
-        "data processor direct statutory security obligation section 9 pdpa act 709 liability safeguards",
-    ),
-    (
-        "CONCEPT_DPO_APPOINTMENT",
-        ("PDPA-2010-SEC-12A", "PDPD-DPO"),
-        (
-            "data protection officer",
-            "dpo",
-            "pegawai perlindungan data",
-            "ppd",
-            "privacy lead",
-            "pelantikan pegawai perlindungan",
-        ),
-        "data protection officer dpo section 12a pdpa act 709",
-    ),
-    (
-        "CONCEPT_BNM_OUTSOURCING_BYOK",
-        ("BNM-OUTSOURCING", "BNM-RMIT"),
-        (
-            "cryptographic key ownership",
-            "encryption key custody",
-            "byok",
-            "vendor holds all keys",
-            "sub-contractor without prior approval",
-            "sub-processor appointment without consent",
-            "waives regulator inspection",
-            "right to audit",
-            "regulator audit access",
-            "penyumberan luar",
-            "kunci penyulitan",
-            "hak audit pengawal selia",
-        ),
-        "bnm outsourcing rmit cryptographic key ownership byok sub-contractor prior approval regulator audit rights",
-    ),
-    (
-        "CONCEPT_STAMP_DUTY_SDSAS",
-        ("ACT-378",),
-        (
-            "stamp duty",
-            "duti setem",
-            "unstamped agreement",
-            "tidak bersetem",
-            "admissibility in court",
-            "self-assessment stamp",
-            "sdsas",
-            "30 days stamping",
-            "rm3,000 monthly salary",
-            "rm300 employment threshold",
-            "taksir sendiri setem",
-        ),
-        "stamp act 1949 act 378 sdsas self-assessment 30 days section 52 inadmissibility employment rm3000",
-    ),
-    (
-        "CONCEPT_MYINVOIS_EINVOICE",
-        ("ACT-53-MYINVOIS-10K", "ACT-53-SEC-82C"),
-        (
-            "consolidated e-invoice",
-            "monthly consolidated",
-            "lump sum monthly",
-            "lump sum receipt",
-            "bundling single invoices",
-            "bundle single transactions",
-            "exceeding rm10,000",
-            "over rm10,000",
-            "lebih rm10,000",
-            "rm10,000",
-            "rm 10,000",
-            "rm10000",
-            "gabung invois",
-            "gabung semua invois",
-            "invois bulanan",
-            "e-invois disatukan",
-            "bil bulanan",
-            "self-billed import",
-            "myinvois",
-            "lhdn",
-            "72-hour cancellation",
-        ),
-        "income tax act 53 section 82c myinvois lhdn consolidated e-invoice over rm10000 72 hours invois bulanan",
-    ),
-    (
-        "CONCEPT_PUBLIC_VENDOR_DATA_SHARING",
-        ("ACT-864",),
-        (
-            "public sector vendor",
-            "government agency dataset",
-            "ministry portal contractor",
-            "data sharing act",
-            "akta perkongsian data",
-            "vendor agensi awam",
-        ),
-        "data sharing act 2025 act 864 section 17 public sector contractor vendor",
-    ),
-    (
-        "CONCEPT_ONLINE_SAFETY_CHILD",
-        ("ACT-866",),
-        (
-            "under-16",
-            "minor age verification",
-            "harmful content takedown",
-            "online safety",
-            "keselamatan dalam talian",
-            "pengesahan umur bawah 16",
-        ),
-        "online safety act 2025 act 866 child protection under-16 age verification",
-    ),
-    (
-        "CONCEPT_LABOUR_TERRITORIAL",
-        ("EA-1955", "SABAH-CAP67", "SARAWAK-CAP76", "LABUAN-FSA"),
-        (
-            "overtime multiplier",
-            "working hours",
-            "shift hours",
-            "kerja lebih masa",
-            "waktu bekerja",
-            "sabah labour",
-            "sarawak labour",
-            "labuan offshore",
-        ),
-        "employment working hours overtime rates sabah cap 67 sarawak cap 76 labuan act 704 peninsular act 265",
-    ),
-    (
-        "CONCEPT_GIG_WORKERS_ACT872",
-        ("ACT-872",),
-        (
-            "gig workers",
-            "pekerja gig",
-            "act 872",
-            "akta 872",
-            "perkeso",
-            "algorithmic deactivation",
-            "penyahaktifan algoritma",
-            "gig workers tribunal",
-            "tribunal pekerja gig",
-            "service agreement schedule",
-            "jadual perjanjian perkhidmatan",
-        ),
-        "gig workers act 872 perkeso remittance algorithmic deactivation tribunal waiver service agreement schedule",
-    ),
-    (
-        "CONCEPT_GOVERNMENT_PROCUREMENT_ACT882",
-        ("ACT-882", "ACT-864"),
-        (
-            "government procurement",
-            "perolehan kerajaan",
-            "act 882",
-            "akta 882",
-            "procurement appeal tribunal",
-            "tribunal rayuan perolehan",
-            "rent-seeking transfer",
-            "pre-commencement advisory",
-            "gazetted pending commencement",
-            "act 864 s. 17(1)",
-        ),
-        "government procurement act 882 gazetted pending commencement pre-commencement advisory rent-seeking sub-contracting procurement appeal tribunal act 864",
-    ),
-    (
-        "CONCEPT_BILINGUAL_ACT388",
-        ("ACT-388",),
-        (
-            "act 388",
-            "akta 388",
-            "section 63",
-            "seksyen 63",
-            "national language text",
-            "authoritative text",
-            "teks bahasa kebangsaan",
-            "interpretation acts 1948 and 1967",
-        ),
-        "interpretation acts 1948 and 1967 act 388 section 63 national language bahasa melayu authoritative text prevails",
-    ),
-    (
-        "CONCEPT_ACT777_BO",
-        ("ACT-777", "SSM-BO", "SSM-PD-7"),
-        (
-            "beneficial owner",
-            "pemunya benefisial",
-            "act 777",
-            "akta 777",
-            "act a1701",
-            "e-bos",
-            "ebos",
-            "nominee shield",
-            "penama korporat",
-            "mbrs",
-            "pd 7/2021",
-        ),
-        "companies act 2016 act 777 division 8a act a1701 beneficial ownership ssm e-bos 14 days 7 years retention nominee disclosure",
-    ),
-    (
-        "CONCEPT_CYBERCRIMES_2026",
-        ("CYBER-2026",),
-        (
-            "cybercrimes bill 2026",
-            "jenayah siber 2026",
-            "mydigital id",
-            "clause 61",
-            "digital evidence preservation",
-            "bukti digital",
-        ),
-        "cybercrimes bill 2026 clauses 10 12 18 19 61 mydigital id credential delegation digital evidence repeals act 563",
-    ),
+_EN_STEM_VALS = frozenset(_EN_STEM_OVERRIDES.values())
+_CIRCUM_RAW = "memper:kan memper:i diper:kan diper:i meng:kan meny:kan mem:kan men:kan me:kan ber:an ter:an ke:an pem:an pen:an peng:an peny:an per:an pe:an di:kan di:i me:i men:i mem:i meng:i meny:i"
+_BM_CIRCUMFIXES = tuple((p, s) for t in _CIRCUM_RAW.split() for p, s in (t.split(":"),))
+_BM_PRE_RAW = "memper diper meng meny mem men me ber ter di pe ke"
+_BM_SUF_RAW = "kan nya lah an i"
+_BM_PREFIXES, _BM_SUFFIXES = tuple(_BM_PRE_RAW.split()), tuple(_BM_SUF_RAW.split())
+_CONCEPT_CLUSTERS = tuple(
+    (cid, tuple(nids.split(",")), tuple(ph.split(";")), exp)
+    for cid, nids, ph, exp in _rl.parse_dsl_rows(
+        """
+CONCEPT_CROSS_BORDER_TRANSFER|PDPA-2010-SEC-129,PDPD-CBPDT|follow-the-sun;follow the sun;telemetry replication;global telemetry;regional support hub;regional support hubs;overseas hub;overseas support;offshore mirror;mirroring customer;mirroring logs;cross-border;outside malaysia;luar malaysia;hab sokongan serantau;salinan data luar negara;pemindahan rentas sempadan;replikasi telemetri;singapore hub;foreign data center;foreign cloud|crossborder transfer outside malaysia section 129 cbpdt adequacy telemetry replication overseas hub
+CONCEPT_AI_GOVERNANCE_HITL|MOSTI-AIGE|automated customer risk scoring;automated risk scoring;without manual review;no manual review;without human;human-in-the-loop;human on the loop;human-on-the-loop;algorithmic decision;autonomous scoring;black-box scoring;auto-scoring;tanpa semakan manusia;penilaian risiko automatik;tadbir urus ai;prinsip ai bertanggungjawab;aige;keputusan automatik|aige mosti ai governance ethics human-in-the-loop automated customer risk scoring manual review audit trail
+CONCEPT_BNPL_DEFERRED_CREDIT|ACT-873|discretionary deferred fee splitting;deferred fee splitting;fee splitting;split-pay;split payment;pay in 4;pay later;bnpl;buy now pay later;deferred installment;installment plan;flat-rate interest;flat rate charge;rule-of-78;rule of 78;peraturan 78;bayaran tangguh;ansuran tertangguh;caj rata;beli sekarang bayar kemudian;kredit pengguna;skp;non-bank credit;automated customer risk scoring;debt collection|consumer credit act 873 bnpl deferred fee splitting rule-of-78 flat-rate interest skp licensing
+CONCEPT_DATA_BREACH_SLA|PDPA-2010-SEC-12B,PDPD-DBN,ACT-854-PUA220,CSA-2024-SEC-23,BNM-RMIT|breach notification;data breach;cyber security incident;security incident;unauthorized access;data exposure;exfiltration;kebocoran data;insiden siber;pencerobohan data;pemberitahuan insiden;72 hours;72 jam;6 hours;6 jam;1 hour;1 jam;14 days;14 hari;notis insiden;notify affected|breach notification incident reporting 72 hours 7 days 6 hours 1 hour pdpa section 12b act 854 bnm rmit
+CONCEPT_PROCESSOR_SECURITY_DUTY|PDPA-2010-SEC-9|bear zero statutory liability;waives statutory liability;disclaims all security responsibility;processor exclusion;tiada liabiliti berkanun;pengecualian liabiliti pemproses;technical and organizational safeguards;encryption safeguards;pemproses data;kawalan keselamatan|data processor direct statutory security obligation section 9 pdpa act 709 liability safeguards
+CONCEPT_DPO_APPOINTMENT|PDPA-2010-SEC-12A,PDPD-DPO|data protection officer;dpo;pegawai perlindungan data;ppd;privacy lead;pelantikan pegawai perlindungan|data protection officer dpo section 12a pdpa act 709
+CONCEPT_BNM_OUTSOURCING_BYOK|BNM-OUTSOURCING,BNM-RMIT|cryptographic key ownership;encryption key custody;byok;vendor holds all keys;sub-contractor without prior approval;sub-processor appointment without consent;waives regulator inspection;right to audit;regulator audit access;penyumberan luar;kunci penyulitan;hak audit pengawal selia|bnm outsourcing rmit cryptographic key ownership byok sub-contractor prior approval regulator audit rights
+CONCEPT_STAMP_DUTY_SDSAS|ACT-378|stamp duty;duti setem;unstamped agreement;tidak bersetem;admissibility in court;self-assessment stamp;sdsas;30 days stamping;rm3,000 monthly salary;rm300 employment threshold;taksir sendiri setem|stamp act 1949 act 378 sdsas self-assessment 30 days section 52 inadmissibility employment rm3000
+CONCEPT_MYINVOIS_EINVOICE|ACT-53-MYINVOIS-10K,ACT-53-SEC-82C|consolidated e-invoice;monthly consolidated;lump sum monthly;lump sum receipt;bundling single invoices;bundle single transactions;exceeding rm10,000;over rm10,000;lebih rm10,000;rm10,000;rm 10,000;rm10000;gabung invois;gabung semua invois;invois bulanan;e-invois disatukan;bil bulanan;self-billed import;myinvois;lhdn;72-hour cancellation|income tax act 53 section 82c myinvois lhdn consolidated e-invoice over rm10000 72 hours invois bulanan
+CONCEPT_PUBLIC_VENDOR_DATA_SHARING|ACT-864|public sector vendor;government agency dataset;ministry portal contractor;data sharing act;akta perkongsian data;vendor agensi awam|data sharing act 2025 act 864 section 17 public sector contractor vendor
+CONCEPT_ONLINE_SAFETY_CHILD|ACT-866|under-16;minor age verification;harmful content takedown;online safety;keselamatan dalam talian;pengesahan umur bawah 16|online safety act 2025 act 866 child protection under-16 age verification
+CONCEPT_LABOUR_TERRITORIAL|EA-1955,SABAH-CAP67,SARAWAK-CAP76,LABUAN-FSA|overtime multiplier;working hours;shift hours;kerja lebih masa;waktu bekerja;sabah labour;sarawak labour;labuan offshore|employment working hours overtime rates sabah cap 67 sarawak cap 76 labuan act 704 peninsular act 265
+CONCEPT_GIG_WORKERS_ACT872|ACT-872|gig workers;pekerja gig;act 872;akta 872;perkeso;algorithmic deactivation;penyahaktifan algoritma;gig workers tribunal;tribunal pekerja gig;service agreement schedule;jadual perjanjian perkhidmatan|gig workers act 872 perkeso remittance algorithmic deactivation tribunal waiver service agreement schedule
+CONCEPT_GOVERNMENT_PROCUREMENT_ACT882|ACT-882,ACT-864|government procurement;perolehan kerajaan;act 882;akta 882;procurement appeal tribunal;tribunal rayuan perolehan;rent-seeking transfer;pre-commencement advisory;gazetted pending commencement;act 864 s. 17(1)|government procurement act 882 gazetted pending commencement pre-commencement advisory rent-seeking sub-contracting procurement appeal tribunal act 864
+CONCEPT_BILINGUAL_ACT388|ACT-388|act 388;akta 388;section 63;seksyen 63;national language text;authoritative text;teks bahasa kebangsaan;interpretation acts 1948 and 1967|interpretation acts 1948 and 1967 act 388 section 63 national language bahasa melayu authoritative text prevails
+CONCEPT_ACT777_BO|ACT-777,SSM-BO,SSM-PD-7|beneficial owner;pemunya benefisial;act 777;akta 777;act a1701;e-bos;ebos;nominee shield;penama korporat;mbrs;pd 7/2021|companies act 2016 act 777 division 8a act a1701 beneficial ownership ssm e-bos 14 days 7 years retention nominee disclosure
+CONCEPT_CYBERCRIMES_2026|CYBER-2026|cybercrimes bill 2026;jenayah siber 2026;mydigital id;clause 61;digital evidence preservation;bukti digital|cybercrimes bill 2026 clauses 10 12 18 19 61 mydigital id credential delegation digital evidence repeals act 563
+""",
+        4,
+    )
 )
-
-_FOREIGN_LAW_MARKERS: tuple[str, ...] = (
-    "state of delaware",
-    "delaware llc",
-    "delaware law",
-    "laws of new york",
-    "aaa arbitration",
-    "united kingdom residents",
-    "uk gdpr",
-    "uk information commissioner",
-    "data protection act 2018",
-    "california consumer privacy act",
-    "ccpa",
-    "eu gdpr",
-    "irish data protection commission",
-    "tokyo weather",
-    "weather forecast for tokyo",
-    "nasi lemak sambal",
-    "office pantry",
-    "espresso beans",
-    "singapore employment act",
-    "laws of singapore",
-    "courts of singapore",
-    "raffles place",
-    "sgd",
-    "european union",
-    "eu ai act",
-    "brussels",
-    "gdpr",
-    "uk ico",
-    "united kingdom",
-    "england and wales",
-    "australian privacy act",
-    "japan appi",
-    "hong kong pdpo",
-    "french labour",
-    "german federal data protection",
-    "state of california",
-    "tokyo",
-    "pcpd",
-    "app 8",
-)
-
-_MALAYSIAN_NEXUS_MARKERS: tuple[str, ...] = (
-    "malaysia",
-    "kuala lumpur",
-    "putrajaya",
-    "cyberjaya",
-    "penang",
-    "johor",
-    "sabah",
-    "sarawak",
-    "labuan",
-    "peninsular",
-    "ringgit",
-    "myr",
-    "mykad",
-    "nric",
-    "ssm",
-    "lhdn",
-    "myinvois",
-    "bnm",
-    "bank negara",
-    "nacsa",
-    "pdpd",
-    "mcmc",
-    "skp",
-    "mosti",
-    "aige",
-    "act 709",
-    "akta 709",
-    "act 854",
-    "akta 854",
-    "act 873",
-    "akta 873",
-    "act 378",
-    "akta 378",
-    "act 53",
-    "akta 53",
-    "act 265",
-    "cap. 67",
-    "cap. 76",
-    "pdpa",
-    "rmit",
-    "rm ",
-    "rm10",
-    "rm3",
-    "perkeso",
-    "pekerja gig",
-    "gig workers",
-    "act 872",
-    "act 882",
-    "perolehan kerajaan",
-    "government procurement",
-    "procurement appeal tribunal",
-    "act 777",
-    "akta 777",
-    "a1701",
-    "e-bos",
-    "pemunya benefisial",
-    "beneficial owner",
-    "mydigital id",
-    "cybercrimes bill",
-    "jenayah siber",
-)
-
+_FOREIGN_RAW = "state of delaware|delaware llc|delaware law|laws of new york|aaa arbitration|united kingdom residents|uk gdpr|uk information commissioner|data protection act 2018|california consumer privacy act|ccpa|eu gdpr|irish data protection commission|tokyo weather|weather forecast for tokyo|nasi lemak sambal|office pantry|espresso beans|singapore employment act|laws of singapore|courts of singapore|raffles place|sgd|european union|eu ai act|brussels|gdpr|uk ico|united kingdom|england and wales|australian privacy act|japan appi|hong kong pdpo|french labour|german federal data protection|state of california|tokyo|pcpd|app 8"
+_MY_NEXUS_RAW = "malaysia|kuala lumpur|putrajaya|cyberjaya|penang|johor|sabah|sarawak|labuan|peninsular|ringgit|myr|mykad|nric|ssm|lhdn|myinvois|bnm|bank negara|nacsa|pdpd|mcmc|skp|mosti|aige|act 709|akta 709|act 854|akta 854|act 873|akta 873|act 378|akta 378|act 53|akta 53|act 265|cap. 67|cap. 76|pdpa|rmit|rm |rm10|rm3|perkeso|pekerja gig|gig workers|act 872|act 882|perolehan kerajaan|government procurement|procurement appeal tribunal|act 777|akta 777|a1701|e-bos|pemunya benefisial|beneficial owner|mydigital id|cybercrimes bill|jenayah siber"
+_FOREIGN_LAW_MARKERS = tuple(_FOREIGN_RAW.split("|"))
+_MALAYSIAN_NEXUS_MARKERS = tuple(_MY_NEXUS_RAW.split("|"))
 _LIGATURE_MAP = str.maketrans(
     {
         "\ufb00": "ff",
@@ -814,59 +170,47 @@ _LIGATURE_MAP = str.maketrans(
         "\u201d": '"',
     }
 )
-
-
 _SPACED_LETTERS_RE = re.compile(r"\b(?:[A-Za-z]\s+){2,}[A-Za-z]\b")
-_WHITESPACE_RE = re.compile(r"\s+")
-_MIXED_ALPHA_DIGIT_RE = re.compile(
+_WS_RE = re.compile(r"\s+")
+_MIXED_AD_RE = re.compile(
     r"\b(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]+\b"
 )
-_ONLY_OCR_NUM_RE = re.compile(r"[0-9OlI]+")
-_RN_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\brnandatory\b", re.IGNORECASE), "mandatory"),
-    (re.compile(r"\brnalaysia\b", re.IGNORECASE), "malaysia"),
-    (re.compile(r"\binforrnation\b", re.IGNORECASE), "information"),
-    (re.compile(r"\bcorncern", re.IGNORECASE), "concern"),
-)
+_OCR_NUM_RE = re.compile(r"[0-9OlI]+")
 _TOKEN_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-_OCR_ALPHA_WORDS = {
-    "sectlon",
-    "compllance",
-    "llablllty",
-    "llability",
-    "notlfication",
-    "notlflcatlon",
-    "prlvacy",
-    "lnformation",
-    "lnvoice",
-    "lnvolce",
-    "malaysla",
-    "lncldent",
-    "lncident",
-    "m1nutes",
-}
+_RM_COMMA_RE = re.compile(r"\brm\s*([0-9]{1,3}(?:,[0-9]{3})+)\b")
+_SEC_REF_RE = re.compile(r"\b(?:section|seksyen|sec\.?|s\.?)\s*([0-9]+[a-z]?)\b")
+_RN_FIXES = tuple(
+    (re.compile(p, re.IGNORECASE), r)
+    for p, r in (
+        (r"\brnandatory\b", "mandatory"),
+        (r"\brnalaysia\b", "malaysia"),
+        (r"\binforrnation\b", "information"),
+        (r"\bcorncern", "concern"),
+    )
+)
+_OCR_WORDS_RAW = "sectlon compllance llablllty llability notlfication notlflcatlon prlvacy lnformation lnvoice lnvolce malaysla lncldent lncident m1nutes"
+_OCR_ALPHA_WORDS = set(_OCR_WORDS_RAW.split())
+_EXCL_LEVELS = frozenset(
+    (
+        _d.HierarchyLevel.ACT,
+        _d.HierarchyLevel.PART,
+        _d.HierarchyLevel.CHAPTER,
+        _d.HierarchyLevel.PROVISO,
+        _d.HierarchyLevel.ILLUSTRATION,
+        _d.HierarchyLevel.CASE,
+    )
+)
 
 
 def normalize_ocr_text(text: str) -> str:
-    """
-    Repairs common legal-OCR artifacts without altering numeric statutory figures:
-      - Unicode ligatures (`fi`, `fl`, `ff`, `ffi`, `ffl`)
-      - Spurious intra-word single-letter spacing (e.g. `S a b a h` -> `Sabah`)
-      - Alpha-adjacent digit swaps (`0` -> `o`, `1` -> `l`) and digit-adjacent letter swaps (`O` -> `0`, `I`/`l` -> `1`)
-      - Known `rn` -> `m` confusions in legal terms
-    """
-    cleaned = text.translate(_LIGATURE_MAP)
+    """Repairs ligatures, spaced letters, alpha-digit swaps, and rn->m OCR artifacts."""
+    cl = _SPACED_LETTERS_RE.sub(
+        lambda m: _WS_RE.sub("", m.group(0)), text.translate(_LIGATURE_MAP)
+    )
 
-    # Collapse spurious single-letter spacing inside words (3+ separated single ASCII letters)
-    def _collapse_spaced(match: re.Match[str]) -> str:
-        return _WHITESPACE_RE.sub("", match.group(0))
-
-    cleaned = _SPACED_LETTERS_RE.sub(_collapse_spaced, cleaned)
-
-    # Fix mixed alpha-digit OCR confusions (preserve pure numbers and pure words)
-    def _fix_word(match: re.Match[str]) -> str:
-        w = match.group(0)
-        if _ONLY_OCR_NUM_RE.fullmatch(w):
+    def _fix(m: re.Match[str]) -> str:
+        w = m.group(0)
+        if _OCR_NUM_RE.fullmatch(w):
             return (
                 w.replace("O", "0")
                 .replace("o", "0")
@@ -874,199 +218,161 @@ def normalize_ocr_text(text: str) -> str:
                 .replace("l", "1")
             )
         if re.fullmatch(r"[A-Za-z]+\d+", w):
-            cand = w.replace("0", "o").replace("1", "i")
-            if cand.lower() in _OCR_ALPHA_WORDS:
-                return cand
-            return w
-        alpha_count = sum(1 for c in w if c.isalpha())
-        if alpha_count >= 2:
-            fixed = w.replace("0", "o").replace("1", "l")
-            if fixed.lower() in _OCR_ALPHA_WORDS:
-                fixed = w.replace("0", "o").replace("1", "i")
-            return fixed
+            c = w.replace("0", "o").replace("1", "i")
+            return c if c.lower() in _OCR_ALPHA_WORDS else w
+        if sum(1 for c in w if c.isalpha()) >= 2:
+            f = w.replace("0", "o").replace("1", "l")
+            return (
+                w.replace("0", "o").replace("1", "i")
+                if f.lower() in _OCR_ALPHA_WORDS
+                else f
+            )
         return w
 
-    cleaned = _MIXED_ALPHA_DIGIT_RE.sub(_fix_word, cleaned)
+    cl = _MIXED_AD_RE.sub(_fix, cl)
     for pat, repl in _RN_FIXES:
-        cleaned = pat.sub(repl, cleaned)
-    return cleaned
+        cl = pat.sub(repl, cl)
+    return cl
 
 
 @functools.lru_cache(maxsize=16384)
 def stem_bm_token(tok: str) -> str:
-    """
-    Deterministic Bahasa Melayu & English legal token normalizer/stemmer handling
-    Malay circumfixes (`ke-...-an`, `pe-...-an`, `memper-...-kan`), prefixes (`di-`,
-    `memper-`, `meng-`, `meny-`, `ber-`), suffixes (`-kan`, `-nya`, `-an`, `-i`),
-    and common English legal inflections.
-    """
     low = tok.lower().strip("._-")
-    if not low or len(low) <= 2:
+    if len(low) <= 2:
         return low
     if low in _BM_ROOT_EXCEPTIONS:
         return _BM_ROOT_EXCEPTIONS[low]
     if low in _EN_STEM_OVERRIDES:
         return _EN_STEM_OVERRIDES[low]
-
-    # Strip Malay circumfixes when root stays >= 4 chars
-    for pref, suf in _BM_CIRCUMFIXES:
-        if low.startswith(pref) and low.endswith(suf):
-            core = low[len(pref) : len(low) - len(suf)]
-            if len(core) >= 4:
-                return _BM_ROOT_EXCEPTIONS.get(core, core)
-
-    # Strip single prefix when stem >= 4 chars
-    for pref in _BM_PREFIXES:
-        if low.startswith(pref) and len(low) - len(pref) >= 4:
-            cand = low[len(pref) :]
-            if cand in _BM_ROOT_EXCEPTIONS:
+    for p, s in _BM_CIRCUMFIXES:
+        if (
+            low.startswith(p)
+            and low.endswith(s)
+            and len(core := low[len(p) : len(low) - len(s)]) >= 4
+        ):
+            return _BM_ROOT_EXCEPTIONS.get(core, core)
+    for p in _BM_PREFIXES:
+        if low.startswith(p) and len(low) - len(p) >= 4:
+            if (cand := low[len(p) :]) in _BM_ROOT_EXCEPTIONS:
                 return _BM_ROOT_EXCEPTIONS[cand]
-            for suf in _BM_SUFFIXES:
-                if cand.endswith(suf) and len(cand) - len(suf) >= 4:
-                    return cand[: len(cand) - len(suf)]
+            for s in _BM_SUFFIXES:
+                if cand.endswith(s) and len(cand) - len(s) >= 4:
+                    return cand[: len(cand) - len(s)]
             return cand
-
-    for suf in _BM_SUFFIXES:
-        if low.endswith(suf) and len(low) - len(suf) >= 4:
-            return low[: len(low) - len(suf)]
-
-    # Basic English suffix stripping
+    for s in _BM_SUFFIXES:
+        if low.endswith(s) and len(low) - len(s) >= 4:
+            return low[: len(low) - len(s)]
     if len(low) >= 6 and low.endswith("ies"):
         return low[:-3] + "i"
     if len(low) >= 6 and low.endswith("ing"):
         return low[:-3]
     if len(low) >= 5 and low.endswith("ed"):
         return low[:-2]
-    if len(low) >= 5 and low.endswith("s") and not low.endswith("ss"):
-        return low[:-1]
-    return low
-
-
-_RM_COMMA_RE = re.compile(r"\brm\s*([0-9]{1,3}(?:,[0-9]{3})+)\b")
-_SEC_REF_RE = re.compile(r"\b(?:section|seksyen|sec\.?|s\.?)\s*([0-9]+[a-z]?)\b")
+    return (
+        low[:-1]
+        if len(low) >= 5 and low.endswith("s") and not low.endswith("ss")
+        else low
+    )
 
 
 def tokenize_bilingual(text: str, *, include_stems: bool = True) -> list[str]:
-    """Tokenizes OCR-normalized EN/BM/Manglish text into lowercase + stemmed terms."""
     norm = normalize_ocr_text(text).lower()
-    raw_tokens = _TOKEN_RE.findall(norm)
     out: list[str] = []
-    for raw in raw_tokens:
-        clean = raw.strip("-")
-        if len(clean) < 2 or clean in _STOPWORDS:
+    for raw in _TOKEN_RE.findall(norm):
+        if len(cl := raw.strip("-")) < 2 or cl in _STOPWORDS:
             continue
-        out.append(clean)
-        # Split hyphenated sub-tokens too
-        if "-" in clean:
-            for part in clean.split("-"):
+        out.append(cl)
+        if "-" in cl:
+            for part in cl.split("-"):
                 if len(part) >= 2 and part not in _STOPWORDS:
                     out.append(part)
-                    if include_stems:
-                        st_p = stem_bm_token(part)
-                        if st_p != part:
-                            out.append(st_p)
+                    if include_stems and (stp := stem_bm_token(part)) != part:
+                        out.append(stp)
         if include_stems:
-            st = stem_bm_token(clean)
-            if st and st != clean:
+            if (st := stem_bm_token(cl)) and st != cl:
                 out.append(st)
-            # Emit OCR 1->i alternative stem when token originally had '1' inside alpha
-            if "l" in clean:
-                alt = clean.replace("l", "i")
-                st_alt = stem_bm_token(alt)
-                if st_alt != st and st_alt in _EN_STEM_OVERRIDES.values():
-                    out.append(st_alt)
+            if (
+                "l" in cl
+                and (sa := stem_bm_token(cl.replace("l", "i"))) != st
+                and sa in _EN_STEM_VALS
+            ):
+                out.append(sa)
     if include_stems:
-        for rm_m in _RM_COMMA_RE.finditer(norm):
-            out.append(f"rm{rm_m.group(1).replace(',', '')}")
-        for sec_m in _SEC_REF_RE.finditer(norm):
-            out.append(f"sec{sec_m.group(1)}")
+        out.extend(
+            f"rm{m.group(1).replace(',', '')}" for m in _RM_COMMA_RE.finditer(norm)
+        )
+        out.extend(f"sec{m.group(1)}" for m in _SEC_REF_RE.finditer(norm))
     return out
 
 
 def _detect_concept_clusters(text: str) -> list[str]:
     norm = normalize_ocr_text(text).lower()
-    matched: list[str] = []
-    for tag, _prefixes, triggers, _syn in _CONCEPT_CLUSTERS:
-        if any(tr in norm for tr in triggers):
-            matched.append(tag)
-    return matched
+    return [
+        tag for tag, _, trigs, _ in _CONCEPT_CLUSTERS if any(tr in norm for tr in trigs)
+    ]
 
 
-def _synonyms_for_node(node: StatutoryNode) -> str:
-    extra: list[str] = []
-    nid_up = node.node_id.upper()
-    for tag, prefixes, triggers, syn_text in _CONCEPT_CLUSTERS:
-        if any(nid_up.startswith(pref) for pref in prefixes):
-            extra.append(tag.lower())
-            extra.append(syn_text)
-            extra.extend(triggers)
+def _synonyms_for_node(node: _d.StatutoryNode) -> str:
+    nu = node.node_id.upper()
+    ex = [
+        p
+        for tag, pfxs, trs, syn in _CONCEPT_CLUSTERS
+        if any(nu.startswith(x) for x in pfxs)
+        for p in (tag.lower(), syn, *trs)
+    ]
     if node.regime_code:
-        extra.append(node.regime_code.lower().replace("_", " "))
-    return " ".join(extra)
+        ex.append(node.regime_code.lower().replace("_", " "))
+    return " ".join(ex)
 
 
-def _node_obligations_text(node: StatutoryNode) -> str:
-    parts: list[str] = []
-    for dc in node.deontic_constraints:
-        parts.append(
-            f"{dc.regime_id} {dc.modality} {dc.metric_key} {dc.operator} "
-            f"{dc.threshold_value} {dc.unit} {dc.recipient or ''} {dc.notice_stage or ''} {dc.description}"
-        )
-    return " ".join(parts)
+def _node_obligations_text(node: _d.StatutoryNode) -> str:
+    return " ".join(
+        f"{c.regime_id} {c.modality} {c.metric_key} {c.operator} {c.threshold_value} {c.unit} {c.recipient or ''} {c.notice_stage or ''} {c.description}"
+        for c in node.deontic_constraints
+    )
 
 
-def resolve_territorial_tier(node: StatutoryNode) -> TerritorialTierLiteral:
-    """Maps a node's `territorial_scope` to one of the 5 Malaysian constitutional tiers."""
-    scopes = set(node.territorial_scope)
-    if TerritorialScope.SABAH in scopes and TerritorialScope.ALL_MALAYSIA not in scopes:
-        return "Sabah"
-    if (
-        TerritorialScope.SARAWAK in scopes
-        and TerritorialScope.ALL_MALAYSIA not in scopes
+def resolve_territorial_tier(node: _d.StatutoryNode) -> TerritorialTierLiteral:
+    sc = set(node.territorial_scope)
+    if _d.TerritorialScope.ALL_MALAYSIA in sc:
+        return "Federal"
+    for enum_v, lbl in (
+        (_d.TerritorialScope.SABAH, "Sabah"),
+        (_d.TerritorialScope.SARAWAK, "Sarawak"),
+        (_d.TerritorialScope.LABUAN, "Labuan"),
+        (_d.TerritorialScope.PENINSULAR_MALAYSIA, "Peninsular"),
     ):
-        return "Sarawak"
-    if (
-        TerritorialScope.LABUAN in scopes
-        and TerritorialScope.ALL_MALAYSIA not in scopes
-    ):
-        return "Labuan"
-    if (
-        TerritorialScope.PENINSULAR_MALAYSIA in scopes
-        and TerritorialScope.ALL_MALAYSIA not in scopes
-    ):
-        return "Peninsular"
+        if enum_v in sc:
+            return lbl  # type: ignore[return-value]
     return "Federal"
 
 
 @runtime_checkable
 class EmbeddingProvider(Protocol):
-    """Protocol for deterministic offline subword or live HTTP embedding adapters."""
-
     @property
     def provider_name(self) -> str: ...
-
     @property
     def dimensions(self) -> int: ...
-
     def embed_texts(self, texts: list[str]) -> list[list[float]]: ...
-
     def embed_query(self, query: str) -> list[float]: ...
 
 
 @functools.lru_cache(maxsize=32768)
 def _hash_feature(feature: str, dim: int) -> tuple[int, float]:
-    digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
-    val = int.from_bytes(digest[:4], "little")
-    sign = 1.0 if (digest[4] & 1) == 0 else -1.0
-    return val % dim, sign
+    dg = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
+    return int.from_bytes(dg[:4], "little") % dim, (1.0 if (dg[4] & 1) == 0 else -1.0)
+
+
+def _l2_norm(vec: list[float]) -> list[float]:
+    return (
+        [v * (1.0 / math.sqrt(sq)) for v in vec]
+        if (sq := sum(v * v for v in vec)) > 0.0
+        else vec
+    )
 
 
 class DeterministicSubwordEmbedder:
-    """
-    Zero-network, deterministic hashed subword + bilingual concept projection embedder.
-    Uses `blake2b` signed feature hashing over character 3/4-grams, stemmed tokens,
-    and bilingual legal concept indicators, L2-normalized to `dimensions`.
-    """
+    """Zero-network deterministic hashed subword + bilingual concept embedder."""
 
     def __init__(self, dimensions: int = 256) -> None:
         self._dim = max(32, int(dimensions))
@@ -1079,33 +385,26 @@ class DeterministicSubwordEmbedder:
     def dimensions(self) -> int:
         return self._dim
 
-    def _hash_add(self, vec: list[float], feature: str, weight: float) -> None:
-        idx, sign = _hash_feature(feature, self._dim)
-        vec[idx] += sign * weight
-
     def _embed_single(self, text: str) -> list[float]:
         vec = [0.0] * self._dim
+
+        def _add(feat: str, w: float) -> None:
+            i, s = _hash_feature(feat, self._dim)
+            vec[i] += s * w
+
         norm = normalize_ocr_text(text).lower()
-        tokens = tokenize_bilingual(norm, include_stems=True)
-        for tok in tokens:
-            self._hash_add(vec, f"w:{tok}", 1.5)
-            padded = f"<{tok}>"
+        toks = tokenize_bilingual(norm, include_stems=True)
+        for tok in toks:
+            _add(f"w:{tok}", 1.5)
+            pad = f"<{tok}>"
             for n in (3, 4):
-                if len(padded) >= n:
-                    for i in range(len(padded) - n + 1):
-                        self._hash_add(vec, f"c{n}:{padded[i : i + n]}", 0.45)
-
-        for i in range(len(tokens) - 1):
-            self._hash_add(vec, f"bg:{tokens[i]}_{tokens[i + 1]}", 1.1)
-
+                for i in range(max(0, len(pad) - n + 1)):
+                    _add(f"c{n}:{pad[i : i + n]}", 0.45)
+        for i in range(len(toks) - 1):
+            _add(f"bg:{toks[i]}_{toks[i + 1]}", 1.1)
         for tag in _detect_concept_clusters(norm):
-            self._hash_add(vec, f"concept:{tag}", 4.5)
-
-        sq = sum(x * x for x in vec)
-        if sq <= 0.0:
-            return vec
-        inv_norm = 1.0 / math.sqrt(sq)
-        return [x * inv_norm for x in vec]
+            _add(f"concept:{tag}", 4.5)
+        return _l2_norm(vec)
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         return [self._embed_single(t) for t in texts]
@@ -1115,11 +414,7 @@ class DeterministicSubwordEmbedder:
 
 
 class LiveHTTPEmbeddingAdapter:
-    """
-    Production HTTP embedding adapter supporting OpenAI-compatible (`/embeddings`)
-    and Google Gemini (`:embedContent` / `:batchEmbedContents`) endpoints with
-    strict HTTP(S) scheme checks and injectable `httpx.BaseTransport`.
-    """
+    """Production HTTP embedding adapter for OpenAI-compatible and Gemini endpoints."""
 
     def __init__(
         self,
@@ -1132,13 +427,13 @@ class LiveHTTPEmbeddingAdapter:
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._api_url = (api_url or settings.embedding_api_url or "").strip()
-        parsed = urlparse(self._api_url)
-        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        p = urlparse(self._api_url)
+        if p.scheme.lower() not in {"http", "https"} or not p.netloc:
             raise ValueError(
                 f"LiveHTTPEmbeddingAdapter requires a valid http/https EMBEDDING_API_URL; got {self._api_url!r}."
             )
         self._api_key = (
-            api_key if api_key is not None else settings.embedding_api_key
+            settings.embedding_api_key if api_key is None else api_key
         ).strip()
         self._model = (
             model or settings.embedding_model or "text-embedding-004"
@@ -1158,77 +453,78 @@ class LiveHTTPEmbeddingAdapter:
         return self._dim
 
     def _post_json(self, payload: dict[str, Any]) -> dict[str, Any]:
-        headers = {"Content-Type": "application/json"}
-        if self._api_key:
-            headers["Authorization"] = f"Bearer {self._api_key}"
-            headers["x-goog-api-key"] = self._api_key
-        kwargs: dict[str, Any] = {"timeout": self._timeout, "follow_redirects": False}
-        if self._transport is not None:
-            kwargs["transport"] = self._transport
-        with httpx.Client(**kwargs) as client:
-            resp = client.post(self._api_url, json=payload, headers=headers)
+        hdrs = {
+            "Content-Type": "application/json",
+            **(
+                {
+                    "Authorization": f"Bearer {self._api_key}",
+                    "x-goog-api-key": self._api_key,
+                }
+                if self._api_key
+                else {}
+            ),
+        }
+        kw: dict[str, Any] = {
+            "timeout": self._timeout,
+            "follow_redirects": False,
+            **({"transport": self._transport} if self._transport is not None else {}),
+        }
+        with httpx.Client(**kw) as cli:
+            resp = cli.post(self._api_url, json=payload, headers=hdrs)
             resp.raise_for_status()
-            parsed = resp.json()
-            if not isinstance(parsed, dict):
+            if not isinstance(parsed := resp.json(), dict):
                 raise TypeError("Embedding endpoint returned non-object JSON payload.")
             return parsed
-
-    @staticmethod
-    def _l2_normalize(vec: list[float]) -> list[float]:
-        sq = sum(v * v for v in vec)
-        if sq <= 0.0:
-            return vec
-        inv = 1.0 / math.sqrt(sq)
-        return [v * inv for v in vec]
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        is_gemini = "generativelanguage" in self._api_url.lower() or (
-            ":embedcontent" in self._api_url.lower()
-            or ":batchembedcontents" in self._api_url.lower()
-        )
-        if is_gemini:
-            if ":batchembedcontents" in self._api_url.lower():
-                reqs = [
-                    {
-                        "model": f"models/{self._model}",
-                        "content": {"parts": [{"text": t}]},
-                    }
-                    for t in texts
-                ]
-                data = self._post_json({"requests": reqs})
-                embeddings = data.get("embeddings") or []
+        lu = self._api_url.lower()
+        if (
+            "generativelanguage" in lu
+            or ":embedcontent" in lu
+            or ":batchembedcontents" in lu
+        ):
+            if ":batchembedcontents" in lu:
                 return [
-                    self._l2_normalize([float(x) for x in item.get("values", [])])
-                    for item in embeddings
+                    _l2_norm([float(x) for x in it.get("values", [])])
+                    for it in self._post_json(
+                        {
+                            "requests": [
+                                {
+                                    "model": f"models/{self._model}",
+                                    "content": {"parts": [{"text": t}]},
+                                }
+                                for t in texts
+                            ]
+                        }
+                    ).get("embeddings")
+                    or []
                 ]
-            out: list[list[float]] = []
-            for t in texts:
-                data = self._post_json(
-                    {
-                        "model": f"models/{self._model}",
-                        "content": {"parts": [{"text": t}]},
-                    }
+            return [
+                _l2_norm(
+                    [
+                        float(x)
+                        for x in self._post_json(
+                            {
+                                "model": f"models/{self._model}",
+                                "content": {"parts": [{"text": t}]},
+                            }
+                        )
+                        .get("embedding", {})
+                        .get("values", [])
+                    ]
                 )
-                emb = data.get("embedding", {})
-                out.append(
-                    self._l2_normalize([float(x) for x in emb.get("values", [])])
-                )
-            return out
-
-        # OpenAI / standard embeddings endpoint
-        data = self._post_json({"model": self._model, "input": texts})
-        rows = data.get("data") or []
-        ordered = sorted(rows, key=lambda r: int(r.get("index", 0)))
-        return [
-            self._l2_normalize([float(x) for x in item.get("embedding", [])])
-            for item in ordered
-        ]
+                for t in texts
+            ]
+        rows = sorted(
+            self._post_json({"model": self._model, "input": texts}).get("data") or [],
+            key=lambda r: int(r.get("index", 0)),
+        )
+        return [_l2_norm([float(x) for x in it.get("embedding", [])]) for it in rows]
 
     def embed_query(self, query: str) -> list[float]:
-        res = self.embed_texts([query])
-        return res[0] if res else [0.0] * self._dim
+        return res[0] if (res := self.embed_texts([query])) else [0.0] * self._dim
 
 
 def build_embedding_provider(
@@ -1238,17 +534,15 @@ def build_embedding_provider(
     api_key: str | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> EmbeddingProvider:
-    chosen = (provider or settings.embedding_provider or "subword").strip().lower()
-    if chosen in {"subword", "deterministic", "memory", "offline"}:
+    ch = (provider or settings.embedding_provider or "subword").strip().lower()
+    if ch in {"subword", "deterministic", "memory", "offline"}:
         return DeterministicSubwordEmbedder(dimensions=settings.embedding_dim)
-    if chosen in {"http", "live", "openai", "gemini"}:
+    if ch in {"http", "live", "openai", "gemini"}:
         return LiveHTTPEmbeddingAdapter(
-            api_url=api_url,
-            api_key=api_key,
-            transport=transport,
+            api_url=api_url, api_key=api_key, transport=transport
         )
     raise ValueError(
-        f"Unsupported EMBEDDING_PROVIDER={chosen!r}; expected 'subword' or 'http'."
+        f"Unsupported EMBEDDING_PROVIDER={ch!r}; expected 'subword' or 'http'."
     )
 
 
@@ -1256,53 +550,41 @@ def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     if not a or not b or len(a) != len(b):
         return 0.0
     dot = sum(x * y for x, y in zip(a, b, strict=False))
-    if not math.isfinite(dot):
-        return 0.0
-    return max(0.0, min(1.0, dot))
+    return max(0.0, min(1.0, dot)) if math.isfinite(dot) else 0.0
 
 
-# Content-addressed immutable statutory caches (zero tenant/contract state)
 _BM25_CACHE_LOCK = threading.RLock()
 _NODE_BM25_FIELDS_CACHE: dict[
-    tuple[str, str, str, str, str, str, tuple[tuple[str, str, str, str], ...]],
-    tuple[dict[str, Counter[str]], dict[str, int], frozenset[str]],
+    Any, tuple[dict[str, Counter[str]], dict[str, int], frozenset[str]]
 ] = {}
-_BM25_SNAPSHOT_CACHE: dict[tuple[tuple[Any, ...], ...], BM25FIndex] = {}
-_SHARED_SUBWORD_VEC_CACHE: dict[
-    tuple[str, int, str, str, str, str, str, tuple[tuple[str, str, str, str], ...]],
-    tuple[float, ...],
-] = {}
+_BM25_SNAPSHOT_CACHE: dict[Any, BM25FIndex] = {}
+_SHARED_SUBWORD_VEC_CACHE: dict[Any, tuple[float, ...]] = {}
 
 
-def _constraint_sig(node: StatutoryNode) -> tuple[tuple[str, str, str, str], ...]:
+def _constraint_sig(n: _d.StatutoryNode) -> tuple[tuple[str, str, str, str], ...]:
     return tuple(
         sorted(
             (c.metric_key, c.operator, str(c.threshold_value), c.modality)
-            for c in node.deontic_constraints
+            for c in n.deontic_constraints
         )
     )
 
 
 def _node_content_key(
-    node: StatutoryNode, partner: StatutoryNode | None
-) -> tuple[str, str, str, str, str, str, tuple[tuple[str, str, str, str], ...]]:
+    n: _d.StatutoryNode, pt: _d.StatutoryNode | None
+) -> tuple[Any, ...]:
     return (
-        node.node_id,
-        node.content_hash,
-        partner.content_hash if partner is not None else "",
-        node.act_name,
-        node.section_code,
-        node.gazette_ref or "",
-        _constraint_sig(node),
+        n.node_id,
+        n.content_hash,
+        pt.content_hash if pt else "",
+        n.act_name,
+        n.section_code,
+        n.gazette_ref or "",
+        _constraint_sig(n),
     )
 
 
 class BM25FIndex:
-    """
-    Bilingual (EN + BM) Field-Weighted BM25F scorer over active `StatutoryNode`s across:
-      `title`, `section`, `text_en`, `text_bm`, `obligations`, `synonyms`.
-    """
-
     FIELD_WEIGHTS: ClassVar[dict[str, float]] = {
         "title": 2.0,
         "section": 2.5,
@@ -1322,149 +604,115 @@ class BM25FIndex:
 
     def __init__(
         self,
-        nodes: list[StatutoryNode],
+        nodes: list[_d.StatutoryNode],
         *,
-        node_lookup: dict[str, StatutoryNode] | None = None,
+        node_lookup: dict[str, _d.StatutoryNode] | None = None,
         k1: float = 1.2,
     ) -> None:
-        self._k1 = k1
-        self._nodes = nodes
-        lookup = node_lookup or {n.node_id: n for n in nodes}
-        self._doc_fields: dict[str, dict[str, Counter[str]]] = {}
-        self._field_lens: dict[str, dict[str, int]] = {}
-        self._doc_vocab: dict[str, frozenset[str]] = {}
-        field_totals: dict[str, int] = defaultdict(int)
-        df: Counter[str] = Counter()
-
-        for node in nodes:
-            partner = (
-                lookup.get(node.translation_node_id)
-                if node.translation_node_id
-                else None
-            )
-            c_key = _node_content_key(node, partner)
-            cached = _NODE_BM25_FIELDS_CACHE.get(c_key)
-            if cached is None:
-                en_text = ""
-                bm_text = ""
-                if node.normalized_language == "en":
-                    en_text = node.text
-                    if partner is not None:
-                        bm_text = partner.text
-                else:
-                    bm_text = node.text
-                    if partner is not None:
-                        en_text = partner.text
-
-                fields_raw = {
-                    "title": f"{node.act_name} {node.act_number} {node.gazette_ref or ''} {node.case_citation or ''}",
-                    "section": f"{node.section_code} {node.subsection_code or ''} {node.node_id}",
-                    "text_en": en_text,
-                    "text_bm": bm_text,
-                    "obligations": _node_obligations_text(node),
-                    "synonyms": _synonyms_for_node(node),
+        self._k1, self._nodes = k1, nodes
+        lk = node_lookup or {n.node_id: n for n in nodes}
+        self._doc_fields, self._field_lens, self._doc_vocab = (
+            dict[str, dict[str, Counter[str]]](),
+            dict[str, dict[str, int]](),
+            dict[str, frozenset[str]](),
+        )
+        ftot, df = defaultdict[str, int](int), Counter[str]()
+        for n in nodes:
+            pt = lk.get(n.translation_node_id) if n.translation_node_id else None
+            ck = _node_content_key(n, pt)
+            if (cached := _NODE_BM25_FIELDS_CACHE.get(ck)) is None:
+                en_t, bm_t = (
+                    (n.text, pt.text if pt else "")
+                    if n.normalized_language == "en"
+                    else (pt.text if pt else "", n.text)
+                )
+                raw = {
+                    "title": f"{n.act_name} {n.act_number} {n.gazette_ref or ''} {n.case_citation or ''}",
+                    "section": f"{n.section_code} {n.subsection_code or ''} {n.node_id}",
+                    "text_en": en_t,
+                    "text_bm": bm_t,
+                    "obligations": _node_obligations_text(n),
+                    "synonyms": _synonyms_for_node(n),
                 }
-                doc_f: dict[str, Counter[str]] = {}
-                lens_f: dict[str, int] = {}
-                vocab_acc: set[str] = set()
-                for fname, raw_val in fields_raw.items():
-                    toks = tokenize_bilingual(raw_val, include_stems=True)
-                    counts = Counter(toks)
-                    doc_f[fname] = counts
-                    lens_f[fname] = max(1, len(toks))
-                    vocab_acc.update(counts.keys())
-                doc_vocab = frozenset(vocab_acc)
+                df_d, lf_d, vac = (
+                    dict[str, Counter[str]](),
+                    dict[str, int](),
+                    set[str](),
+                )
+                for fn, rv in raw.items():
+                    toks = tokenize_bilingual(rv, include_stems=True)
+                    df_d[fn], lf_d[fn] = (cnt := Counter(toks)), max(1, len(toks))
+                    vac.update(cnt)
+                cached = (df_d, lf_d, frozenset(vac))
                 if len(_NODE_BM25_FIELDS_CACHE) >= 4096:
                     _NODE_BM25_FIELDS_CACHE.clear()
-                _NODE_BM25_FIELDS_CACHE[c_key] = (doc_f, lens_f, doc_vocab)
-            else:
-                doc_f, lens_f, doc_vocab = cached
-
-            self._doc_fields[node.node_id] = doc_f
-            self._field_lens[node.node_id] = lens_f
-            self._doc_vocab[node.node_id] = doc_vocab
-            for fname in self.FIELD_WEIGHTS:
-                field_totals[fname] += lens_f[fname]
-            for term in doc_vocab:
+                _NODE_BM25_FIELDS_CACHE[ck] = cached
+            df_d, lf_d, dvoc = cached
+            (
+                self._doc_fields[n.node_id],
+                self._field_lens[n.node_id],
+                self._doc_vocab[n.node_id],
+            ) = df_d, lf_d, dvoc
+            for fn in self.FIELD_WEIGHTS:
+                ftot[fn] += lf_d[fn]
+            for term in dvoc:
                 df[term] += 1
-
-        n_docs = max(1, len(nodes))
-        self._avg_lens: dict[str, float] = {
-            fname: max(1.0, field_totals[fname] / float(n_docs))
-            for fname in self.FIELD_WEIGHTS
+        nd = max(1, len(nodes))
+        self._avg_lens = {
+            fn: max(1.0, ftot[fn] / float(nd)) for fn in self.FIELD_WEIGHTS
         }
-        self._idf: dict[str, float] = {
-            term: math.log(1.0 + (n_docs - freq + 0.5) / (freq + 0.5))
-            for term, freq in df.items()
+        self._idf = {
+            t: math.log(1.0 + (nd - f + 0.5) / (f + 0.5)) for t, f in df.items()
         }
 
     def score_node(
         self, node_id: str, query_tokens: list[str]
     ) -> tuple[float, list[str]]:
-        doc_f = self._doc_fields.get(node_id)
-        lens_f = self._field_lens.get(node_id)
-        if doc_f is None or lens_f is None:
+        if (df_d := self._doc_fields.get(node_id)) is None or (
+            lf_d := self._field_lens.get(node_id)
+        ) is None:
             return 0.0, []
-
-        total_score = 0.0
-        matched_fields: set[str] = set()
-        unique_q = list(dict.fromkeys(query_tokens))
-        for term in unique_q:
-            idf = self._idf.get(term, 0.0)
-            if idf <= 0.0:
+        tot, mfs = 0.0, set[str]()
+        for t in dict.fromkeys(query_tokens):
+            if (idf := self._idf.get(t, 0.0)) <= 0.0:
                 continue
-            pseudo_tf = 0.0
-            for fname, weight in self.FIELD_WEIGHTS.items():
-                tf = doc_f[fname].get(term, 0)
-                if tf <= 0:
-                    continue
-                matched_fields.add(fname)
-                b_val = self.FIELD_B[fname]
-                avg_len = self._avg_lens[fname]
-                norm_factor = 1.0 - b_val + b_val * (lens_f[fname] / avg_len)
-                pseudo_tf += weight * (tf / norm_factor)
-            if pseudo_tf > 0.0:
-                total_score += idf * (pseudo_tf / (self._k1 + pseudo_tf))
-
-        return round(total_score, 4), sorted(matched_fields)
+            ptf = 0.0
+            for fn, w in self.FIELD_WEIGHTS.items():
+                if (tf := df_d[fn].get(t, 0)) > 0:
+                    mfs.add(fn)
+                    b = self.FIELD_B[fn]
+                    ptf += w * (tf / (1.0 - b + b * (lf_d[fn] / self._avg_lens[fn])))
+            if ptf > 0.0:
+                tot += idf * (ptf / (self._k1 + ptf))
+        return round(tot, 4), sorted(mfs)
 
 
 def _node_embedding_text(
-    node: StatutoryNode, *, node_lookup: dict[str, StatutoryNode]
+    n: _d.StatutoryNode, *, node_lookup: dict[str, _d.StatutoryNode]
 ) -> str:
-    partner = (
-        node_lookup.get(node.translation_node_id) if node.translation_node_id else None
-    )
-    partner_txt = partner.text if partner is not None else ""
+    pt = node_lookup.get(n.translation_node_id) if n.translation_node_id else None
     return " ".join(
-        [
-            node.act_name,
-            node.act_number,
-            node.section_code,
-            node.text,
-            partner_txt,
-            _node_obligations_text(node),
-            _synonyms_for_node(node),
-        ]
+        (
+            n.act_name,
+            n.act_number,
+            n.section_code,
+            n.text,
+            pt.text if pt else "",
+            _node_obligations_text(n),
+            _synonyms_for_node(n),
+        )
     )
 
 
 def _has_exclusive_foreign_law_signal(query: str) -> bool:
     norm = normalize_ocr_text(query).lower()
-    has_foreign = any(marker in norm for marker in _FOREIGN_LAW_MARKERS)
-    if not has_foreign:
-        return False
-    has_my = any(marker in norm for marker in _MALAYSIAN_NEXUS_MARKERS)
-    return not has_my
+    return any(m in norm for m in _FOREIGN_LAW_MARKERS) and not any(
+        m in norm for m in _MALAYSIAN_NEXUS_MARKERS
+    )
 
 
 class HybridStatutoryRetriever:
-    """
-    Bilingual Hybrid Statutory Retriever combining Field-Weighted BM25F,
-    subword/dense vector cosine similarity, and 1-hop graph neighborhood expansion
-    via Reciprocal Rank Fusion (`RRF`, `k=60`) with strict pre-scoring bi-temporal
-    and 5-tier territorial filtering.
-    """
+    """BM25F + subword/dense cosine + 1-hop graph boost fused via RRF (k=60)."""
 
     def __init__(
         self,
@@ -1474,7 +722,7 @@ class HybridStatutoryRetriever:
         rrf_k: int = 60,
     ) -> None:
         self._store = store
-        self._embedder: EmbeddingProvider = (
+        self._embedder = (
             embedder if embedder is not None else build_embedding_provider()
         )
         self._rrf_k = max(1, int(rrf_k))
@@ -1487,192 +735,163 @@ class HybridStatutoryRetriever:
             self._store = get_default_temporal_store()
         return self._store
 
-    def _subword_cache_key(
-        self, node: StatutoryNode, *, node_lookup: dict[str, StatutoryNode]
-    ) -> tuple[
-        str, int, str, str, str, str, str, tuple[tuple[str, str, str, str], ...]
-    ]:
-        partner = (
-            node_lookup.get(node.translation_node_id)
-            if node.translation_node_id
-            else None
-        )
+    def _skey(
+        self, n: _d.StatutoryNode, lk: dict[str, _d.StatutoryNode]
+    ) -> tuple[Any, ...]:
         return (
             self._embedder.provider_name,
             self._embedder.dimensions,
-            node.node_id,
-            node.content_hash,
-            partner.content_hash if partner is not None else "",
-            node.act_name,
-            node.section_code,
-            _constraint_sig(node),
+            *_node_content_key(
+                n, lk.get(n.translation_node_id) if n.translation_node_id else None
+            ),
         )
 
-    def _get_node_vector(
-        self, node: StatutoryNode, *, node_lookup: dict[str, StatutoryNode]
-    ) -> Sequence[float]:
-        cache_key = (self._embedder.provider_name, node.node_id, node.content_hash)
-        cached = self._doc_vec_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        use_shared = self._embedder.provider_name == "subword-deterministic-v1"
-        if use_shared:
-            s_key = self._subword_cache_key(node, node_lookup=node_lookup)
-            shared_vec = _SHARED_SUBWORD_VEC_CACHE.get(s_key)
-            if shared_vec is not None:
-                if len(self._doc_vec_cache) >= 4096:
-                    self._doc_vec_cache.clear()
-                self._doc_vec_cache[cache_key] = shared_vec
-                return shared_vec
-        text = _node_embedding_text(node, node_lookup=node_lookup)
-        vec = tuple(self._embedder.embed_texts([text])[0])
-        if use_shared:
-            if len(_SHARED_SUBWORD_VEC_CACHE) >= 4096:
-                _SHARED_SUBWORD_VEC_CACHE.clear()
-            _SHARED_SUBWORD_VEC_CACHE[
-                self._subword_cache_key(node, node_lookup=node_lookup)
-            ] = vec
+    def _put_vec(
+        self,
+        ik: tuple[str, str, str],
+        vec: tuple[float, ...],
+        sk: tuple[Any, ...] | None,
+    ) -> None:
         if len(self._doc_vec_cache) >= 4096:
             self._doc_vec_cache.clear()
-        self._doc_vec_cache[cache_key] = vec
+        self._doc_vec_cache[ik] = vec
+        if sk is not None:
+            if len(_SHARED_SUBWORD_VEC_CACHE) >= 4096:
+                _SHARED_SUBWORD_VEC_CACHE.clear()
+            _SHARED_SUBWORD_VEC_CACHE[sk] = vec
+
+    def _get_node_vector(
+        self, n: _d.StatutoryNode, *, node_lookup: dict[str, _d.StatutoryNode]
+    ) -> Sequence[float]:
+        ik = (self._embedder.provider_name, n.node_id, n.content_hash)
+        if (cv := self._doc_vec_cache.get(ik)) is not None:
+            return cv
+        sk = (
+            self._skey(n, node_lookup)
+            if self._embedder.provider_name == "subword-deterministic-v1"
+            else None
+        )
+        if sk is not None and (sv := _SHARED_SUBWORD_VEC_CACHE.get(sk)) is not None:
+            self._put_vec(ik, sv, None)
+            return sv
+        vec = tuple(
+            self._embedder.embed_texts(
+                [_node_embedding_text(n, node_lookup=node_lookup)]
+            )[0]
+        )
+        self._put_vec(ik, vec, sk)
         return vec
 
     def _warm_node_vectors(
-        self, nodes: list[StatutoryNode], *, node_lookup: dict[str, StatutoryNode]
+        self, nodes: list[_d.StatutoryNode], *, node_lookup: dict[str, _d.StatutoryNode]
     ) -> None:
-        use_shared = self._embedder.provider_name == "subword-deterministic-v1"
-        missing: list[StatutoryNode] = []
+        use_sh = self._embedder.provider_name == "subword-deterministic-v1"
+        missing: list[_d.StatutoryNode] = []
         for n in nodes:
-            inst_key = (self._embedder.provider_name, n.node_id, n.content_hash)
-            if inst_key in self._doc_vec_cache:
+            ik = (self._embedder.provider_name, n.node_id, n.content_hash)
+            if ik in self._doc_vec_cache:
                 continue
-            if use_shared:
-                s_key = self._subword_cache_key(n, node_lookup=node_lookup)
-                shared_vec = _SHARED_SUBWORD_VEC_CACHE.get(s_key)
-                if shared_vec is not None:
-                    if len(self._doc_vec_cache) >= 4096:
-                        self._doc_vec_cache.clear()
-                    self._doc_vec_cache[inst_key] = shared_vec
-                    continue
-            missing.append(n)
-        if not missing:
-            return
-        texts = [_node_embedding_text(n, node_lookup=node_lookup) for n in missing]
-        vecs = self._embedder.embed_texts(texts)
-        for n, v in zip(missing, vecs, strict=False):
-            vec_tup = tuple(v)
-            if len(self._doc_vec_cache) >= 4096:
-                self._doc_vec_cache.clear()
-            self._doc_vec_cache[
-                (self._embedder.provider_name, n.node_id, n.content_hash)
-            ] = vec_tup
-            if use_shared:
-                if len(_SHARED_SUBWORD_VEC_CACHE) >= 4096:
-                    _SHARED_SUBWORD_VEC_CACHE.clear()
-                _SHARED_SUBWORD_VEC_CACHE[
-                    self._subword_cache_key(n, node_lookup=node_lookup)
-                ] = vec_tup
+            if (
+                use_sh
+                and (sv := _SHARED_SUBWORD_VEC_CACHE.get(self._skey(n, node_lookup)))
+                is not None
+            ):
+                self._put_vec(ik, sv, None)
+            else:
+                missing.append(n)
+        if missing:
+            for n, v in zip(
+                missing,
+                self._embedder.embed_texts(
+                    [_node_embedding_text(n, node_lookup=node_lookup) for n in missing]
+                ),
+                strict=False,
+            ):
+                self._put_vec(
+                    (self._embedder.provider_name, n.node_id, n.content_hash),
+                    tuple(v),
+                    self._skey(n, node_lookup) if use_sh else None,
+                )
 
     def explain(
         self,
         *,
         query: str,
         as_of_date: date | None = None,
-        territorial_scope: TerritorialScope | str | None = None,
+        territorial_scope: _d.TerritorialScope | str | None = None,
         top_k: int = 5,
         abstention_threshold: float | None = None,
         regimes: list[str] | None = None,
-        candidate_nodes: list[StatutoryNode] | None = None,
+        candidate_nodes: list[_d.StatutoryNode] | None = None,
         store: TemporalGraphStore | None = None,
         enable_temporal_filter: bool = True,
         enable_rrf_dense: bool = True,
-    ) -> RetrievalExplainResponse:
-        active_store = store or self._get_store()
-        eff_date = as_of_date or date.today()
-        threshold = (
-            float(abstention_threshold)
-            if abstention_threshold is not None
-            else settings.abstention_threshold
+    ) -> _d.RetrievalExplainResponse:
+        st, ed = store or self._get_store(), as_of_date or date.today()
+        thr = (
+            settings.abstention_threshold
+            if abstention_threshold is None
+            else float(abstention_threshold)
         )
-
-        normalized_query, detected_lang, expanded_terms = normalize_and_expand_query(
+        sv = (
+            territorial_scope.value
+            if isinstance(territorial_scope, _d.TerritorialScope)
+            else territorial_scope
+        )
+        nq, dl, et = normalize_and_expand_query(
             normalize_ocr_text(query) if enable_rrf_dense else query
         )
-
-        # Strict bi-temporal + 5-tier territorial filtering BEFORE scoring (unless ablated)
         if enable_temporal_filter:
-            if candidate_nodes is not None:
-                valid_nodes = filter_by_territorial_scope(
+            valid = (
+                filter_by_territorial_scope(
                     [
                         n
                         for n in candidate_nodes
                         if (
-                            active_store._is_node_valid_on(n, eff_date)
-                            if hasattr(active_store, "_is_node_valid_on")
-                            else n.is_active_on(eff_date)
+                            st._is_node_valid_on(n, ed)
+                            if hasattr(st, "_is_node_valid_on")
+                            else n.is_active_on(ed)
                         )
                     ],
                     territorial_scope,
                 )
-            else:
-                valid_nodes = active_store.query_point_in_time(
-                    as_of_date=eff_date,
+                if candidate_nodes is not None
+                else st.query_point_in_time(
+                    as_of_date=ed,
                     include_citations=True,
                     include_translations=True,
                     territorial_scope=territorial_scope,
                 )
+            )
         else:
-            excluded_levels = {
-                HierarchyLevel.ACT,
-                HierarchyLevel.PART,
-                HierarchyLevel.CHAPTER,
-                HierarchyLevel.PROVISO,
-                HierarchyLevel.ILLUSTRATION,
-                HierarchyLevel.CASE,
-            }
-            unfiltered = (
+            valid = filter_by_territorial_scope(
                 list(candidate_nodes)
                 if candidate_nodes is not None
                 else [
                     n
-                    for n in active_store.nodes.values()
-                    if n.hierarchy_level not in excluded_levels
-                ]
+                    for n in st.nodes.values()
+                    if n.hierarchy_level not in _EXCL_LEVELS
+                ],
+                territorial_scope,
             )
-            valid_nodes = filter_by_territorial_scope(unfiltered, territorial_scope)
-
-        if regimes:
-            norm_regs = {r.strip().upper() for r in regimes if r.strip()}
-            if norm_regs:
-                valid_nodes = [
-                    n for n in valid_nodes if n.regime_code.upper() in norm_regs
-                ]
-
-        if not valid_nodes:
-            return RetrievalExplainResponse(
+        if regimes and (nregs := {r.strip().upper() for r in regimes if r.strip()}):
+            valid = [n for n in valid if n.regime_code.upper() in nregs]
+        if not valid:
+            return _d.RetrievalExplainResponse(
                 query=query,
-                detected_language=detected_lang,
-                as_of_date=eff_date,
-                territorial_scope=(
-                    territorial_scope.value
-                    if isinstance(territorial_scope, TerritorialScope)
-                    else territorial_scope
-                ),
-                abstention_threshold=threshold,
+                detected_language=dl,
+                as_of_date=ed,
+                territorial_scope=sv,
+                abstention_threshold=thr,
                 is_abstained=True,
-                abstention_reason=(
-                    f"ABSTAINED: Zero statutory provisions active on {eff_date.isoformat()} "
-                    f"for territorial_scope={territorial_scope!r}."
-                ),
+                abstention_reason=f"ABSTAINED: Zero statutory provisions active on {ed.isoformat()} for territorial_scope={territorial_scope!r}.",
                 max_score=0.0,
                 embedding_provider=self._embedder.provider_name,
                 rrf_k=self._rrf_k,
                 candidates=[],
             )
-
-        raw_nodes = getattr(active_store, "_nodes", None)
-        node_lookup = raw_nodes if isinstance(raw_nodes, dict) else active_store.nodes
-        snap_key = tuple(
+        nlook = rn if isinstance(rn := getattr(st, "_nodes", None), dict) else st.nodes
+        skey = tuple(
             sorted(
                 (
                     n.node_id,
@@ -1683,364 +902,248 @@ class HybridStatutoryRetriever:
                     n.section_code,
                     n.language,
                     _constraint_sig(n),
-                    (
-                        node_lookup[n.translation_node_id].content_hash
-                        if n.translation_node_id
-                        and n.translation_node_id in node_lookup
-                        else ""
-                    ),
+                    nlook[n.translation_node_id].content_hash
+                    if n.translation_node_id and n.translation_node_id in nlook
+                    else "",
                 )
-                for n in valid_nodes
+                for n in valid
             )
         )
         with _BM25_CACHE_LOCK:
-            bm25_index = _BM25_SNAPSHOT_CACHE.get(snap_key)
-        if bm25_index is None:
-            built_index = BM25FIndex(valid_nodes, node_lookup=node_lookup)
+            idx = _BM25_SNAPSHOT_CACHE.get(skey)
+        if idx is None:
+            built = BM25FIndex(valid, node_lookup=nlook)
             with _BM25_CACHE_LOCK:
-                bm25_index = _BM25_SNAPSHOT_CACHE.get(snap_key)
-                if bm25_index is None:
+                if (idx := _BM25_SNAPSHOT_CACHE.get(skey)) is None:
                     if len(_BM25_SNAPSHOT_CACHE) >= 64:
                         _BM25_SNAPSHOT_CACHE.pop(next(iter(_BM25_SNAPSHOT_CACHE)))
-                    _BM25_SNAPSHOT_CACHE[snap_key] = built_index
-                    bm25_index = built_index
+                    _BM25_SNAPSHOT_CACHE[skey] = idx = built
         if enable_rrf_dense:
-            self._warm_node_vectors(valid_nodes, node_lookup=node_lookup)
-            query_concepts = set(_detect_concept_clusters(query))
-            query_for_scoring = " ".join(
-                [
-                    query,
-                    normalized_query,
-                    " ".join(expanded_terms),
-                    " ".join(c.lower() for c in query_concepts),
-                ]
+            self._warm_node_vectors(valid, node_lookup=nlook)
+            qc = set(_detect_concept_clusters(query))
+            qf = " ".join((query, nq, " ".join(et), " ".join(c.lower() for c in qc)))
+            qt, qv = (
+                tokenize_bilingual(qf, include_stems=True),
+                self._embedder.embed_query(qf),
             )
-            query_tokens = tokenize_bilingual(query_for_scoring, include_stems=True)
-            q_vec = self._embedder.embed_query(query_for_scoring)
         else:
-            query_concepts = set()
-            query_tokens = tokenize_bilingual(query, include_stems=False)
-            q_vec = []
-
-        bm25_scores: dict[str, float] = {}
-        matched_fields_map: dict[str, list[str]] = {}
-        vec_scores: dict[str, float] = {}
-        for node in valid_nodes:
-            b_score, m_fields = bm25_index.score_node(node.node_id, query_tokens)
-            bm25_scores[node.node_id] = b_score
-            matched_fields_map[node.node_id] = m_fields
-            if enable_rrf_dense:
-                n_vec = self._get_node_vector(node, node_lookup=node_lookup)
-                vec_scores[node.node_id] = round(_cosine_similarity(q_vec, n_vec), 4)
-            else:
-                vec_scores[node.node_id] = 0.0
-
-        bm25_positive = [n.node_id for n in valid_nodes if bm25_scores[n.node_id] > 0.0]
-        bm25_ranked = sorted(
-            bm25_positive,
-            key=lambda nid: (
-                -bm25_scores[nid],
-                int(node_lookup[nid].authority_tier) if nid in node_lookup else 9,
-                nid,
-            ),
+            qc, qt, qv = set[str](), tokenize_bilingual(query, include_stems=False), []
+        bm_sc, mf_map, vec_sc = (
+            dict[str, float](),
+            dict[str, list[str]](),
+            dict[str, float](),
         )
-        bm25_rank_map = {nid: idx for idx, nid in enumerate(bm25_ranked, start=1)}
-
-        vec_positive = (
-            [n.node_id for n in valid_nodes if vec_scores[n.node_id] > 0.08]
-            if enable_rrf_dense
-            else []
-        )
-        vec_ranked = sorted(
-            vec_positive,
-            key=lambda nid: (
-                -vec_scores[nid],
-                int(node_lookup[nid].authority_tier) if nid in node_lookup else 9,
-                nid,
-            ),
-        )
-        vec_rank_map = {nid: idx for idx, nid in enumerate(vec_ranked, start=1)}
-
-        # Seed RRF to select top-3 hubs for 1-hop graph neighborhood expansion
-        valid_ids = {n.node_id for n in valid_nodes}
-        prelim_rrf: dict[str, float] = {}
-        for nid in valid_ids:
-            r_b = (
-                1.0 / (self._rrf_k + bm25_rank_map[nid])
-                if nid in bm25_rank_map
+        for n in valid:
+            bm_sc[n.node_id], mf_map[n.node_id] = idx.score_node(n.node_id, qt)
+            vec_sc[n.node_id] = (
+                round(
+                    _cosine_similarity(qv, self._get_node_vector(n, node_lookup=nlook)),
+                    4,
+                )
+                if enable_rrf_dense
                 else 0.0
             )
-            r_v = (
-                1.0 / (self._rrf_k + vec_rank_map[nid]) if nid in vec_rank_map else 0.0
+        _rank = lambda sc_m, min_v: {
+            nid: i
+            for i, nid in enumerate(
+                sorted(
+                    (n.node_id for n in valid if sc_m[n.node_id] > min_v),
+                    key=lambda x: (
+                        -sc_m[x],
+                        int(nlook[x].authority_tier) if x in nlook else 9,
+                        x,
+                    ),
+                ),
+                1,
             )
-            prelim_rrf[nid] = r_b + r_v
-
-        seed_ids = [
+        }
+        bm_r, vec_r = (
+            _rank(bm_sc, 0.0),
+            (_rank(vec_sc, 0.08) if enable_rrf_dense else {}),
+        )
+        k, vids = self._rrf_k, {n.node_id for n in valid}
+        prelim = {
+            nid: (1.0 / (k + bm_r[nid]) if nid in bm_r else 0.0)
+            + (1.0 / (k + vec_r[nid]) if nid in vec_r else 0.0)
+            for nid in vids
+        }
+        seeds = [
             nid
-            for nid, sc in sorted(prelim_rrf.items(), key=lambda kv: (-kv[1], kv[0]))[
-                :3
-            ]
+            for nid, sc in sorted(prelim.items(), key=lambda x: (-x[1], x[0]))[:3]
             if sc > 0.0
         ]
-
-        # 1-hop graph neighborhood expansion strictly within pre-filtered valid_ids
-        graph_edges_allowed = {
-            TemporalEdgeType.CITES,
-            TemporalEdgeType.HAS_TRANSLATION,
-            TemporalEdgeType.BM_EN_EQUIVALENT,
-            TemporalEdgeType.AMENDS,
-        }
-        neighbor_best_seed: dict[str, int] = {}
+        n_best: dict[str, int] = {}
         if enable_rrf_dense:
-            edges_by_src = getattr(active_store, "_edges_by_source", None)
-            edges_by_tgt = getattr(active_store, "_edges_by_target", None)
-            ensure_idx = getattr(active_store, "_ensure_edge_indexes", None)
-            if (
-                callable(ensure_idx)
-                and isinstance(edges_by_src, dict)
-                and isinstance(edges_by_tgt, dict)
-            ):
-                ensure_idx()
-                for seed_rank, sid in enumerate(seed_ids, start=1):
-                    for edge in edges_by_src.get(sid, ()):
-                        if (
-                            edge.edge_type in graph_edges_allowed
-                            and (
-                                not enable_temporal_filter
-                                or edge.effective_date <= eff_date
-                            )
-                            and edge.target_id in valid_ids
-                            and edge.target_id != sid
-                        ):
-                            prev = neighbor_best_seed.get(edge.target_id)
-                            if prev is None or seed_rank < prev:
-                                neighbor_best_seed[edge.target_id] = seed_rank
-                    for edge in edges_by_tgt.get(sid, ()):
-                        if (
-                            edge.edge_type in graph_edges_allowed
-                            and (
-                                not enable_temporal_filter
-                                or edge.effective_date <= eff_date
-                            )
-                            and edge.source_id in valid_ids
-                            and edge.source_id != sid
-                        ):
-                            prev = neighbor_best_seed.get(edge.source_id)
-                            if prev is None or seed_rank < prev:
-                                neighbor_best_seed[edge.source_id] = seed_rank
-            else:
-                for seed_rank, sid in enumerate(seed_ids, start=1):
-                    for edge in active_store.edges:
-                        if edge.edge_type not in graph_edges_allowed or (
-                            enable_temporal_filter and edge.effective_date > eff_date
-                        ):
-                            continue
-                        target: str | None = None
-                        if edge.source_id == sid and edge.target_id in valid_ids:
-                            target = edge.target_id
-                        elif edge.target_id == sid and edge.source_id in valid_ids:
-                            target = edge.source_id
-                        if target is not None and target != sid:
-                            prev = neighbor_best_seed.get(target)
-                            if prev is None or seed_rank < prev:
-                                neighbor_best_seed[target] = seed_rank
+            allow = {
+                _d.TemporalEdgeType.CITES,
+                _d.TemporalEdgeType.HAS_TRANSLATION,
+                _d.TemporalEdgeType.BM_EN_EQUIVALENT,
+                _d.TemporalEdgeType.AMENDS,
+            }
 
-        is_exclusive_foreign = _has_exclusive_foreign_law_signal(query)
-        foreign_penalty = 0.42 if is_exclusive_foreign else 1.0
-        max_possible_rrf = 2.0 / (self._rrf_k + 1.0)
-        platt_rrf_denom = 2.5 / (self._rrf_k + 1.0)
-        raw_q_tokens = (
+            def _rec(e: Any, o: str, sr: int) -> None:
+                if (
+                    e.edge_type in allow
+                    and (not enable_temporal_filter or e.effective_date <= ed)
+                    and o in vids
+                    and ((p := n_best.get(o)) is None or sr < p)
+                ):
+                    n_best[o] = sr
+
+            es, et_, ei = (
+                getattr(st, "_edges_by_source", None),
+                getattr(st, "_edges_by_target", None),
+                getattr(st, "_ensure_edge_indexes", None),
+            )
+            if callable(ei) and isinstance(es, dict) and isinstance(et_, dict):
+                ei()
+                for sr, sid in enumerate(seeds, 1):
+                    for e in es.get(sid, ()):
+                        if e.target_id != sid:
+                            _rec(e, e.target_id, sr)
+                    for e in et_.get(sid, ()):
+                        if e.source_id != sid:
+                            _rec(e, e.source_id, sr)
+            else:
+                for sr, sid in enumerate(seeds, 1):
+                    for e in st.edges:
+                        o = (
+                            e.target_id
+                            if e.source_id == sid
+                            else (e.source_id if e.target_id == sid else "")
+                        )
+                        if o and o != sid:
+                            _rec(e, o, sr)
+        is_for = _has_exclusive_foreign_law_signal(query)
+        f_pen, max_rrf, platt_d = (
+            (0.42 if is_for else 1.0),
+            2.0 / (k + 1.0),
+            2.5 / (k + 1.0),
+        )
+        rqt = (
             frozenset(tokenize_bilingual(query, include_stems=True))
             if enable_rrf_dense
             else frozenset()
         )
-        raw_q_denom = max(1, len(raw_q_tokens))
-
-        # Pass 1: collect active candidates and compute base evidence scores
-        raw_entries: list[
-            tuple[
-                StatutoryNode,
-                float,
-                float,
-                float,
-                float,
-                float,
-                float,
-                float,
-            ]
+        rqd = max(1, len(rqt))
+        entries: list[
+            tuple[_d.StatutoryNode, float, float, float, float, float, float]
         ] = []
-        for node in valid_nodes:
-            nid = node.node_id
-            b_score = bm25_scores[nid]
-            v_score = vec_scores[nid]
-            b_rrf = (
-                1.0 / (self._rrf_k + bm25_rank_map[nid])
-                if nid in bm25_rank_map
+        for n in valid:
+            nid, bs, vs = n.node_id, bm_sc[n.node_id], vec_sc[n.node_id]
+            br, vr, gb = (
+                (1.0 / (k + bm_r[nid]) if nid in bm_r else 0.0),
+                (1.0 / (k + vec_r[nid]) if nid in vec_r else 0.0),
+                (0.5 / (k + n_best[nid]) if nid in n_best else 0.0),
+            )
+            if (trrf := round(br + vr + gb, 6)) <= 0.0:
+                continue
+            aw, nu = AUTHORITY_WEIGHTS.get(n.authority_tier, 0.70), nid.upper()
+            chit = (
+                1.0
+                if enable_rrf_dense
+                and qc
+                and any(
+                    t in qc and any(nu.startswith(p) for p in ps)
+                    for t, ps, _, _ in _CONCEPT_CLUSTERS
+                )
                 else 0.0
             )
-            v_rrf = (
-                1.0 / (self._rrf_k + vec_rank_map[nid]) if nid in vec_rank_map else 0.0
-            )
-            g_seed_rank = neighbor_best_seed.get(nid)
-            g_boost = 0.5 / (self._rrf_k + g_seed_rank) if g_seed_rank else 0.0
-            total_rrf = round(b_rrf + v_rrf + g_boost, 6)
-            if total_rrf <= 0.0:
-                continue
-
-            auth_w = AUTHORITY_WEIGHTS.get(node.authority_tier, 0.70)
-            nid_up = nid.upper()
-            concept_hit = 0.0
-            if enable_rrf_dense and query_concepts:
-                for tag, prefixes, _tr, _syn in _CONCEPT_CLUSTERS:
-                    if tag in query_concepts and any(
-                        nid_up.startswith(pref) for pref in prefixes
-                    ):
-                        concept_hit = 1.0
-                        break
-
-            if enable_rrf_dense:
-                bm25_sat = b_score / (b_score + 6.0) if b_score > 0.0 else 0.0
-                rrf_ratio = min(1.0, (b_rrf + v_rrf + g_boost) / platt_rrf_denom)
-                doc_vocab = bm25_index._doc_vocab.get(nid, frozenset())
-                query_coverage = len(raw_q_tokens & doc_vocab) / raw_q_denom
-                ev_base = (
-                    0.34 * bm25_sat
-                    + 0.32 * v_score
-                    + 0.14 * rrf_ratio
-                    + 0.12 * query_coverage
-                    + 0.14 * concept_hit
-                    + 0.04 * auth_w
-                )
-            else:
-                bm25_sat = b_score / (b_score + 4.5) if b_score > 0.0 else 0.0
-                rrf_norm = min(1.0, (b_rrf + v_rrf) / max_possible_rrf)
-                ev_base = (
-                    0.48 * bm25_sat + 0.16 * rrf_norm + 0.08 * auth_w
-                ) * foreign_penalty
-
-            raw_entries.append(
+            ev_b = (
                 (
-                    node,
-                    b_score,
-                    v_score,
-                    g_boost,
-                    total_rrf,
-                    concept_hit,
-                    ev_base,
-                    auth_w,
+                    0.34 * (bs / (bs + 6.0) if bs > 0 else 0.0)
+                    + 0.32 * vs
+                    + 0.14 * min(1.0, (br + vr + gb) / platt_d)
+                    + 0.12 * (len(rqt & idx._doc_vocab.get(nid, frozenset())) / rqd)
+                    + 0.14 * chit
+                    + 0.04 * aw
                 )
+                if enable_rrf_dense
+                else (
+                    0.48 * (bs / (bs + 4.5) if bs > 0 else 0.0)
+                    + 0.16 * min(1.0, (br + vr) / max_rrf)
+                    + 0.08 * aw
+                )
+                * f_pen
             )
-
-        top_ev_entries = sorted(
+            entries.append((n, bs, vs, gb, trrf, chit, ev_b))
+        top_ev = sorted(
             (
-                (n.node_id, n.translation_node_id, ev_b)
-                for n, _, _, _, _, _, ev_b, _ in raw_entries
+                (n.node_id, n.translation_node_id, eb)
+                for n, _, _, _, _, _, eb in entries
             ),
             key=lambda x: (-x[2], x[0]),
         )[:4]
-
-        scored_candidates: list[RetrievalExplainCandidate] = []
-        for (
-            node,
-            b_score,
-            v_score,
-            g_boost,
-            total_rrf,
-            concept_hit,
-            ev_base,
-            _auth_w,
-        ) in raw_entries:
-            nid = node.node_id
+        cands: list[_d.RetrievalExplainCandidate] = []
+        for n, bs, vs, gb, trrf, chit, eb in entries:
+            nid = n.node_id
             if enable_rrf_dense:
-                best_other = 0.0
-                for o_id, o_partner, o_ev in top_ev_entries:
-                    if (
-                        o_id != nid
-                        and o_id != node.translation_node_id
-                        and o_partner != nid
-                    ):
-                        best_other = o_ev
-                        break
-                distinct_margin = max(
+                bo = next(
+                    (
+                        oe
+                        for oid, op, oe in top_ev
+                        if oid != nid and oid != n.translation_node_id and op != nid
+                    ),
                     0.0,
-                    min(1.0, (ev_base - best_other) / max(ev_base, 1e-6)),
                 )
-                ev = ev_base + 0.08 * distinct_margin
-                z = 14.0 * (ev - 0.44) - (7.0 if is_exclusive_foreign else 0.0)
-                if b_score < 4.5 and v_score < 0.32 and concept_hit == 0.0:
-                    z -= 3.0
-                calibrated = round(
-                    max(0.005, min(0.995, 1.0 / (1.0 + math.exp(-z)))), 4
+                z = (
+                    14.0
+                    * (eb + 0.08 * max(0.0, min(1.0, (eb - bo) / max(eb, 1e-6))) - 0.44)
+                    - (7.0 if is_for else 0.0)
+                    - (3.0 if bs < 4.5 and vs < 0.32 and chit == 0.0 else 0.0)
                 )
+                cal = round(max(0.005, min(0.995, 1.0 / (1.0 + math.exp(-z)))), 4)
             else:
-                raw_conf = ev_base
-                if b_score < 2.2 and v_score < 0.35:
-                    raw_conf *= 0.65
-                calibrated = round(max(0.0, min(0.99, raw_conf)), 4)
-
-            is_temp_valid = (
-                True
-                if enable_temporal_filter
-                else active_store._is_node_valid_on(node, eff_date)
-            )
-            scored_candidates.append(
-                RetrievalExplainCandidate(
+                cal = round(
+                    max(0.0, min(0.99, eb * (0.65 if bs < 2.2 and vs < 0.35 else 1.0))),
+                    4,
+                )
+            cands.append(
+                _d.RetrievalExplainCandidate(
                     node_id=nid,
-                    act_name=node.act_name,
-                    act_number=node.act_number,
-                    section_code=node.section_code,
-                    language=node.language,
-                    bm25_score=b_score,
-                    vector_score=v_score,
-                    graph_boost_score=round(g_boost, 6),
-                    rrf_score=total_rrf,
-                    calibrated_score=calibrated,
-                    temporal_valid=is_temp_valid,
-                    territorial_tier=resolve_territorial_tier(node),
-                    authority_tier=int(node.authority_tier),
-                    matched_fields=matched_fields_map[nid],
-                    source_span_ids=[sp.span_id for sp in node.source_spans],
+                    act_name=n.act_name,
+                    act_number=n.act_number,
+                    section_code=n.section_code,
+                    language=n.language,
+                    bm25_score=bs,
+                    vector_score=vs,
+                    graph_boost_score=round(gb, 6),
+                    rrf_score=trrf,
+                    calibrated_score=cal,
+                    temporal_valid=True
+                    if enable_temporal_filter
+                    else st._is_node_valid_on(n, ed),
+                    territorial_tier=resolve_territorial_tier(n),
+                    authority_tier=int(n.authority_tier),
+                    matched_fields=mf_map[nid],
+                    source_span_ids=[sp.span_id for sp in n.source_spans],
                 )
             )
-
-        scored_candidates.sort(
+        top = sorted(
+            cands,
             key=lambda c: (
                 -c.rrf_score,
                 -c.calibrated_score,
                 c.authority_tier,
                 c.node_id,
-            )
-        )
-        top_candidates = scored_candidates[: max(1, top_k)]
-        max_score = (
-            max(c.calibrated_score for c in top_candidates) if top_candidates else 0.0
-        )
-        is_abstained = (len(top_candidates) == 0) or (max_score < threshold)
-        abstention_reason = (
-            (
-                f"ABSTAINED: Hybrid BM25F+Vector+RRF max calibrated score {max_score:.4f} "
-                f"is below abstention threshold {threshold:.2f}."
-            )
-            if is_abstained
-            else None
-        )
-
-        return RetrievalExplainResponse(
-            query=query,
-            detected_language=detected_lang,
-            as_of_date=eff_date,
-            territorial_scope=(
-                territorial_scope.value
-                if isinstance(territorial_scope, TerritorialScope)
-                else territorial_scope
             ),
-            abstention_threshold=threshold,
-            is_abstained=is_abstained,
-            abstention_reason=abstention_reason,
-            max_score=round(max_score, 4),
+        )[: max(1, top_k)]
+        msc = max((c.calibrated_score for c in top), default=0.0)
+        ab = not top or msc < thr
+        return _d.RetrievalExplainResponse(
+            query=query,
+            detected_language=dl,
+            as_of_date=ed,
+            territorial_scope=sv,
+            abstention_threshold=thr,
+            is_abstained=ab,
+            abstention_reason=f"ABSTAINED: Hybrid BM25F+Vector+RRF max calibrated score {msc:.4f} is below abstention threshold {thr:.2f}."
+            if ab
+            else None,
+            max_score=round(msc, 4),
             embedding_provider=self._embedder.provider_name,
-            rrf_k=self._rrf_k,
-            candidates=top_candidates,
+            rrf_k=k,
+            candidates=top,
         )
 
 

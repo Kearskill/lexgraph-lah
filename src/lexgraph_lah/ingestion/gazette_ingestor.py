@@ -1,7 +1,4 @@
-"""
-Idempotent Federal Gazette (`P.U. (A)` / `P.U. (B)`) JSON/XML schema validator and
-CLI/API ingestor for `TemporalGraphStore` (memory and Neo4j backends).
-"""
+"""Idempotent Federal Gazette (P.U. (A)/P.U. (B)) JSON/XML validator & ingestor."""
 
 from __future__ import annotations
 
@@ -22,14 +19,7 @@ from lexgraph_lah.graph.temporal_store import (
     create_temporal_store,
     get_default_temporal_store,
 )
-from lexgraph_lah.schemas.domain import (
-    AuthorityTier,
-    DeonticConstraint,
-    HierarchyLevel,
-    SourceSpan,
-    StatutoryNode,
-    TerritorialScope,
-)
+from lexgraph_lah.schemas import domain as _d
 
 _GAZETTE_REF_RE = re.compile(
     r"^(?:P\.U\.\s*\([AB]\)\s*\d+/\d{4}|Act\s+A?\d+|Akta\s+A?\d+)(?:\s.*)?$",
@@ -38,49 +28,42 @@ _GAZETTE_REF_RE = re.compile(
 
 
 class GazetteProvisionSpec(BaseModel):
-    """Schema for an individual gazetted statutory/subsidiary provision."""
-
     node_id: str = Field(..., min_length=3)
     section_code: str = Field(..., min_length=1)
     text: str = Field(..., min_length=1)
-    language: str = Field(default="en")
+    language: str = "en"
     version: int = Field(default=1, ge=1)
-    hierarchy_level: HierarchyLevel = Field(default=HierarchyLevel.SECTION)
+    hierarchy_level: _d.HierarchyLevel = _d.HierarchyLevel.SECTION
     parent_node_id: str | None = None
     amends_node_id: str | None = None
     repeals_node_id: str | None = None
     bilingual_pair_id: str | None = None
     authoritative_language: bool = True
     cites_node_ids: list[str] = Field(default_factory=list)
-    territorial_scope: list[TerritorialScope] = Field(
-        default_factory=lambda: [TerritorialScope.ALL_MALAYSIA]
+    territorial_scope: list[_d.TerritorialScope] = Field(
+        default_factory=lambda: [_d.TerritorialScope.ALL_MALAYSIA]
     )
-    deontic_constraints: list[DeonticConstraint] = Field(default_factory=list)
+    deontic_constraints: list[_d.DeonticConstraint] = Field(default_factory=list)
     carve_out_metadata: dict[str, Any] | None = None
     source_uri: str = ""
     pdf_page: int = Field(default=1, ge=1)
 
 
 class GazetteInstrumentPayload(BaseModel):
-    """Structured Federal Gazette (`P.U. (A)` / `P.U. (B)`) ingestion payload."""
-
     gazette_ref: str = Field(..., min_length=3)
     act_name: str = Field(..., min_length=2)
     act_number: str = Field(..., min_length=2)
     gazette_date: date
     effective_from: date
     effective_to: date | None = None
-    regime_code: str = Field(default="ACT_709")
-    authority_tier: AuthorityTier = Field(
-        default=AuthorityTier.TIER_3_SUBSIDIARY_LEGISLATION
-    )
+    regime_code: str = "ACT_709"
+    authority_tier: _d.AuthorityTier = _d.AuthorityTier.TIER_3_SUBSIDIARY_LEGISLATION
     provisions: list[GazetteProvisionSpec] = Field(..., min_length=1)
 
     @field_validator("gazette_ref")
     @classmethod
     def _validate_gazette_ref(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not _GAZETTE_REF_RE.match(cleaned):
+        if not _GAZETTE_REF_RE.match(cleaned := value.strip()):
             raise ValueError(
                 f"Invalid Malaysian gazette_ref '{value}': expected P.U. (A) N/YYYY, P.U. (B) N/YYYY, or Act/Akta ref."
             )
@@ -88,8 +71,6 @@ class GazetteInstrumentPayload(BaseModel):
 
 
 class GazetteIngestionResult(BaseModel):
-    """Idempotent ingestion summary emitted by `ingest_gazette_instrument`."""
-
     gazette_ref: str
     inserted_node_ids: list[str] = Field(default_factory=list)
     updated_node_ids: list[str] = Field(default_factory=list)
@@ -99,272 +80,226 @@ class GazetteIngestionResult(BaseModel):
 
 
 def parse_gazette_json(raw: str | bytes) -> GazetteInstrumentPayload:
-    """Validates and parses a JSON gazette payload into `GazetteInstrumentPayload`."""
-    text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
-    data = json.loads(text)
-    return GazetteInstrumentPayload.model_validate(data)
+    return GazetteInstrumentPayload.model_validate(
+        json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+    )
+
+
+def _parse_constraint_val(raw_val: str) -> float | str | bool:
+    if raw_val.lower() in {"true", "false"}:
+        return raw_val.lower() == "true"
+    try:
+        return float(raw_val)
+    except ValueError:
+        return raw_val
 
 
 def parse_gazette_xml(raw: str | bytes) -> GazetteInstrumentPayload:
-    """Validates and parses a structured XML gazette payload into `GazetteInstrumentPayload`."""
-    text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
-    root = ET.fromstring(text)
+    root = ET.fromstring(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
     if root.tag not in {"gazette_instrument", "GazetteInstrument"}:
         raise ValueError(f"Unexpected XML root tag '{root.tag}' for gazette payload.")
 
-    def _req_text(elem: ET.Element, tag: str) -> str:
-        child = elem.find(tag)
-        if child is None or child.text is None or not child.text.strip():
+    def _opt(el: ET.Element, tag: str) -> str | None:
+        c = el.find(tag)
+        return c.text.strip() if c is not None and c.text and c.text.strip() else None
+
+    def _req(el: ET.Element, tag: str) -> str:
+        if (v := _opt(el, tag)) is None:
             raise ValueError(
                 f"Missing required XML element <{tag}> in gazette payload."
             )
-        return child.text.strip()
+        return v
 
-    def _opt_text(elem: ET.Element, tag: str) -> str | None:
-        child = elem.find(tag)
-        if child is None or child.text is None:
-            return None
-        val = child.text.strip()
-        return val or None
-
-    provisions: list[GazetteProvisionSpec] = []
-    prov_container = root.find("provisions")
-    prov_elems = (
-        list(prov_container.findall("provision"))
-        if prov_container is not None
-        else list(root.findall("provision"))
-    )
-    for pe in prov_elems:
-        constraints: list[DeonticConstraint] = []
-        c_container = pe.find("deontic_constraints")
-        if c_container is not None:
-            for ce in c_container.findall("constraint"):
-                raw_val = _req_text(ce, "threshold_value")
-                parsed_val: float | str | bool
-                if raw_val.lower() in {"true", "false"}:
-                    parsed_val = raw_val.lower() == "true"
-                else:
-                    try:
-                        parsed_val = float(raw_val)
-                    except ValueError:
-                        parsed_val = raw_val
-                op_raw = _opt_text(ce, "operator") or "<="
-                mod_raw = _opt_text(ce, "modality") or "OBLIGATION"
-                constraints.append(
-                    DeonticConstraint(
-                        constraint_id=_opt_text(ce, "constraint_id") or "",
-                        regime_id=_opt_text(ce, "regime_id")
-                        or _opt_text(root, "regime_code")
-                        or "ACT_709",
-                        modality=mod_raw,  # type: ignore[arg-type]
-                        metric_key=_req_text(ce, "metric_key"),
-                        operator=op_raw,  # type: ignore[arg-type]
-                        threshold_value=parsed_val,
-                        unit=_opt_text(ce, "unit") or "",
-                        recipient=_opt_text(ce, "recipient"),
-                        notice_stage=_opt_text(ce, "notice_stage"),
-                        description=_opt_text(ce, "description") or "",
-                    )
+    def_reg = _opt(root, "regime_code") or "ACT_709"
+    pc = root.find("provisions")
+    provs = [
+        GazetteProvisionSpec(
+            node_id=_req(pe, "node_id"),
+            section_code=_req(pe, "section_code"),
+            text=_req(pe, "text"),
+            language=_opt(pe, "language") or "en",
+            version=int(_opt(pe, "version") or "1"),
+            hierarchy_level=_d.HierarchyLevel(_opt(pe, "hierarchy_level") or "Section"),
+            parent_node_id=_opt(pe, "parent_node_id"),
+            amends_node_id=_opt(pe, "amends_node_id"),
+            repeals_node_id=_opt(pe, "repeals_node_id"),
+            bilingual_pair_id=_opt(pe, "bilingual_pair_id"),
+            authoritative_language=(
+                _opt(pe, "authoritative_language") or "true"
+            ).lower()
+            == "true",
+            cites_node_ids=[
+                c.text.strip()
+                for c in pe.findall("cites/node_id")
+                if c.text and c.text.strip()
+            ],
+            territorial_scope=[
+                _d.TerritorialScope(s.text.strip())
+                for s in pe.findall("territorial_scope/scope")
+                if s.text and s.text.strip()
+            ]
+            or [_d.TerritorialScope.ALL_MALAYSIA],
+            deontic_constraints=[
+                _d.DeonticConstraint(
+                    constraint_id=_opt(ce, "constraint_id") or "",
+                    regime_id=_opt(ce, "regime_id") or def_reg,
+                    modality=_opt(ce, "modality") or "OBLIGATION",  # type: ignore[arg-type]
+                    metric_key=_req(ce, "metric_key"),
+                    operator=_opt(ce, "operator") or "<=",  # type: ignore[arg-type]
+                    threshold_value=_parse_constraint_val(_req(ce, "threshold_value")),
+                    unit=_opt(ce, "unit") or "",
+                    recipient=_opt(ce, "recipient"),
+                    notice_stage=_opt(ce, "notice_stage"),
+                    description=_opt(ce, "description") or "",
                 )
-
-        cites = [
-            c.text.strip()
-            for c in pe.findall("cites/node_id")
-            if c.text and c.text.strip()
-        ]
-        scopes = [
-            TerritorialScope(s.text.strip())
-            for s in pe.findall("territorial_scope/scope")
-            if s.text and s.text.strip()
-        ] or [TerritorialScope.ALL_MALAYSIA]
-
-        provisions.append(
-            GazetteProvisionSpec(
-                node_id=_req_text(pe, "node_id"),
-                section_code=_req_text(pe, "section_code"),
-                text=_req_text(pe, "text"),
-                language=_opt_text(pe, "language") or "en",
-                version=int(_opt_text(pe, "version") or "1"),
-                hierarchy_level=HierarchyLevel(
-                    _opt_text(pe, "hierarchy_level") or "Section"
-                ),
-                parent_node_id=_opt_text(pe, "parent_node_id"),
-                amends_node_id=_opt_text(pe, "amends_node_id"),
-                repeals_node_id=_opt_text(pe, "repeals_node_id"),
-                bilingual_pair_id=_opt_text(pe, "bilingual_pair_id"),
-                authoritative_language=(
-                    (_opt_text(pe, "authoritative_language") or "true").lower()
-                    == "true"
-                ),
-                cites_node_ids=cites,
-                territorial_scope=scopes,
-                deontic_constraints=constraints,
-                source_uri=_opt_text(pe, "source_uri") or "",
-                pdf_page=int(_opt_text(pe, "pdf_page") or "1"),
-            )
+                for ce in pe.findall("deontic_constraints/constraint")
+            ],
+            source_uri=_opt(pe, "source_uri") or "",
+            pdf_page=int(_opt(pe, "pdf_page") or "1"),
         )
-
-    eff_to_raw = _opt_text(root, "effective_to")
-    tier_raw = _opt_text(root, "authority_tier")
+        for pe in (
+            pc.findall("provision") if pc is not None else root.findall("provision")
+        )
+    ]
+    et_raw, tr_raw = _opt(root, "effective_to"), _opt(root, "authority_tier")
     return GazetteInstrumentPayload(
-        gazette_ref=_req_text(root, "gazette_ref"),
-        act_name=_req_text(root, "act_name"),
-        act_number=_req_text(root, "act_number"),
-        gazette_date=date.fromisoformat(_req_text(root, "gazette_date")),
-        effective_from=date.fromisoformat(_req_text(root, "effective_from")),
-        effective_to=date.fromisoformat(eff_to_raw) if eff_to_raw else None,
-        regime_code=_opt_text(root, "regime_code") or "ACT_709",
-        authority_tier=AuthorityTier(int(tier_raw))
-        if tier_raw
-        else AuthorityTier.TIER_3_SUBSIDIARY_LEGISLATION,
-        provisions=provisions,
+        gazette_ref=_req(root, "gazette_ref"),
+        act_name=_req(root, "act_name"),
+        act_number=_req(root, "act_number"),
+        gazette_date=date.fromisoformat(_req(root, "gazette_date")),
+        effective_from=date.fromisoformat(_req(root, "effective_from")),
+        effective_to=date.fromisoformat(et_raw) if et_raw else None,
+        regime_code=def_reg,
+        authority_tier=_d.AuthorityTier(int(tr_raw))
+        if tr_raw
+        else _d.AuthorityTier.TIER_3_SUBSIDIARY_LEGISLATION,
+        provisions=provs,
     )
 
 
 def ingest_gazette_instrument(
-    payload: GazetteInstrumentPayload,
-    store: TemporalGraphStore | None = None,
+    payload: GazetteInstrumentPayload, store: TemporalGraphStore | None = None
 ) -> GazetteIngestionResult:
-    """
-    Idempotently ingests a validated `GazetteInstrumentPayload` into `store`.
-    Re-ingesting identical provision content leaves existing nodes and edge counts unchanged.
-    """
-    target_store = store or get_default_temporal_store()
-    inserted: list[str] = []
-    updated: list[str] = []
-    skipped: list[str] = []
-    repealed: list[str] = []
-    edges_before = len(target_store.edges)
-
-    for spec in payload.provisions:
-        clean_text = spec.text.strip()
-        content_hash = hashlib.sha256(clean_text.encode("utf-8")).hexdigest()
-        existing = target_store.nodes.get(spec.node_id)
-
-        if (
-            existing is not None
-            and existing.content_hash == content_hash
-            and existing.gazette_ref == payload.gazette_ref
-            and existing.effective_from == payload.effective_from
-            and existing.effective_to == payload.effective_to
-            and existing.deontic_constraints == spec.deontic_constraints
+    """Idempotently ingests a validated `GazetteInstrumentPayload` into `store`."""
+    st = store or get_default_temporal_store()
+    ins, upd, skp, rep = list[str](), list[str](), list[str](), list[str]()
+    e0 = len(st.edges)
+    for sp in payload.provisions:
+        ct = sp.text.strip()
+        ch = hashlib.sha256(ct.encode("utf-8")).hexdigest()
+        ex = st.nodes.get(sp.node_id)
+        if ex is not None and (
+            ex.content_hash,
+            ex.gazette_ref,
+            ex.effective_from,
+            ex.effective_to,
+            ex.deontic_constraints,
+        ) == (
+            ch,
+            payload.gazette_ref,
+            payload.effective_from,
+            payload.effective_to,
+            sp.deontic_constraints,
         ):
-            skipped.append(spec.node_id)
+            skp.append(sp.node_id)
             continue
-
-        span = SourceSpan(
-            span_id=f"SPAN-{spec.node_id}",
-            doc_id=payload.act_number.lower().replace(" ", "-"),
-            source_uri=spec.source_uri
-            or f"https://lom.agc.gov.my/ilims/{spec.node_id.lower()}",
-            act_number=payload.act_number,
-            section_id=spec.section_code,
-            canonical_citation=f"{payload.gazette_ref} {spec.section_code}".strip(),
-            language=spec.language,
-            pdf_page=spec.pdf_page,
-            start_char=0,
-            end_char=max(1, len(clean_text)),
-            content_sha256=content_hash,
-            text=spec.text,
-        )
-        node = StatutoryNode(
-            node_id=spec.node_id,
+        node = _d.StatutoryNode(
+            node_id=sp.node_id,
             act_name=payload.act_name,
             act_number=payload.act_number,
-            section_code=spec.section_code,
-            version=spec.version,
-            hierarchy_level=spec.hierarchy_level,
-            parent_node_id=spec.parent_node_id,
-            language=spec.language,
-            authoritative_language=spec.authoritative_language,
-            text=spec.text,
+            section_code=sp.section_code,
+            version=sp.version,
+            hierarchy_level=sp.hierarchy_level,
+            parent_node_id=sp.parent_node_id,
+            language=sp.language,
+            authoritative_language=sp.authoritative_language,
+            text=sp.text,
             valid_from=payload.effective_from,
             effective_from=payload.effective_from,
             effective_to=payload.effective_to,
             gazette_ref=payload.gazette_ref,
             gazette_date=payload.gazette_date,
             authority_tier=payload.authority_tier,
-            territorial_scope=spec.territorial_scope,
+            territorial_scope=sp.territorial_scope,
             regime_code=payload.regime_code,
-            deontic_constraints=spec.deontic_constraints,
-            carve_out_metadata=spec.carve_out_metadata,
-            source_spans=[span],
+            deontic_constraints=sp.deontic_constraints,
+            carve_out_metadata=sp.carve_out_metadata,
+            source_spans=[
+                _d.SourceSpan(
+                    span_id=f"SPAN-{sp.node_id}",
+                    doc_id=payload.act_number.lower().replace(" ", "-"),
+                    source_uri=sp.source_uri
+                    or f"https://lom.agc.gov.my/ilims/{sp.node_id.lower()}",
+                    act_number=payload.act_number,
+                    section_id=sp.section_code,
+                    canonical_citation=f"{payload.gazette_ref} {sp.section_code}".strip(),
+                    language=sp.language,
+                    pdf_page=sp.pdf_page,
+                    start_char=0,
+                    end_char=max(1, len(ct)),
+                    content_sha256=ch,
+                    text=sp.text,
+                )
+            ],
         )
-        target_store.upsert_node(node, amends_node_id=spec.amends_node_id)
-        if existing is None:
-            inserted.append(spec.node_id)
-        else:
-            updated.append(spec.node_id)
-
-        if spec.repeals_node_id and spec.repeals_node_id in target_store.nodes:
-            target_store.repeal_node(
-                target_node_id=spec.repeals_node_id,
-                repealing_node_id=spec.node_id,
-                effective_date=payload.effective_from,
+        st.upsert_node(node, amends_node_id=sp.amends_node_id)
+        (ins if ex is None else upd).append(sp.node_id)
+        if sp.repeals_node_id and sp.repeals_node_id in st.nodes:
+            st.repeal_node(
+                sp.repeals_node_id,
+                sp.node_id,
+                payload.effective_from,
                 gazette_ref=payload.gazette_ref,
             )
-            repealed.append(spec.repeals_node_id)
-
-        for cite_id in spec.cites_node_ids:
-            target_store.add_citation(
-                source_id=spec.node_id,
-                target_id=cite_id,
-                effective_date=payload.effective_from,
+            rep.append(sp.repeals_node_id)
+        for cid in sp.cites_node_ids:
+            st.add_citation(
+                sp.node_id, cid, payload.effective_from, gazette_ref=payload.gazette_ref
+            )
+        if sp.bilingual_pair_id and (pt := st.nodes.get(sp.bilingual_pair_id)):
+            en_id, bm_id = (
+                (node.node_id, pt.node_id)
+                if node.normalized_language == "en"
+                else (pt.node_id, node.node_id)
+            )
+            st.link_translation(
+                en_id,
+                bm_id,
+                node.node_id if sp.authoritative_language else pt.node_id,
+                payload.effective_from,
                 gazette_ref=payload.gazette_ref,
             )
-
-        if spec.bilingual_pair_id and spec.bilingual_pair_id in target_store.nodes:
-            partner = target_store.nodes[spec.bilingual_pair_id]
-            if node.normalized_language == "en":
-                en_id, bm_id = node.node_id, partner.node_id
-            else:
-                en_id, bm_id = partner.node_id, node.node_id
-            auth_id = node.node_id if spec.authoritative_language else partner.node_id
-            target_store.link_translation(
-                en_node_id=en_id,
-                bm_node_id=bm_id,
-                authoritative_node_id=auth_id,
-                effective_date=payload.effective_from,
-                gazette_ref=payload.gazette_ref,
-            )
-
     return GazetteIngestionResult(
         gazette_ref=payload.gazette_ref,
-        inserted_node_ids=inserted,
-        updated_node_ids=updated,
-        skipped_unchanged_node_ids=skipped,
-        repealed_node_ids=repealed,
-        edges_recorded=len(target_store.edges) - edges_before,
+        inserted_node_ids=ins,
+        updated_node_ids=upd,
+        skipped_unchanged_node_ids=skp,
+        repealed_node_ids=rep,
+        edges_recorded=len(st.edges) - e0,
     )
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Idempotent Malaysian Federal Gazette (P.U. (A)/P.U. (B)) Ingestor CLI"
+    p = argparse.ArgumentParser(
+        description="Idempotent Malaysian Federal Gazette Ingestor CLI"
     )
-    parser.add_argument(
-        "--input",
-        required=True,
-        help="Path to JSON or XML gazette instrument file.",
+    p.add_argument(
+        "--input", required=True, help="Path to JSON or XML gazette instrument file."
     )
-    parser.add_argument(
-        "--backend",
-        choices=["memory", "neo4j"],
-        default="memory",
-        help="Graph backend target (default: memory).",
+    p.add_argument("--backend", choices=["memory", "neo4j"], default="memory")
+    a = p.parse_args(argv)
+    ip = Path(a.input)
+    raw = ip.read_text(encoding="utf-8")
+    pl = (
+        parse_gazette_xml(raw)
+        if ip.suffix.lower() == ".xml" or raw.lstrip().startswith("<")
+        else parse_gazette_json(raw)
     )
-    args = parser.parse_args(argv)
-
-    input_path = Path(args.input)
-    raw = input_path.read_text(encoding="utf-8")
-    if input_path.suffix.lower() == ".xml" or raw.lstrip().startswith("<"):
-        payload = parse_gazette_xml(raw)
-    else:
-        payload = parse_gazette_json(raw)
-
-    store = create_temporal_store(backend_mode=args.backend, seed_defaults=True)
-    result = ingest_gazette_instrument(payload, store=store)
-    print(result.model_dump_json(indent=2))
+    print(
+        ingest_gazette_instrument(
+            pl, store=create_temporal_store(backend_mode=a.backend, seed_defaults=True)
+        ).model_dump_json(indent=2)
+    )
     return 0
 
 

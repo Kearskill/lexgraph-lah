@@ -1,13 +1,4 @@
-"""
-OASIS SARIF 2.1.0 Serializer & Baseline Regression Gate (`--baseline-sarif`).
-
-Emits standards-compliant SARIF 2.1.0 documents with:
-  - `tool.driver.rules` metadata (`shortDescription`, `fullDescription`, `helpUri`, `tags`)
-  - `locations[].physicalLocation` and `locations[].logicalLocations` (contract clauses)
-  - `fixes` (deterministic Malaysian safe-harbor redline replacement proposals)
-  - Deterministic SHA-256 `partialFingerprints` (`primaryLocationLineHash` + `clauseRuleFingerprint/v1`)
-  - Baseline SARIF suppression (`load_baseline_fingerprints` / `filter_baseline_findings`)
-"""
+"""OASIS SARIF 2.1.0 Serializer & Baseline Regression Gate (`--baseline-sarif`)."""
 
 from __future__ import annotations
 
@@ -50,17 +41,15 @@ def severity_to_sarif_level(
         return "warning"
     if finding.severity in {RiskSeverity.CRITICAL, RiskSeverity.HIGH}:
         return "error"
-    if finding.severity == RiskSeverity.MEDIUM:
-        return "warning"
-    return "note"
+    return "warning" if finding.severity == RiskSeverity.MEDIUM else "note"
 
 
 def compute_finding_fingerprints(finding: CLIAuditFinding) -> dict[str, str]:
     """Computes stable SARIF partialFingerprints independent of volatile line shifts."""
-    primary_line_hash = hashlib.sha256(
+    primary = hashlib.sha256(
         f"{finding.artifact_uri}|{finding.rule_id}|{finding.clause_id}".encode()
     ).hexdigest()[:16]
-    clause_rule_fp = hashlib.sha256(
+    clause_fp = hashlib.sha256(
         "|".join(
             [
                 finding.artifact_uri,
@@ -70,10 +59,7 @@ def compute_finding_fingerprints(finding: CLIAuditFinding) -> dict[str, str]:
             ]
         ).encode("utf-8")
     ).hexdigest()[:32]
-    return {
-        "primaryLocationLineHash": primary_line_hash,
-        "clauseRuleFingerprint/v1": clause_rule_fp,
-    }
+    return {"primaryLocationLineHash": primary, "clauseRuleFingerprint/v1": clause_fp}
 
 
 def load_baseline_fingerprints(baseline_path: Path) -> set[str]:
@@ -81,37 +67,30 @@ def load_baseline_fingerprints(baseline_path: Path) -> set[str]:
     if not baseline_path.exists():
         raise FileNotFoundError(f"Baseline SARIF file not found: {baseline_path}")
     payload = json.loads(baseline_path.read_text(encoding="utf-8"))
-    fps: set[str] = set()
-    for run in payload.get("runs") or []:
-        if not isinstance(run, dict):
-            continue
-        for res in run.get("results") or []:
-            if not isinstance(res, dict):
-                continue
-            p_fp = res.get("partialFingerprints") or {}
-            if isinstance(p_fp, dict):
-                for val in p_fp.values():
-                    if isinstance(val, str) and val.strip():
-                        fps.add(val.strip())
-    return fps
+    return {
+        val.strip()
+        for run in (payload.get("runs") or [])
+        if isinstance(run, dict)
+        for res in (run.get("results") or [])
+        if isinstance(res, dict)
+        if isinstance(p_fp := res.get("partialFingerprints") or {}, dict)
+        for val in p_fp.values()
+        if isinstance(val, str) and val.strip()
+    }
 
 
 def filter_baseline_findings(
-    findings: Sequence[CLIAuditFinding],
-    baseline_fingerprints: set[str],
+    findings: Sequence[CLIAuditFinding], baseline_fingerprints: set[str]
 ) -> tuple[list[CLIAuditFinding], int]:
     """Suppresses pre-existing findings matched in `baseline_fingerprints`."""
     if not baseline_fingerprints:
         return list(findings), 0
-    kept: list[CLIAuditFinding] = []
-    suppressed = 0
-    for f in findings:
-        fp_vals = set(compute_finding_fingerprints(f).values())
-        if fp_vals & baseline_fingerprints:
-            suppressed += 1
-        else:
-            kept.append(f)
-    return kept, suppressed
+    kept = [
+        f
+        for f in findings
+        if not (set(compute_finding_fingerprints(f).values()) & baseline_fingerprints)
+    ]
+    return kept, len(findings) - len(kept)
 
 
 def build_sarif_210_log(
@@ -126,36 +105,33 @@ def build_sarif_210_log(
     """Emits an OASIS SARIF 2.1.0 JSON structure suitable for GitHub Code Scanning."""
     rules_by_id: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
-
     for f in findings:
-        level = severity_to_sarif_level(f)
-        if f.rule_id not in rules_by_id:
-            rules_by_id[f.rule_id] = {
+        lvl, line_no = severity_to_sarif_level(f), max(1, f.start_line)
+        rules_by_id.setdefault(
+            f.rule_id,
+            {
                 "id": f.rule_id,
                 "name": f.category,
                 "shortDescription": {"text": f.category},
                 "fullDescription": {"text": f.message},
                 "helpUri": f"https://github.com/Kearskill/lexgraph-lah#{f.rule_id}",
-                "defaultConfiguration": {"level": level},
+                "defaultConfiguration": {"level": lvl},
                 "properties": {
                     "tags": ["legal-compliance", "malaysia", *f.statutory_node_ids[:4]],
                     "statutory_node_ids": f.statutory_node_ids,
                 },
-            }
-
-        fingerprints = compute_finding_fingerprints(f)
-        result_obj: dict[str, Any] = {
+            },
+        )
+        art_loc = {"uri": f.artifact_uri, "uriBaseId": "%SRCROOT%"}
+        res: dict[str, Any] = {
             "ruleId": f.rule_id,
-            "level": level,
+            "level": lvl,
             "message": {"text": f"[{f.clause_id}] {f.message}"},
             "locations": [
                 {
                     "physicalLocation": {
-                        "artifactLocation": {
-                            "uri": f.artifact_uri,
-                            "uriBaseId": "%SRCROOT%",
-                        },
-                        "region": {"startLine": max(1, f.start_line)},
+                        "artifactLocation": art_loc,
+                        "region": {"startLine": line_no},
                     },
                     "logicalLocations": [
                         {
@@ -166,7 +142,7 @@ def build_sarif_210_log(
                     ],
                 }
             ],
-            "partialFingerprints": fingerprints,
+            "partialFingerprints": compute_finding_fingerprints(f),
             "properties": {
                 "severity": f.severity.value,
                 "clause_id": f.clause_id,
@@ -178,25 +154,17 @@ def build_sarif_210_log(
             },
         }
         if f.recommended_redline:
-            result_obj["fixes"] = [
+            res["fixes"] = [
                 {
                     "description": {
-                        "text": (
-                            f"Apply Malaysian statutory safe-harbor redline for "
-                            f"{f.clause_id}: {f.recommended_redline[:240]}"
-                        )
+                        "text": f"Apply Malaysian statutory safe-harbor redline for {f.clause_id}: {f.recommended_redline[:240]}"
                     },
                     "artifactChanges": [
                         {
-                            "artifactLocation": {
-                                "uri": f.artifact_uri,
-                                "uriBaseId": "%SRCROOT%",
-                            },
+                            "artifactLocation": dict(art_loc),
                             "replacements": [
                                 {
-                                    "deletedRegion": {
-                                        "startLine": max(1, f.start_line)
-                                    },
+                                    "deletedRegion": {"startLine": line_no},
                                     "insertedContent": {"text": f.recommended_redline},
                                 }
                             ],
@@ -204,7 +172,7 @@ def build_sarif_210_log(
                     ],
                 }
             ]
-        results.append(result_obj)
+        results.append(res)
 
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",

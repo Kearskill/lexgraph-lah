@@ -14,6 +14,64 @@ DEFAULT_LEGAL_DISCLAIMER = (
     "before relying on these findings for formal regulatory or contractual decisions."
 )
 
+_Modality = Literal[
+    "OBLIGATION",
+    "PROHIBITION",
+    "PERMISSION",
+    "VOLUNTARY_GUIDELINE",
+    "PRE_COMMENCEMENT_ADVISORY",
+]
+_Op = Literal["<=", ">=", "==", "FORBIDDEN_CLAUSE"]
+_RevType = Literal["INS", "DEL", "MOVE_FROM", "MOVE_TO", "REPLACE"]
+_Fmt = Literal["docx", "pdf", "text", "xlsx"]
+_LangMode = Literal["ms", "bm", "en", "bilingual"]
+
+RedlineClassification = Literal[
+    "COMPLIANT_ACCEPT", "DEONTIC_REGRESSION", "COMMENT_CONFLICT", "NEUTRAL_EDIT"
+]
+PartyRole = Literal[
+    "DATA_USER_CONTROLLER",
+    "NCII_ENTITY",
+    "BNM_FINANCIAL_INSTITUTION",
+    "PUBLIC_SECTOR_AGENCY_ACT_864",
+]
+HITLDecision = Literal[
+    "ACCEPT_REDLINE", "MODIFY_REDLINE", "REJECT_FALSE_POSITIVE", "ESCALATE_TO_COUNSEL"
+]
+CounselDisposition = Literal[
+    "ACCEPT_COUNTERPARTY",
+    "COUNTER_PROPOSE_FALLBACK",
+    "REJECT_REVERT_BASELINE",
+    "ESCALATE_COMMENT_ONLY",
+]
+PlaybookTier = Literal["TIER_1_PREFERRED", "TIER_2_FALLBACK", "TIER_3_STATUTORY_FLOOR"]
+DealRoomDocRole = Literal[
+    "MSA",
+    "DPA",
+    "SLA_SCHEDULE",
+    "SUBPROCESSOR_FLOWDOWN",
+    "SOW_PRICING",
+    "AMENDMENT_SIDE_LETTER",
+    "CORPORATE_GUARANTEE",
+    "UNKNOWN",
+]
+DealRoomConflictType = Literal[
+    "PRECEDENCE_INVERSION",
+    "CROSS_CONTRACT_FLOWDOWN_GAP",
+    "DEFINED_TERM_DRIFT",
+    "SPLIT_CONSIDERATION_FISCAL_TRAP",
+    "TERRITORIAL_JURISDICTION_SPLIT",
+]
+DealRoomEdgeRelation = Literal[
+    "TAKES_PRECEDENCE_OVER",
+    "AMENDS_SUPERSEDES",
+    "GUARANTEES",
+    "FLOWS_DOWN_TO",
+    "SCHEDULES_CONSIDERATION_FOR",
+    "SHARES_DEFINITION_WITH",
+    "TERRITORIAL_CONFLICT_WITH",
+]
+
 
 class RiskSeverity(str, Enum):
     LOW = "LOW"
@@ -70,16 +128,7 @@ class HierarchyLevel(str, Enum):
 
 
 class AuthorityTier(int, Enum):
-    """
-    Malaysian 7-tier statutory & judicial authority hierarchy:
-      1. Federal Constitution (Perlembagaan Persekutuan)
-      2. Acts of Parliament (Laws of Malaysia / Akta) & State Enactments
-      3. Subsidiary Legislation (P.U. (A), P.U. (B))
-      4. Federal Court (Mahkamah Persekutuan)
-      5. Court of Appeal (Mahkamah Rayuan)
-      6. High Court (Mahkamah Tinggi Malaya & Sabah/Sarawak)
-      7. Subordinate Courts & Statutory Tribunals
-    """
+    """Malaysian 7-tier statutory & judicial authority hierarchy."""
 
     TIER_1_FEDERAL_CONSTITUTION = 1
     TIER_2_ACT_OF_PARLIAMENT = 2
@@ -109,138 +158,28 @@ class OutputPersona(str, Enum):
     RAKYAT = "RAKYAT"
 
 
-class SourceSpan(BaseModel):
-    """Immutable verbatim provenance span mapped to an original gazetted statute or judgment."""
+class DeonticModality(str, Enum):
+    OBLIGATION = "OBLIGATION"
+    PROHIBITION = "PROHIBITION"
+    PERMISSION = "PERMISSION"
+    VOLUNTARY_GUIDELINE = "VOLUNTARY_GUIDELINE"
+    PRE_COMMENCEMENT_ADVISORY = "PRE_COMMENCEMENT_ADVISORY"
 
-    model_config = ConfigDict(frozen=True)
 
-    span_id: str = Field(..., description="Unique provenance span identifier")
-    doc_id: str = Field(
-        default="",
-        description="Canonical source document identifier, e.g., act-709-en or mlj-2025-2-101",
-    )
-    source_uri: str = Field(
-        default="",
-        description="Canonical source URI (e.g., https://lom.agc.gov.my/ilims/...)",
-    )
-    act_number: str = Field(
-        default="",
-        description="Official Act/Gazette/Case identifier, e.g., Act 709, P.U. (A) 342/2024, [2025] 2 MLJ 101",
-    )
-    section_id: str = Field(
-        default="",
-        description="Canonical section/subsection/paragraph reference, e.g., SEC-9, SEKSYEN-9",
-    )
-    canonical_citation: str = Field(
-        default="",
-        description="Canonical Malaysian legal citation, e.g., Act 709 s. 9(1A) or [2025] 2 MLJ 101 (FC)",
-    )
-    language: str = Field(
-        default="en",
-        description="ISO/normalized statutory language ('ms', 'bm', or 'en')",
-    )
-    pdf_page: int = Field(
-        default=1, ge=1, description="1-based page number in gazette PDF"
-    )
-    start_char: int = Field(
-        default=0, ge=0, description="0-based inclusive character start offset"
-    )
-    end_char: int = Field(
-        default=1, ge=1, description="0-based exclusive character end offset"
-    )
-    char_offset_start: int = Field(
-        default=0, ge=0, description="0-based inclusive character start offset (alias)"
-    )
-    char_offset_end: int = Field(
-        default=1, ge=1, description="0-based exclusive character end offset (alias)"
-    )
-    content_sha256: str = Field(
-        default="",
-        description="SHA-256 cryptographic digest of the verified verbatim span text",
-    )
-    sha256_hash: str = Field(
-        default="",
-        description="SHA-256 cryptographic digest of the verified statutory span text (alias)",
-    )
-    text: str = Field(
-        default="",
-        description="Verbatim statutory span excerpt for side-by-side inspection",
-    )
+class DeonticOperator(str, Enum):
+    LTE = "<="
+    GTE = ">="
+    EQ = "=="
+    FORBIDDEN_CLAUSE = "FORBIDDEN_CLAUSE"
 
-    @model_validator(mode="before")
-    @classmethod
-    def _sync_provenance_fields(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        d = dict(data)
 
-        doc_id = d.get("doc_id") or d.get("act_number") or "MY-STATUTE"
-        act_number = d.get("act_number") or doc_id
-        d["doc_id"] = doc_id
-        d["act_number"] = act_number
-
-        section_id = d.get("section_id") or d.get("canonical_citation") or "SEC-1"
-        d["section_id"] = section_id
-
-        if not d.get("canonical_citation"):
-            d["canonical_citation"] = f"{act_number} {section_id}".strip()
-        if not d.get("source_uri"):
-            slug = (
-                re.sub(r"[^a-z0-9]+", "-", str(doc_id).lower()).strip("-") or "statute"
-            )
-            d["source_uri"] = f"https://lom.agc.gov.my/ilims/{slug}"
-
-        if "start_char" in d and "char_offset_start" not in d:
-            d["char_offset_start"] = d["start_char"]
-        elif "char_offset_start" in d and "start_char" not in d:
-            d["start_char"] = d["char_offset_start"]
-        else:
-            start_val = d.get("start_char", d.get("char_offset_start", 0))
-            d["start_char"] = start_val
-            d["char_offset_start"] = start_val
-
-        if "end_char" in d and "char_offset_end" not in d:
-            d["char_offset_end"] = d["end_char"]
-        elif "char_offset_end" in d and "end_char" not in d:
-            d["end_char"] = d["char_offset_end"]
-        else:
-            text_val = str(d.get("text", "")).strip()
-            default_end = max(
-                int(d["start_char"]) + 1, int(d["start_char"]) + len(text_val)
-            )
-            end_val = d.get("end_char", d.get("char_offset_end", default_end))
-            d["end_char"] = end_val
-            d["char_offset_end"] = end_val
-
-        digest = d.get("content_sha256") or d.get("sha256_hash") or ""
-        if not digest:
-            text_str = str(d.get("text", "")).strip()
-            basis = (
-                text_str
-                if text_str
-                else (
-                    f"{act_number}:{section_id}:{d.get('language', 'en')}:"
-                    f"{d.get('pdf_page', 1)}:{d['start_char']}:{d['end_char']}"
-                )
-            )
-            digest = hashlib.sha256(basis.encode("utf-8")).hexdigest()
-        d["content_sha256"] = digest
-        d["sha256_hash"] = digest
-        if not d.get("span_id"):
-            d["span_id"] = f"SPAN-{digest[:12]}"
-        return d
-
-    @model_validator(mode="after")
-    def _validate_offsets_and_hash(self) -> "SourceSpan":
-        if (
-            self.char_offset_end <= self.char_offset_start
-            or self.end_char <= self.start_char
-        ):
-            raise ValueError(
-                f"char_offset_end ({self.char_offset_end}) must be strictly greater than "
-                f"char_offset_start ({self.char_offset_start})"
-            )
-        return self
+class ContractEdgeType(str, Enum):
+    DEFINES_TERM = "DEFINES_TERM"
+    OVERRIDES_NOTWITHSTANDING = "OVERRIDES_NOTWITHSTANDING"
+    CROSS_REFERENCES = "CROSS_REFERENCES"
+    SUBJECT_TO = "SUBJECT_TO"
+    INCORPORATES_SCHEDULE = "INCORPORATES_SCHEDULE"
+    SURVIVES_TERMINATION = "SURVIVES_TERMINATION"
 
 
 class TelemetrySummary(BaseModel):
@@ -258,184 +197,241 @@ class TelemetrySummary(BaseModel):
     cache_hit: bool = False
 
 
-class DeonticModality(str, Enum):
-    OBLIGATION = "OBLIGATION"
-    PROHIBITION = "PROHIBITION"
-    PERMISSION = "PERMISSION"
-    VOLUNTARY_GUIDELINE = "VOLUNTARY_GUIDELINE"
-    PRE_COMMENCEMENT_ADVISORY = "PRE_COMMENCEMENT_ADVISORY"
+# --- Internal field mixins (zero JSON-schema drift) ---
+class _Disc(BaseModel):
+    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
-class DeonticOperator(str, Enum):
-    LTE = "<="
-    GTE = ">="
-    EQ = "=="
-    FORBIDDEN_CLAUSE = "FORBIDDEN_CLAUSE"
+class _Tel(BaseModel):
+    telemetry: TelemetrySummary
+
+
+class _TelDisc(_Tel, _Disc):
+    pass
+
+
+class _AsOf(BaseModel):
+    as_of_date: date
+
+
+class _AsOfOpt(BaseModel):
+    as_of_date: date | None = None
+
+
+class _Scope(BaseModel):
+    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
+
+
+class _ScopeReq(BaseModel):
+    territorial_scope: TerritorialScope
+
+
+class _DocId(BaseModel):
+    document_id: str
+
+
+class _Regimes(BaseModel):
+    regimes: list[str] = Field(default_factory=list)
+
+
+class _RegimesOpt(BaseModel):
+    regimes: list[str] | None = None
+
+
+class _Dates(BaseModel):
+    from_date: date
+    to_date: date
+
+
+class _ActRef(BaseModel):
+    act_name: str
+    act_number: str
+    section_code: str
+
+
+class _ProvRef(_ActRef):
+    provision_id: str
+
+
+class _Persona(BaseModel):
+    persona: OutputPersona = OutputPersona.PRACTITIONER
+
+
+class _SessOpt(BaseModel):
+    audit_session_id: str | None = None
+
+
+class _AttCore(_DocId, _AsOf, _Regimes):
+    input_doc_sha256: str
+    graph_state_hash: str
+    territorial_scope: str = TerritorialScope.ALL_MALAYSIA.value
+    is_verified_grounded: bool = True
+    retry_count: int = 0
+    estimated_cost_usd: float = 0.0
+    estimated_cost_myr: float = 0.0
+    total_tokens: int = 0
+    model_used: str | None = None
+    trace_id: str | None = None
+    citation_span_ids: list[str] = Field(default_factory=list)
+    signature_b64: str = ""
+    signing_key_id: str = ""
+    signature_algorithm: str = "Ed25519"
+
+
+class _DRPacketBase(BaseModel):
+    packet_id: str
+    tenant_id: str
+    audit_session_id: str
+    as_of_date: date
+    document_count: int
+    conflict_count: int
+    overall_risk: RiskSeverity
+    is_coherent: bool
+    round_number: int = Field(default=1, ge=1)
+    previous_packet_id: str | None = None
+    updated_at: str
+
+
+class SourceSpan(BaseModel):
+    """Immutable verbatim provenance span mapped to an original gazetted statute or judgment."""
+
+    model_config = ConfigDict(frozen=True)
+    span_id: str
+    doc_id: str = ""
+    source_uri: str = ""
+    act_number: str = ""
+    section_id: str = ""
+    canonical_citation: str = ""
+    language: str = "en"
+    pdf_page: int = Field(default=1, ge=1)
+    start_char: int = Field(default=0, ge=0)
+    end_char: int = Field(default=1, ge=1)
+    char_offset_start: int = Field(default=0, ge=0)
+    char_offset_end: int = Field(default=1, ge=1)
+    content_sha256: str = ""
+    sha256_hash: str = ""
+    text: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sync_provenance_fields(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        d = dict(data)
+        d["doc_id"] = doc_id = d.get("doc_id") or d.get("act_number") or "MY-STATUTE"
+        d["act_number"] = act_no = d.get("act_number") or doc_id
+        d["section_id"] = sec_id = (
+            d.get("section_id") or d.get("canonical_citation") or "SEC-1"
+        )
+        d.setdefault("canonical_citation", f"{act_no} {sec_id}".strip())
+        if not d.get("canonical_citation"):
+            d["canonical_citation"] = f"{act_no} {sec_id}".strip()
+        if not d.get("source_uri"):
+            slug = (
+                re.sub(r"[^a-z0-9]+", "-", str(doc_id).lower()).strip("-") or "statute"
+            )
+            d["source_uri"] = f"https://lom.agc.gov.my/ilims/{slug}"
+        sv = (
+            d["start_char"]
+            if "start_char" in d and "char_offset_start" not in d
+            else (
+                d["char_offset_start"]
+                if "char_offset_start" in d and "start_char" not in d
+                else d.get("start_char", d.get("char_offset_start", 0))
+            )
+        )
+        d["start_char"] = d["char_offset_start"] = sv
+        txt = str(d.get("text", "")).strip()
+        def_end = max(int(sv) + 1, int(sv) + len(txt))
+        ev = (
+            d["end_char"]
+            if "end_char" in d and "char_offset_end" not in d
+            else (
+                d["char_offset_end"]
+                if "char_offset_end" in d and "end_char" not in d
+                else d.get("end_char", d.get("char_offset_end", def_end))
+            )
+        )
+        d["end_char"] = d["char_offset_end"] = ev
+        dig = d.get("content_sha256") or d.get("sha256_hash") or ""
+        if not dig:
+            basis = txt or (
+                f"{act_no}:{sec_id}:{d.get('language', 'en')}:{d.get('pdf_page', 1)}:{sv}:{ev}"
+            )
+            dig = hashlib.sha256(basis.encode("utf-8")).hexdigest()
+        d["content_sha256"] = d["sha256_hash"] = dig
+        if not d.get("span_id"):
+            d["span_id"] = f"SPAN-{dig[:12]}"
+        return d
+
+    @model_validator(mode="after")
+    def _validate_offsets_and_hash(self) -> "SourceSpan":
+        if (
+            self.char_offset_end <= self.char_offset_start
+            or self.end_char <= self.start_char
+        ):
+            raise ValueError(
+                f"char_offset_end ({self.char_offset_end}) must be strictly greater than "
+                f"char_offset_start ({self.char_offset_start})"
+            )
+        return self
 
 
 class DeonticConstraint(BaseModel):
     """Structured statutory deontic constraint attached to a statute or P.U. gazette node."""
 
-    constraint_id: str = Field(default="", description="Unique constraint identifier")
-    regime_id: str = Field(
-        default="ACT_709",
-        description="Canonical regime code, e.g., ACT_709, ACT_854, BNM_RMIT",
-    )
-    modality: Literal[
-        "OBLIGATION",
-        "PROHIBITION",
-        "PERMISSION",
-        "VOLUNTARY_GUIDELINE",
-        "PRE_COMMENCEMENT_ADVISORY",
-    ] = Field(default="OBLIGATION")
-    metric_key: str = Field(
-        ...,
-        description=(
-            "Normalized metric key, e.g., incident_notice_max_hours, "
-            "full_report_max_days, cross_border_transfer_condition, "
-            "processor_direct_liability, regulator_audit_access"
-        ),
-    )
-    operator: Literal["<=", ">=", "==", "FORBIDDEN_CLAUSE"] = Field(default="<=")
-    threshold_value: float | str | bool = Field(
-        ..., description="Numeric bound, boolean mandate, or forbidden clause pattern"
-    )
-    unit: str = Field(default="", description="Optional unit such as 'hours' or 'days'")
+    constraint_id: str = ""
+    regime_id: str = "ACT_709"
+    modality: _Modality = "OBLIGATION"
+    metric_key: str
+    operator: _Op = "<="
+    threshold_value: float | str | bool
+    unit: str = ""
     territorial_scope: list[TerritorialScope] = Field(
         default_factory=lambda: [TerritorialScope.ALL_MALAYSIA]
     )
-    recipient: str | None = Field(
-        default=None,
-        description="Recipient authority or party for notice duties, e.g., PDPA_COMMISSIONER, AFFECTED_DATA_SUBJECT, NACSA, BNM_SUPERVISOR, MCMC",
-    )
-    notice_stage: str | None = Field(
-        default=None,
-        description="Notice stage discriminator, e.g., INITIAL_NOTICE, FULL_REPORT, DATA_SUBJECT_NOTICE, HARMFUL_CONTENT_REPORT",
-    )
-    description: str = Field(default="")
+    recipient: str | None = None
+    notice_stage: str | None = None
+    description: str = ""
 
 
-class StatutoryNode(BaseModel):
-    node_id: str = Field(
-        ..., description="Unique versioned node ID, e.g., PDPA-2010-SEC-5-V1"
-    )
-    act_name: str = Field(
-        ...,
-        description="Canonical statute or case title, e.g., Personal Data Protection Act 2010",
-    )
-    section_code: str = Field(
-        ..., description="Normalized section or case identifier, e.g., SEC-5"
-    )
-    version: int = Field(
-        default=1, ge=1, description="Sequential legislative version number"
-    )
-    text: str = Field(
-        ..., description="Verbatim statutory provision or judicial extract text"
-    )
-    valid_from: date = Field(..., description="Effective start date (inclusive)")
-    valid_to: date | None = Field(
-        default=None,
-        description="Effective end date (exclusive), None if currently in force",
-    )
-    status: StatutoryStatus = Field(default=StatutoryStatus.ACTIVE)
-    is_in_force: bool = Field(
-        default=True,
-        description="True when provision/authority is currently in force",
-    )
-    amendment_act_ref: str | None = Field(
-        default=None,
-        description="Amending Act / Akta Pindaan reference, e.g., Act A1727",
-    )
-    content_hash: str = Field(
-        default="",
-        description="SHA-256 hash of text for deduplication & semantic caching",
-    )
-    act_number: str = Field(
-        default="Act 709",
-        description="Malaysian Act number, Ordinance Cap., Constitution, P.U. Gazette ref, or Case Citation",
-    )
-    hierarchy_level: HierarchyLevel = Field(
-        default=HierarchyLevel.SECTION,
-        description="Structural hierarchy level (Act -> Part -> Chapter -> Section -> Subsection -> Proviso/Illustration / Case)",
-    )
-    parent_node_id: str | None = Field(
-        default=None, description="Immediate structural parent node ID"
-    )
-    part_code: str | None = Field(
-        default=None, description="Part / Bahagian identifier, e.g., PART-II"
-    )
-    chapter_code: str | None = Field(
-        default=None, description="Chapter / Bab identifier, e.g., CHAPTER-I"
-    )
-    subsection_code: str | None = Field(
-        default=None, description="Subsection identifier, e.g., (1A)"
-    )
-    language: str = Field(
-        default="en", description="Provision language: 'ms', 'bm', or 'en'"
-    )
-    authoritative_language: bool = Field(
-        default=True,
-        description="True when this node is the authoritative statutory text",
-    )
-    translation_node_id: str | None = Field(
-        default=None,
-        description="Paired translation node ID linked via BM_EN_EQUIVALENT / HAS_TRANSLATION",
-    )
-    effective_from: date | None = Field(
-        default=None, description="Point-in-time inclusive effective_from date"
-    )
-    effective_to: date | None = Field(
-        default=None,
-        description="Point-in-time inclusive effective_to date (day before amendment takes effect)",
-    )
-    gazette_ref: str | None = Field(
-        default=None,
-        description="Federal Gazette reference, e.g., P.U. (A) 342/2024, P.U. (B) 512/2024",
-    )
-    gazette_date: date | None = Field(
-        default=None,
-        description="Official Federal Gazette publication date",
-    )
-    carve_out_metadata: dict[str, Any] | None = Field(
-        default=None,
-        description="Optional statutory exemption/carve-out metadata",
-    )
-    authority_tier: AuthorityTier = Field(
-        default=AuthorityTier.TIER_2_ACT_OF_PARLIAMENT,
-        description="Malaysian 7-tier statutory & judicial authority rank (1=Federal Constitution .. 7=Subordinate Court)",
-    )
+class StatutoryNode(_ActRef):
+    node_id: str
+    version: int = Field(default=1, ge=1)
+    text: str
+    valid_from: date
+    valid_to: date | None = None
+    status: StatutoryStatus = StatutoryStatus.ACTIVE
+    is_in_force: bool = True
+    amendment_act_ref: str | None = None
+    content_hash: str = ""
+    act_number: str = "Act 709"
+    hierarchy_level: HierarchyLevel = HierarchyLevel.SECTION
+    parent_node_id: str | None = None
+    part_code: str | None = None
+    chapter_code: str | None = None
+    subsection_code: str | None = None
+    language: str = "en"
+    authoritative_language: bool = True
+    translation_node_id: str | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    gazette_ref: str | None = None
+    gazette_date: date | None = None
+    carve_out_metadata: dict[str, Any] | None = None
+    authority_tier: AuthorityTier = AuthorityTier.TIER_2_ACT_OF_PARLIAMENT
     territorial_scope: list[TerritorialScope] = Field(
-        default_factory=lambda: [TerritorialScope.ALL_MALAYSIA],
-        description="Jurisdictions where this provision applies",
+        default_factory=lambda: [TerritorialScope.ALL_MALAYSIA]
     )
-    court_name: str | None = Field(
-        default=None,
-        description="Court name for judicial nodes (e.g., Federal Court (Mahkamah Persekutuan))",
-    )
-    case_citation: str | None = Field(
-        default=None,
-        description="Malaysian law report citation for judicial nodes (e.g., [2025] 2 MLJ 101 (FC))",
-    )
-    is_overruled: bool = Field(
-        default=False,
-        description="True when this judicial precedent has been overruled by a higher/later court",
-    )
-    source_spans: list[SourceSpan] = Field(
-        default_factory=list,
-        description="Strict SourceSpan provenance records backing this node",
-    )
-    regime_code: str = Field(
-        default="ACT_709",
-        description="Canonical regulatory regime code (e.g., ACT_709, ACT_854, BNM_RMIT)",
-    )
-    deontic_constraints: list[DeonticConstraint] = Field(
-        default_factory=list,
-        description="Structured deontic obligations, prohibitions, and permissions encoded by this provision",
-    )
+    court_name: str | None = None
+    case_citation: str | None = None
+    is_overruled: bool = False
+    source_spans: list[SourceSpan] = Field(default_factory=list)
+    regime_code: str = "ACT_709"
+    deontic_constraints: list[DeonticConstraint] = Field(default_factory=list)
 
     @property
     def normalized_language(self) -> Literal["ms", "en"]:
-        """Normalizes 'bm' / 'ms' to 'ms' and 'en' to 'en'."""
         return "ms" if self.language.lower() in {"bm", "ms"} else "en"
 
     @model_validator(mode="before")
@@ -449,13 +445,10 @@ class StatutoryNode(BaseModel):
         if not d.get("effective_from") and d.get("valid_from"):
             d["effective_from"] = d["valid_from"]
         if d.get("valid_to") is None and d.get("effective_to") is not None:
-            eff_to = d["effective_to"]
-            if isinstance(eff_to, str):
-                eff_to = date.fromisoformat(eff_to)
+            et = d["effective_to"]
+            et = date.fromisoformat(et) if isinstance(et, str) else et
             d["valid_to"] = (
-                None
-                if eff_to >= date.max - timedelta(days=1)
-                else eff_to + timedelta(days=1)
+                None if et >= date.max - timedelta(days=1) else et + timedelta(days=1)
             )
         if not d.get("amendment_act_ref") and d.get("gazette_ref"):
             d["amendment_act_ref"] = d["gazette_ref"]
@@ -465,60 +458,41 @@ class StatutoryNode(BaseModel):
 
     @model_validator(mode="after")
     def _populate_hash_and_validate_window(self) -> "StatutoryNode":
-        if self.effective_from is None:
-            self.effective_from = self.valid_from
+        self.effective_from = self.effective_from or self.valid_from
         if self.effective_to is None and self.valid_to is not None:
-            candidate_eff_to = self.valid_to - timedelta(days=1)
-            self.effective_to = (
-                candidate_eff_to
-                if candidate_eff_to >= self.effective_from
-                else self.valid_to
-            )
+            cand = self.valid_to - timedelta(days=1)
+            self.effective_to = cand if cand >= self.effective_from else self.valid_to
         elif self.valid_to is None and self.effective_to is not None:
             self.valid_to = (
                 None
                 if self.effective_to >= date.max - timedelta(days=1)
                 else self.effective_to + timedelta(days=1)
             )
-
         if self.valid_to is not None and self.valid_to <= self.valid_from:
             raise ValueError(
                 f"valid_to ({self.valid_to}) must be strictly after valid_from ({self.valid_from})"
             )
-        if self.status in {
-            StatutoryStatus.AMENDED,
-            StatutoryStatus.REPEALED,
-            StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
-            StatutoryStatus.PASSED_PENDING_COMMENCEMENT,
-        }:
+        if self.status != StatutoryStatus.ACTIVE:
             self.is_in_force = False
-        if not self.amendment_act_ref and self.gazette_ref:
-            self.amendment_act_ref = self.gazette_ref
-        if not self.gazette_ref and self.amendment_act_ref:
-            self.gazette_ref = self.amendment_act_ref
-
+        self.amendment_act_ref = self.amendment_act_ref or self.gazette_ref
+        self.gazette_ref = self.gazette_ref or self.amendment_act_ref
         if not self.content_hash:
             self.content_hash = hashlib.sha256(
                 self.text.strip().encode("utf-8")
             ).hexdigest()
         if not self.source_spans:
-            clean_text = self.text.strip()
-            citation = (
-                self.case_citation or f"{self.act_number} {self.section_code}".strip()
-            )
+            ln = max(1, len(self.text.strip()))
             self.source_spans = [
                 SourceSpan(
                     span_id=f"SPAN-{self.node_id}",
                     doc_id=self.act_number,
                     act_number=self.act_number,
                     section_id=self.section_code,
-                    canonical_citation=citation,
+                    canonical_citation=self.case_citation
+                    or f"{self.act_number} {self.section_code}".strip(),
                     language=self.language,
-                    pdf_page=1,
-                    start_char=0,
-                    end_char=max(1, len(clean_text)),
-                    char_offset_start=0,
-                    char_offset_end=max(1, len(clean_text)),
+                    end_char=ln,
+                    char_offset_end=ln,
                     content_sha256=self.content_hash,
                     sha256_hash=self.content_hash,
                     text=self.text,
@@ -527,40 +501,35 @@ class StatutoryNode(BaseModel):
         return self
 
     def is_active_on(self, as_of_date: date) -> bool:
-        """Deterministic point-in-time validity check (eff_from <= as_of_date, inclusive effective_to, exclusive valid_to)."""
-        eff_from = self.effective_from or self.valid_from
-        if as_of_date < eff_from:
+        if as_of_date < (self.effective_from or self.valid_from):
             return False
         if self.effective_to is not None and as_of_date > self.effective_to:
             return False
         return self.valid_to is None or as_of_date < self.valid_to
 
     def is_gazetted_pending_on(self, as_of_date: date) -> bool:
-        """True when provision is gazetted/passed pending commencement and as_of_date precedes commencement."""
-        if self.status not in {
-            StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
-            StatutoryStatus.PASSED_PENDING_COMMENCEMENT,
-        }:
-            return False
-        if self.gazette_date is None:
-            return False
-        eff_from = self.effective_from or self.valid_from
-        return self.gazette_date <= as_of_date < eff_from
+        return (
+            self.status
+            in {
+                StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
+                StatutoryStatus.PASSED_PENDING_COMMENCEMENT,
+            }
+            and self.gazette_date is not None
+            and self.gazette_date
+            <= as_of_date
+            < (self.effective_from or self.valid_from)
+        )
 
 
 TemporalProvisionNode = StatutoryNode
 
 
 class StatutoryEdge(BaseModel):
-    source_id: str = Field(..., description="Origin StatutoryNode ID")
-    target_id: str = Field(..., description="Destination StatutoryNode ID")
+    source_id: str
+    target_id: str
     edge_type: TemporalEdgeType
-    effective_date: date = Field(
-        ..., description="Date on which this relationship took legal effect"
-    )
-    gazette_ref: str | None = Field(
-        default=None, description="Optional P.U. (A)/(B) or Amending Act citation"
-    )
+    effective_date: date
+    gazette_ref: str | None = None
 
 
 class ScoredSourceSpan(BaseModel):
@@ -595,12 +564,7 @@ class BilingualDivergenceIssue(BaseModel):
     rakyat_note: str
 
 
-class BilingualDivergenceReport(BaseModel):
-    provision_id: str
-    act_name: str
-    act_number: str
-    section_code: str
-    as_of_date: date
+class BilingualDivergenceReport(_ProvRef, _AsOf, _TelDisc):
     authoritative_language: Literal["ms", "en"]
     authoritative_node_id: str
     act_388_authority_basis: str
@@ -615,13 +579,10 @@ class BilingualDivergenceReport(BaseModel):
     issues: list[BilingualDivergenceIssue] = Field(default_factory=list)
     summary_practitioner: str
     summary_rakyat: str
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
-class BilingualDivergenceRequest(BaseModel):
+class BilingualDivergenceRequest(_AsOfOpt):
     node_id: str | None = None
-    as_of_date: date | None = None
     en_text: str | None = None
     bm_text: str | None = None
     authoritative_language: Literal["ms", "bm", "en"] | None = None
@@ -630,10 +591,7 @@ class BilingualDivergenceRequest(BaseModel):
     section_code: str = ""
 
 
-class BilingualClausePair(BaseModel):
-    section_code: str
-    act_name: str
-    act_number: str
+class BilingualClausePair(_ActRef):
     en_node: StatutoryNode | None = None
     bm_node: StatutoryNode | None = None
     authoritative_node_id: str
@@ -642,11 +600,10 @@ class BilingualClausePair(BaseModel):
     divergence_report: BilingualDivergenceReport | None = None
 
 
-class RetrievalSearchResponse(BaseModel):
+class RetrievalSearchResponse(_AsOf):
     query: str
     normalized_query: str
     detected_language: str
-    as_of_date: date
     territorial_scope: str | None = None
     abstention_threshold: float
     is_abstained: bool
@@ -683,7 +640,7 @@ class PDPAGapItem(BaseModel):
     rule_id: str
     principle_name: str
     section_ref: str
-    status: str = Field(..., description="COMPLIANT | NON_COMPLIANT | PARTIAL_GAP")
+    status: str
     severity: RiskSeverity
     exact_quote: str
     gap_description: str
@@ -696,12 +653,9 @@ class PDPAGapItem(BaseModel):
     rakyat_guidance: RakyatGuidance
 
 
-class RegimeConstraintCandidate(BaseModel):
+class RegimeConstraintCandidate(_ActRef):
     regime_id: str
     node_id: str
-    act_name: str
-    act_number: str
-    section_code: str
     gazette_ref: str | None = None
     authority_tier: AuthorityTier = AuthorityTier.TIER_2_ACT_OF_PARLIAMENT
     constraint: DeonticConstraint
@@ -720,14 +674,8 @@ class InterRegimeConflictDelta(BaseModel):
 
 class ResolvedMetricBound(BaseModel):
     metric_key: str
-    modality: Literal[
-        "OBLIGATION",
-        "PROHIBITION",
-        "PERMISSION",
-        "VOLUNTARY_GUIDELINE",
-        "PRE_COMMENCEMENT_ADVISORY",
-    ]
-    operator: Literal["<=", ">=", "==", "FORBIDDEN_CLAUSE"]
+    modality: _Modality
+    operator: _Op
     strictest_value: float | str | bool
     unit: str = ""
     dominating_regime: str
@@ -745,15 +693,13 @@ class RecipientNoticeObligation(BaseModel):
     node_id: str
     citation: str
     metric_key: str
-    operator: Literal["<=", ">=", "==", "FORBIDDEN_CLAUSE"] = "<="
+    operator: _Op = "<="
     threshold_value: float | str | bool
     unit: str = ""
     description: str = ""
 
 
-class CompositeDeonticEnvelope(BaseModel):
-    as_of_date: date
-    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
+class CompositeDeonticEnvelope(_AsOf, _Scope):
     regimes_evaluated: list[str] = Field(default_factory=list)
     active_node_ids: list[str] = Field(default_factory=list)
     pending_commencement_node_ids: list[str] = Field(default_factory=list)
@@ -766,15 +712,6 @@ class CompositeDeonticEnvelope(BaseModel):
     )
     inter_regime_conflicts: list[InterRegimeConflictDelta] = Field(default_factory=list)
     envelope_hash: str = ""
-
-
-class ContractEdgeType(str, Enum):
-    DEFINES_TERM = "DEFINES_TERM"
-    OVERRIDES_NOTWITHSTANDING = "OVERRIDES_NOTWITHSTANDING"
-    CROSS_REFERENCES = "CROSS_REFERENCES"
-    SUBJECT_TO = "SUBJECT_TO"
-    INCORPORATES_SCHEDULE = "INCORPORATES_SCHEDULE"
-    SURVIVES_TERMINATION = "SURVIVES_TERMINATION"
 
 
 class ContractClauseNode(BaseModel):
@@ -824,8 +761,7 @@ class ShadowOverrideTrap(BaseModel):
     severity: RiskSeverity = RiskSeverity.CRITICAL
 
 
-class ContractASTGraph(BaseModel):
-    document_id: str
+class ContractASTGraph(_DocId):
     source_format: Literal["text", "docx", "pdf", "xlsx"] = "text"
     scrubbed_text: str
     raw_sha256: str = ""
@@ -858,7 +794,7 @@ class DocumentSecurityFinding(BaseModel):
         "FORMULA_INJECTION",
     ]
     severity: RiskSeverity
-    source_format: Literal["docx", "pdf", "text", "xlsx"]
+    source_format: _Fmt
     location: str
     excerpt: str
     rationale: str
@@ -868,9 +804,8 @@ class DocumentSecurityFinding(BaseModel):
 SecurityFinding = DocumentSecurityFinding
 
 
-class DocumentSecurityReport(BaseModel):
-    document_id: str
-    source_format: Literal["docx", "pdf", "text", "xlsx"]
+class DocumentSecurityReport(_DocId, _Tel):
+    source_format: _Fmt
     passed: bool
     risk_level: RiskSeverity = RiskSeverity.LOW
     blocked_injection_count: int = 0
@@ -878,116 +813,36 @@ class DocumentSecurityReport(BaseModel):
     findings: list[DocumentSecurityFinding] = Field(default_factory=list)
     sanitized_text: str
     pii_scrub_applied: bool = True
-    telemetry: TelemetrySummary
 
 
-class ComplianceAttestationManifest(BaseModel):
+class ComplianceAttestationManifest(_AttCore):
     manifest_id: str = ""
-    document_id: str
-    input_doc_sha256: str
-    graph_state_hash: str
-    as_of_date: date
-    regimes: list[str] = Field(default_factory=list)
-    territorial_scope: str = TerritorialScope.ALL_MALAYSIA.value
-    is_verified_grounded: bool = True
-    retry_count: int = 0
-    estimated_cost_usd: float = 0.0
-    estimated_cost_myr: float = 0.0
-    total_tokens: int = 0
-    model_used: str | None = None
-    trace_id: str | None = None
-    citation_span_ids: list[str] = Field(default_factory=list)
     manifest_sha256: str = ""
     prev_chain_hash: str = ""
     chain_hash: str = ""
-    signature_b64: str = ""
-    signing_key_id: str = ""
-    signature_algorithm: str = "Ed25519"
 
 
 class ClauseAudit(BaseModel):
-    clause_id: str = Field(..., description="Section identifier, e.g., SEC-1.1")
-    category: str = Field(
-        ..., description="E.g., Indemnification, IP Ownership, Liability, Termination"
-    )
-    exact_quote: str = Field(
-        ...,
-        description="MUST be an exact, character-for-character verbatim substring from the source text.",
-    )
+    clause_id: str
+    category: str
+    exact_quote: str
     severity: RiskSeverity
-    rationale: str = Field(
-        ..., description="Concise explanation of the legal/financial exposure."
-    )
-    recommended_redline: str = Field(
-        ..., description="Suggested safer replacement clause wording."
-    )
-    violated_statute_ids: list[str] = Field(
-        default_factory=list,
-        description="IDs of point-in-time StatutoryNodes violated or implicated by this clause.",
-    )
-    source_span_ids: list[str] = Field(
-        default_factory=list,
-        description="Verified SourceSpan IDs supporting this finding.",
-    )
-    overriding_clause_id: str | None = Field(
-        default=None,
-        description="Clause ID of any overriding 'Notwithstanding' / 'Walau apa pun' shadow trap.",
-    )
-    overriding_clause_quote: str | None = Field(
-        default=None,
-        description="Verbatim quote from the overriding shadow clause if applicable.",
-    )
-    addresses_shadow_override: bool = Field(
-        default=False,
-        description="True when recommended_redline explicitly neutralizes linked OVERRIDES_NOTWITHSTANDING traps.",
-    )
-    proposed_notice_hours: float | None = Field(
-        default=None,
-        description="Post-redline incident notice SLA in hours extracted for counterfactual verification.",
-    )
-    proposed_report_days: float | None = Field(
-        default=None,
-        description="Post-redline full regulatory report SLA in days extracted for counterfactual verification.",
-    )
-    satisfies_deontic_envelope: bool = Field(
-        default=True,
-        description="True when counterfactual redline simulation satisfies the strictest composite deontic envelope.",
-    )
-    deontic_modality: (
-        Literal[
-            "OBLIGATION",
-            "PROHIBITION",
-            "PERMISSION",
-            "VOLUNTARY_GUIDELINE",
-            "PRE_COMMENCEMENT_ADVISORY",
-        ]
-        | None
-    ) = Field(
-        default=None,
-        description="Optional deontic modality discriminating mandatory statutory duties vs voluntary guidelines or pre-commencement advisories.",
-    )
-    is_voluntary_guideline: bool = Field(
-        default=False,
-        description="True when finding arises from a voluntary governance guideline (e.g. MOSTI AIGE) rather than mandatory statute.",
-    )
-    is_pre_commencement_advisory: bool = Field(
-        default=False,
-        description="True when finding arises from a gazetted statute pending Ministerial commencement (e.g. Act 882).",
-    )
-    playbook_rule_id: str | None = Field(
-        default=None,
-        description="Active tenant PrecedentPlaybookRule ID applied during deterministic audit.",
-    )
-    playbook_tier_applied: (
-        Literal["TIER_1_PREFERRED", "TIER_2_FALLBACK", "TIER_3_STATUTORY_FLOOR"] | None
-    ) = Field(
-        default=None,
-        description="Negotiation playbook tier applied to recommended_redline.",
-    )
-    concession_headroom: dict[str, Any] | None = Field(
-        default=None,
-        description="Optional numeric concession margin vs statutory floor for UI/Word Add-in badges.",
-    )
+    rationale: str
+    recommended_redline: str
+    violated_statute_ids: list[str] = Field(default_factory=list)
+    source_span_ids: list[str] = Field(default_factory=list)
+    overriding_clause_id: str | None = None
+    overriding_clause_quote: str | None = None
+    addresses_shadow_override: bool = False
+    proposed_notice_hours: float | None = None
+    proposed_report_days: float | None = None
+    satisfies_deontic_envelope: bool = True
+    deontic_modality: _Modality | None = None
+    is_voluntary_guideline: bool = False
+    is_pre_commencement_advisory: bool = False
+    playbook_rule_id: str | None = None
+    playbook_tier_applied: PlaybookTier | None = None
+    concession_headroom: dict[str, Any] | None = None
 
 
 class ClauseExtractionList(BaseModel):
@@ -997,33 +852,23 @@ class ClauseExtractionList(BaseModel):
 class HorizonBreakpoint(BaseModel):
     """Exact statutory cutover date where a compliant clause flips into breach."""
 
-    effective_date: date = Field(..., description="Exact commencement or cutover date")
-    regime: str = Field(..., description="Triggering statutory regime code")
-    clause_id: str = Field(..., description="Contract clause transitioning into breach")
-    clause_excerpt: str = Field(
-        default="", description="Verbatim PII-scrubbed excerpt of affected clause"
-    )
-    severity: RiskSeverity = Field(default=RiskSeverity.HIGH)
-    category: str = Field(..., description="Compliance breach category triggered")
-    statutory_trigger_ids: list[str] = Field(
-        default_factory=list, description="Exact statutory node IDs active on cutover"
-    )
-    statutory_trigger_citations: list[str] = Field(
-        default_factory=list, description="Gazette / section references for triggers"
-    )
-    explanation: str = Field(
-        ..., description="Deterministic statutory explanation of the mid-term flip"
-    )
+    effective_date: date
+    regime: str
+    clause_id: str
+    clause_excerpt: str = ""
+    severity: RiskSeverity = RiskSeverity.HIGH
+    category: str
+    statutory_trigger_ids: list[str] = Field(default_factory=list)
+    statutory_trigger_citations: list[str] = Field(default_factory=list)
+    explanation: str
 
 
-class HorizonSweepResult(BaseModel):
+class HorizonSweepResult(_DocId, _Scope):
     """Stateless multi-year contract horizon sweep over discrete statutory cutovers."""
 
-    document_id: str
     start_date: date
     end_date: date
     regimes_evaluated: list[str] = Field(default_factory=list)
-    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
     evaluated_cutover_dates: list[date] = Field(default_factory=list)
     breakpoints: list[HorizonBreakpoint] = Field(default_factory=list)
     is_horizon_clean: bool = True
@@ -1031,17 +876,13 @@ class HorizonSweepResult(BaseModel):
     token_count: int = 0
 
 
-class ContractAuditResponse(BaseModel):
-    document_id: str
+class ContractAuditResponse(_DocId, _Persona, _Scope, _SessOpt, _TelDisc):
     reference_date: date | None = None
     overall_risk: RiskSeverity
     findings: list[ClauseAudit]
     active_statutes: list[StatutoryNode] = Field(default_factory=list)
-    telemetry: TelemetrySummary
     is_abstained: bool = False
     abstention_reason: str | None = None
-    persona: OutputPersona = OutputPersona.PRACTITIONER
-    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
     regimes: list[str] = Field(default_factory=lambda: ["ACT_709"])
     language: str = "bilingual"
     executive_summary: str = ""
@@ -1057,81 +898,29 @@ class ContractAuditResponse(BaseModel):
     attestation_manifest: ComplianceAttestationManifest | None = None
     security_findings: list[DocumentSecurityFinding] = Field(default_factory=list)
     security_report: DocumentSecurityReport | None = None
-    audit_session_id: str | None = None
     horizon_sweep: HorizonSweepResult | None = None
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
-class ComplianceCheckRequest(BaseModel):
-    document_id: str = Field(
-        ..., min_length=1, description="Contract or policy identifier"
-    )
-    raw_text: str = Field(..., min_length=1, description="Full contract text to audit")
-    reference_date: date | None = Field(
-        default=None,
-        description="Point-in-time audit date (YYYY-MM-DD); defaults to today if omitted.",
-    )
-    as_of_date: date | None = Field(
-        default=None,
-        description="Optional alias for reference_date (YYYY-MM-DD).",
-    )
-    act_filter: str | None = Field(
-        default=None,
-        description="Optional canonical statute name filter, e.g., Personal Data Protection Act 2010",
-    )
-    regimes: list[str] | None = Field(
-        default=None,
-        description="Optional multi-regime selection e.g. ['ACT_709', 'ACT_854', 'BNM_RMIT']",
-    )
-    territorial_scope: TerritorialScope | None = Field(
-        default=None,
-        description="Optional Malaysian territorial jurisdiction filter",
-    )
-    persona: OutputPersona = Field(
-        default=OutputPersona.PRACTITIONER,
-        description="Output mode: PRACTITIONER (IRAC) or RAKYAT (plain-language + gov.my steps)",
-    )
-    language: Literal["bm", "ms", "en", "bilingual"] = Field(
-        default="bilingual",
-        description="Preferred output narrative language ('bm', 'ms', 'en', or 'bilingual')",
-    )
-    abstention_threshold: float | None = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        description="Optional override for deterministic relevance abstention threshold (default 0.78)",
-    )
-    audit_session_id: str | None = Field(
-        default=None,
-        description="Optional client-supplied audit session ID for cross-worker PII vault re-hydration.",
-    )
-    cache_bypass: bool = Field(
-        default=False,
-        description="When true, bypasses the deterministic Clause-AST verdict cache.",
-    )
-    contract_end_date: date | None = Field(
-        default=None,
-        description="Optional contract expiry date (YYYY-MM-DD) enabling opt-in stateless mid-term horizon sweep.",
-    )
+class ComplianceCheckRequest(_AsOfOpt, _RegimesOpt, _Persona, _SessOpt):
+    document_id: str = Field(..., min_length=1)
+    raw_text: str = Field(..., min_length=1)
+    reference_date: date | None = None
+    act_filter: str | None = None
+    territorial_scope: TerritorialScope | None = None
+    language: Literal["bm", "ms", "en", "bilingual"] = "bilingual"
+    abstention_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    cache_bypass: bool = False
+    contract_end_date: date | None = None
 
 
-class PDPAComplianceScanRequest(BaseModel):
+class PDPAComplianceScanRequest(_AsOfOpt, _Scope, _Persona):
     document_id: str = Field(default="PDPA-SCAN-001", min_length=1)
     raw_text: str = Field(..., min_length=1)
-    as_of_date: date | None = Field(
-        default=None,
-        description="Point-in-time legislation date (YYYY-MM-DD); defaults to today.",
-    )
-    territorial_scope: TerritorialScope = Field(default=TerritorialScope.ALL_MALAYSIA)
-    persona: OutputPersona = Field(default=OutputPersona.PRACTITIONER)
     abstention_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
-    rule_pack: str = Field(default="ACT_709_PDPA")
+    rule_pack: str = "ACT_709_PDPA"
 
 
-class PDPAComplianceScanResponse(BaseModel):
-    document_id: str
-    as_of_date: date
-    territorial_scope: TerritorialScope
+class PDPAComplianceScanResponse(_DocId, _AsOf, _ScopeReq, _TelDisc):
     persona: OutputPersona
     is_abstained: bool = False
     abstention_reason: str | None = None
@@ -1146,12 +935,9 @@ class PDPAComplianceScanResponse(BaseModel):
     )
     irac_summary: IRACAnalysis | None = None
     rakyat_summary: RakyatGuidance | None = None
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
-    telemetry: TelemetrySummary
 
 
-class GraphTopologyResponse(BaseModel):
-    as_of_date: date | None = None
+class GraphTopologyResponse(_AsOfOpt):
     nodes: list[StatutoryNode]
     edges: list[StatutoryEdge]
     cypher_query: str
@@ -1170,39 +956,16 @@ class TelemetryMetricsResponse(BaseModel):
     spans: list[dict] = Field(default_factory=list)
 
 
-class PointInTimeResearchRequest(BaseModel):
-    query: str = Field(
-        ..., min_length=1, description="Malaysian legal query in BM, EN, or mixed"
-    )
-    as_of_date: date | None = Field(
-        default=None,
-        description="Point-in-time date (YYYY-MM-DD); defaults to current date",
-    )
-    language_mode: Literal["ms", "bm", "en", "bilingual"] = Field(
-        default="bilingual",
-        description="Preferred output/traversal mode: 'ms' (Bahasa Melayu), 'en' (English), or 'bilingual'",
-    )
-    include_repealed_lineage: bool = Field(
-        default=True,
-        description="Whether to include superseded/repealed versions in amendment_timeline",
-    )
-    territorial_scope: TerritorialScope | None = Field(
-        default=None,
-        description="Optional Malaysian territorial jurisdiction filter",
-    )
-    abstention_threshold: float | None = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        description="Optional deterministic abstention threshold override",
-    )
+class PointInTimeResearchRequest(_AsOfOpt):
+    query: str = Field(..., min_length=1)
+    language_mode: _LangMode = "bilingual"
+    include_repealed_lineage: bool = True
+    territorial_scope: TerritorialScope | None = None
+    abstention_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
-class AmendmentTimelineEntry(BaseModel):
+class AmendmentTimelineEntry(_ActRef):
     node_id: str
-    act_name: str
-    act_number: str
-    section_code: str
     version: int
     language: str
     effective_from: date
@@ -1264,13 +1027,12 @@ class SubgraphVisualizationData(BaseModel):
     cypher_query: str = ""
 
 
-class PointInTimeResearchResponse(BaseModel):
+class PointInTimeResearchResponse(_AsOf, _TelDisc):
     status: Literal["grounded", "insufficient_evidence"]
     query: str
     normalized_query: str
     detected_language: str
     language_mode: Literal["ms", "en", "bilingual"]
-    as_of_date: date
     include_repealed_lineage: bool
     is_abstained: bool = False
     refusal_reason: str | None = None
@@ -1287,16 +1049,9 @@ class PointInTimeResearchResponse(BaseModel):
     subgraph: SubgraphVisualizationData = Field(
         default_factory=SubgraphVisualizationData
     )
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
-class ProvisionLineageResponse(BaseModel):
-    provision_id: str
-    act_name: str
-    act_number: str
-    section_code: str
-    as_of_date: date
+class ProvisionLineageResponse(_ProvRef, _AsOf):
     current_active_node_id: str | None = None
     amendment_timeline: list[AmendmentTimelineEntry] = Field(default_factory=list)
     bilingual_equivalent: BilingualClausePair | None = None
@@ -1320,20 +1075,10 @@ class StatutoryTransitionStep(BaseModel):
     gazette_ref: str | None = None
 
 
-class StatutoryVersionDiff(BaseModel):
-    provision_id: str
-    act_name: str
-    act_number: str
-    section_code: str
+class StatutoryVersionDiff(_ProvRef, _Dates, _TelDisc):
     language: str
-    from_date: date
-    to_date: date
     change_status: Literal[
-        "UNCHANGED",
-        "AMENDED",
-        "NEWLY_ENACTED",
-        "REPEALED",
-        "NOT_IN_FORCE",
+        "UNCHANGED", "AMENDED", "NEWLY_ENACTED", "REPEALED", "NOT_IN_FORCE"
     ]
     from_node_id: str | None = None
     to_node_id: str | None = None
@@ -1350,25 +1095,16 @@ class StatutoryVersionDiff(BaseModel):
     modified_clauses: list[ClauseDiffSegment] = Field(default_factory=list)
     unified_redline: list[ClauseDiffSegment] = Field(default_factory=list)
     related_gazettes: list[str] = Field(default_factory=list)
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
-class StatutoryDiffRequest(BaseModel):
+class StatutoryDiffRequest(_Dates):
     provision_id: str = Field(..., min_length=1)
-    from_date: date
-    to_date: date
 
 
-class ContractDeltaAuditRequest(BaseModel):
+class ContractDeltaAuditRequest(_Dates, _RegimesOpt, _Scope, _Persona):
     document_id: str = Field(default="DELTA-AUDIT-001", min_length=1)
     raw_text: str = Field(..., min_length=1)
-    from_date: date
-    to_date: date
     act_filter: str | None = None
-    regimes: list[str] | None = None
-    territorial_scope: TerritorialScope = Field(default=TerritorialScope.ALL_MALAYSIA)
-    persona: OutputPersona = Field(default=OutputPersona.PRACTITIONER)
 
 
 class ContractDeltaFinding(BaseModel):
@@ -1393,11 +1129,7 @@ class ContractDeltaFinding(BaseModel):
     explanation_rakyat: str
 
 
-class ContractDeltaAuditResponse(BaseModel):
-    document_id: str
-    from_date: date
-    to_date: date
-    territorial_scope: TerritorialScope
+class ContractDeltaAuditResponse(_DocId, _Dates, _ScopeReq, _TelDisc):
     persona: OutputPersona
     from_overall_risk: RiskSeverity
     to_overall_risk: RiskSeverity
@@ -1411,8 +1143,6 @@ class ContractDeltaAuditResponse(BaseModel):
     delta_findings: list[ContractDeltaFinding] = Field(default_factory=list)
     summary_practitioner: str
     summary_rakyat: str
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
 class SecurityScanRequest(BaseModel):
@@ -1420,14 +1150,13 @@ class SecurityScanRequest(BaseModel):
     raw_text: str = Field(..., min_length=1)
 
 
-class PortfolioContractInput(BaseModel):
+class PortfolioContractInput(_RegimesOpt):
     document_id: str = ""
     contract_id: str | None = None
     title: str | None = None
     raw_text: str = ""
     text: str | None = None
     territorial_scope: TerritorialScope | None = None
-    regimes: list[str] | None = None
     metadata: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="before")
@@ -1436,26 +1165,18 @@ class PortfolioContractInput(BaseModel):
         if not isinstance(data, dict):
             return data
         d = dict(data)
-        if not d.get("document_id") and d.get("contract_id"):
-            d["document_id"] = d["contract_id"]
-        if not d.get("contract_id") and d.get("document_id"):
-            d["contract_id"] = d["document_id"]
-        if not d.get("raw_text") and d.get("text"):
-            d["raw_text"] = d["text"]
-        if not d.get("text") and d.get("raw_text"):
-            d["text"] = d["raw_text"]
+        d["document_id"] = d["contract_id"] = (
+            d.get("document_id") or d.get("contract_id") or ""
+        )
+        d["raw_text"] = d["text"] = d.get("raw_text") or d.get("text") or ""
         return d
 
     @model_validator(mode="after")
     def _validate_contract_fields(self) -> "PortfolioContractInput":
-        if not self.document_id and self.contract_id:
-            self.document_id = self.contract_id
-        if not self.contract_id and self.document_id:
-            self.contract_id = self.document_id
-        if not self.raw_text and self.text:
-            self.raw_text = self.text
-        if not self.text and self.raw_text:
-            self.text = self.raw_text
+        self.document_id = self.document_id or self.contract_id or ""
+        self.contract_id = self.contract_id or self.document_id
+        self.raw_text = self.raw_text or self.text or ""
+        self.text = self.text or self.raw_text
         if not self.document_id.strip():
             raise ValueError(
                 "PortfolioContractInput requires non-empty document_id or contract_id."
@@ -1467,22 +1188,14 @@ class PortfolioContractInput(BaseModel):
         return self
 
 
-class PortfolioBlastRadiusRequest(BaseModel):
-    from_date: date
-    to_date: date
+class PortfolioBlastRadiusRequest(_Dates, _RegimesOpt, _Persona):
     contracts: list[PortfolioContractInput] = Field(..., min_length=1, max_length=50)
-    regimes: list[str] | None = None
-    default_territorial_scope: TerritorialScope = Field(
-        default=TerritorialScope.ALL_MALAYSIA
-    )
-    persona: OutputPersona = Field(default=OutputPersona.PRACTITIONER)
+    default_territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
 
 
-class PortfolioContractImpact(BaseModel):
-    document_id: str
+class PortfolioContractImpact(_DocId, _ScopeReq):
     contract_id: str | None = None
     title: str | None = None
-    territorial_scope: TerritorialScope
     rank: int = 1
     impact_score: float = 0.0
     from_overall_risk: RiskSeverity
@@ -1503,9 +1216,7 @@ class PortfolioContractImpact(BaseModel):
         return self
 
 
-class PortfolioBlastRadiusResponse(BaseModel):
-    from_date: date
-    to_date: date
+class PortfolioBlastRadiusResponse(_Dates, _TelDisc):
     total_contracts_scanned: int
     impacted_contracts_count: int
     newly_non_compliant_count: int
@@ -1514,19 +1225,11 @@ class PortfolioBlastRadiusResponse(BaseModel):
     ranked_impacts: list[PortfolioContractImpact] = Field(default_factory=list)
     executive_summary_practitioner: str
     executive_summary_rakyat: str
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
-class PortfolioAsyncJobRequest(BaseModel):
-    from_date: date
-    to_date: date
+class PortfolioAsyncJobRequest(_Dates, _RegimesOpt, _Persona):
     contracts: list[PortfolioContractInput] = Field(..., min_length=1, max_length=2000)
-    regimes: list[str] | None = None
-    default_territorial_scope: TerritorialScope = Field(
-        default=TerritorialScope.ALL_MALAYSIA
-    )
-    persona: OutputPersona = Field(default=OutputPersona.PRACTITIONER)
+    default_territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
     max_workers: int = Field(default=4, ge=1, le=16)
     webhook_url: str | None = None
     cache_bypass: bool = False
@@ -1576,28 +1279,11 @@ class PortfolioDLQListResponse(BaseModel):
     jobs: list[PortfolioJobStatusResponse] = Field(default_factory=list)
 
 
-class AttestationLedgerRecord(BaseModel):
+class AttestationLedgerRecord(_AttCore):
     manifest_id: str
-    document_id: str
-    input_doc_sha256: str
-    graph_state_hash: str
-    as_of_date: date
-    regimes: list[str] = Field(default_factory=list)
-    territorial_scope: str = TerritorialScope.ALL_MALAYSIA.value
-    is_verified_grounded: bool = True
-    retry_count: int = 0
-    estimated_cost_usd: float = 0.0
-    estimated_cost_myr: float = 0.0
-    total_tokens: int = 0
-    model_used: str | None = None
-    trace_id: str | None = None
-    citation_span_ids: list[str] = Field(default_factory=list)
     manifest_sha256: str
     prev_chain_hash: str
     chain_hash: str
-    signature_b64: str = ""
-    signing_key_id: str = ""
-    signature_algorithm: str = "Ed25519"
     recorded_at: str
     telemetry_snapshot: dict[str, Any] = Field(default_factory=dict)
 
@@ -1609,7 +1295,7 @@ class AttestationVerifyRequest(BaseModel):
     manifest: ComplianceAttestationManifest | None = None
 
 
-class AttestationVerifyResponse(BaseModel):
+class AttestationVerifyResponse(_TelDisc):
     manifest_id: str
     verified: bool
     status: Literal["VERIFIED", "TAMPERED", "NOT_FOUND"]
@@ -1622,8 +1308,6 @@ class AttestationVerifyResponse(BaseModel):
     signature_algorithm: str = "Ed25519"
     tamper_reasons: list[str] = Field(default_factory=list)
     record: AttestationLedgerRecord | None = None
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
 class AttestationPublicKeyResponse(BaseModel):
@@ -1634,21 +1318,9 @@ class AttestationPublicKeyResponse(BaseModel):
     fingerprint_sha256: str
 
 
-# =============================================================================
-# Deliverable 1: Counterparty OOXML Track-Changes & Comment-Thread Negotiation
-# =============================================================================
-
-RedlineClassification = Literal[
-    "COMPLIANT_ACCEPT",
-    "DEONTIC_REGRESSION",
-    "COMMENT_CONFLICT",
-    "NEUTRAL_EDIT",
-]
-
-
 class RedlineRevisionItem(BaseModel):
     revision_id: str = ""
-    revision_type: Literal["INS", "DEL", "MOVE_FROM", "MOVE_TO", "REPLACE"]
+    revision_type: _RevType
     author: str = "counterparty"
     date: str = ""
     text: str = ""
@@ -1674,22 +1346,18 @@ class RedlineRevisionInput(BaseModel):
     author: str = "counterparty"
     date: str = ""
     revision_id: str = ""
-    revision_type: Literal["INS", "DEL", "MOVE_FROM", "MOVE_TO", "REPLACE"] = "REPLACE"
+    revision_type: _RevType = "REPLACE"
     comments: list[CommentAnnotation] = Field(default_factory=list)
 
 
-class CounterpartyRedlineJsonRequest(BaseModel):
+class CounterpartyRedlineJsonRequest(_AsOfOpt, _RegimesOpt, _Scope, _SessOpt):
     document_id: str = Field(default="NEG-REDLINE-001", min_length=1)
-    as_of_date: date | None = None
-    regimes: list[str] | None = None
-    territorial_scope: TerritorialScope = Field(default=TerritorialScope.ALL_MALAYSIA)
     docx_base64: str | None = None
     filename: str | None = None
     baseline_text: str | None = None
     proposed_text: str | None = None
     revisions: list[RedlineRevisionInput] = Field(default_factory=list)
     comments: list[CommentAnnotation] = Field(default_factory=list)
-    audit_session_id: str | None = None
 
 
 class ClauseRedlineDelta(BaseModel):
@@ -1707,11 +1375,7 @@ class ClauseRedlineDelta(BaseModel):
     recommended_counter_redline: str = ""
 
 
-class CounterpartyRedlineDiff(BaseModel):
-    document_id: str
-    as_of_date: date
-    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
-    regimes: list[str] = Field(default_factory=list)
+class CounterpartyRedlineDiff(_DocId, _AsOf, _Scope, _Regimes, _SessOpt, _TelDisc):
     overall_risk: RiskSeverity = RiskSeverity.LOW
     baseline_clauses: list[ContractClauseNode] = Field(default_factory=list)
     proposed_clauses: list[ContractClauseNode] = Field(default_factory=list)
@@ -1723,22 +1387,7 @@ class CounterpartyRedlineDiff(BaseModel):
     deontic_envelope: CompositeDeonticEnvelope | None = None
     security_report: DocumentSecurityReport | None = None
     pii_scrub: PIIScrubSummary | None = None
-    audit_session_id: str | None = None
     attestation_manifest: ComplianceAttestationManifest | None = None
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
-
-
-# =============================================================================
-# Deliverable 3: Sub-Processor SLA Cascade Verifier & Incident Playbook
-# =============================================================================
-
-PartyRole = Literal[
-    "DATA_USER_CONTROLLER",
-    "NCII_ENTITY",
-    "BNM_FINANCIAL_INSTITUTION",
-    "PUBLIC_SECTOR_AGENCY_ACT_864",
-]
 
 
 class SLACascadeCheckItem(BaseModel):
@@ -1761,12 +1410,8 @@ class SLACascadeCheckItem(BaseModel):
     clause_excerpt: str = ""
 
 
-class SLACascadeReport(BaseModel):
-    document_id: str
+class SLACascadeReport(_DocId, _AsOf, _Scope, _Regimes, _TelDisc):
     party_role: PartyRole
-    as_of_date: date
-    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
-    regimes: list[str] = Field(default_factory=list)
     extracted_vendor_notice_hours: float | None = None
     is_business_days_window: bool = False
     cascade_breach_detected: bool = False
@@ -1775,8 +1420,6 @@ class SLACascadeReport(BaseModel):
     recommended_redline_en: str = ""
     recommended_redline_bm: str = ""
     pii_scrub: PIIScrubSummary | None = None
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
 class IncidentTimelineMilestone(BaseModel):
@@ -1797,40 +1440,32 @@ class IncidentTimelineMilestone(BaseModel):
     source_span_ids: list[str] = Field(default_factory=list)
 
 
-class IncidentPlaybookRequest(BaseModel):
+class IncidentPlaybookRequest(_Scope, _AsOfOpt):
     document_id: str = Field(default="INCIDENT-PLAYBOOK-001", min_length=1)
-    discovery_timestamp: str = Field(
-        ...,
-        min_length=10,
-        description="ISO-8601 incident discovery timestamp, normalized to Asia/Kuala_Lumpur.",
-    )
-    party_role: PartyRole = Field(default="DATA_USER_CONTROLLER")
+    discovery_timestamp: str = Field(..., min_length=10)
+    party_role: PartyRole = "DATA_USER_CONTROLLER"
     triggered_regimes: list[str] = Field(
         default_factory=lambda: ["ACT_709", "ACT_854", "BNM_RMIT"]
     )
-    territorial_scope: TerritorialScope = Field(default=TerritorialScope.ALL_MALAYSIA)
-    as_of_date: date | None = None
     contract_text: str | None = None
     clauses: list[str] | None = None
 
     @model_validator(mode="before")
     @classmethod
     def _accept_regimes_alias(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        d = dict(data)
-        if "triggered_regimes" not in d and "regimes" in d:
-            d["triggered_regimes"] = d["regimes"]
-        return d
+        if (
+            isinstance(data, dict)
+            and "triggered_regimes" not in data
+            and "regimes" in data
+        ):
+            return {**data, "triggered_regimes": data["regimes"]}
+        return data
 
 
-class IncidentPlaybookResponse(BaseModel):
-    document_id: str
+class IncidentPlaybookResponse(_DocId, _AsOf, _ScopeReq, _TelDisc):
     party_role: PartyRole
     discovery_timestamp_utc: str
     discovery_timestamp_myt: str
-    as_of_date: date
-    territorial_scope: TerritorialScope
     triggered_regimes: list[str] = Field(default_factory=list)
     milestones: list[IncidentTimelineMilestone] = Field(default_factory=list)
     sla_cascade_report: SLACascadeReport | None = None
@@ -1839,13 +1474,6 @@ class IncidentPlaybookResponse(BaseModel):
     recommended_redline_bm: str = ""
     attestation_manifest: ComplianceAttestationManifest | None = None
     attestation_record: AttestationLedgerRecord | None = None
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
-
-
-# =============================================================================
-# Deliverable 5: Tenant FinOps Monthly Usage & Budget Guardrail
-# =============================================================================
 
 
 class TenantFinOpsUsageResponse(BaseModel):
@@ -1869,25 +1497,15 @@ class TenantFinOpsUsageResponse(BaseModel):
     fx_rate_source: str = "fallback"
 
 
-# =============================================================================
-# Phase 6: Bilingual Hybrid Retrieval Explainability & HITL Counsel Ledger
-# =============================================================================
-
-
-class RetrievalExplainRequest(BaseModel):
+class RetrievalExplainRequest(_AsOfOpt, _RegimesOpt):
     query: str = Field(..., min_length=1)
-    as_of_date: date | None = None
     territorial_scope: str | None = None
     top_k: int = Field(default=5, ge=1, le=25)
     abstention_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
-    regimes: list[str] | None = None
 
 
-class RetrievalExplainCandidate(BaseModel):
+class RetrievalExplainCandidate(_ActRef):
     node_id: str
-    act_name: str
-    act_number: str
-    section_code: str
     language: str
     bm25_score: float
     vector_score: float
@@ -1901,10 +1519,9 @@ class RetrievalExplainCandidate(BaseModel):
     source_span_ids: list[str] = Field(default_factory=list)
 
 
-class RetrievalExplainResponse(BaseModel):
+class RetrievalExplainResponse(_AsOf):
     query: str
     detected_language: str
-    as_of_date: date
     territorial_scope: str | None = None
     abstention_threshold: float
     is_abstained: bool
@@ -1915,16 +1532,7 @@ class RetrievalExplainResponse(BaseModel):
     candidates: list[RetrievalExplainCandidate] = Field(default_factory=list)
 
 
-HITLDecision = Literal[
-    "ACCEPT_REDLINE",
-    "MODIFY_REDLINE",
-    "REJECT_FALSE_POSITIVE",
-    "ESCALATE_TO_COUNSEL",
-]
-
-
-class HITLReviewRequest(BaseModel):
-    audit_session_id: str | None = None
+class HITLReviewRequest(_SessOpt, _AsOfOpt):
     manifest_id: str | None = None
     document_id: str = Field(default="HITL-DOC-001", min_length=1)
     clause_id: str = Field(..., min_length=1)
@@ -1935,18 +1543,15 @@ class HITLReviewRequest(BaseModel):
     rationale: str = Field(..., min_length=1)
     statutory_node_ids: list[str] = Field(default_factory=list)
     regimes: list[str] = Field(default_factory=lambda: ["ACT_709"])
-    as_of_date: date | None = None
     territorial_scope: str = TerritorialScope.ALL_MALAYSIA.value
     expected_overall_risk: RiskSeverity | None = None
     reviewer_id: str | None = None
 
 
-class HITLReviewRecord(BaseModel):
+class HITLReviewRecord(_SessOpt, _DocId, _Regimes, _AsOf):
     review_id: str
     tenant_id: str = "default-tenant"
-    audit_session_id: str | None = None
     manifest_id: str | None = None
-    document_id: str
     clause_id: str
     decision: HITLDecision
     scrubbed_clause_text: str
@@ -1955,8 +1560,6 @@ class HITLReviewRecord(BaseModel):
     scrubbed_rationale: str
     pii_redaction_count: int = 0
     statutory_node_ids: list[str] = Field(default_factory=list)
-    regimes: list[str] = Field(default_factory=list)
-    as_of_date: date
     territorial_scope: str
     expected_overall_risk: RiskSeverity
     reviewer_id: str
@@ -1967,24 +1570,6 @@ class HITLReviewRecord(BaseModel):
     recorded_at: str
 
 
-# =============================================================================
-# Phase 7: Closed-Loop Counter-Redline .docx Compiler & Tenant Playbook Engine
-# =============================================================================
-
-CounselDisposition = Literal[
-    "ACCEPT_COUNTERPARTY",
-    "COUNTER_PROPOSE_FALLBACK",
-    "REJECT_REVERT_BASELINE",
-    "ESCALATE_COMMENT_ONLY",
-]
-
-PlaybookTier = Literal[
-    "TIER_1_PREFERRED",
-    "TIER_2_FALLBACK",
-    "TIER_3_STATUTORY_FLOOR",
-]
-
-
 class ClauseDispositionOverride(BaseModel):
     clause_id: str
     disposition: CounselDisposition
@@ -1993,9 +1578,8 @@ class ClauseDispositionOverride(BaseModel):
     playbook_tier: PlaybookTier = "TIER_2_FALLBACK"
 
 
-class CounterRedlineCompileRequest(BaseModel):
+class CounterRedlineCompileRequest(_SessOpt, _AsOfOpt, _RegimesOpt, _Scope):
     document_id: str = Field(default="COUNTER-REDLINE-001", min_length=1)
-    audit_session_id: str | None = None
     docx_base64: str | None = None
     filename: str | None = None
     diff: CounterpartyRedlineDiff | None = None
@@ -2006,11 +1590,8 @@ class CounterRedlineCompileRequest(BaseModel):
     dispositions: dict[str, CounselDisposition | ClauseDispositionOverride] = Field(
         default_factory=dict
     )
-    counsel_author: str = Field(default="LexGraph Counsel")
-    counsel_initials: str = Field(default="LGC")
-    as_of_date: date | None = None
-    regimes: list[str] | None = None
-    territorial_scope: TerritorialScope = Field(default=TerritorialScope.ALL_MALAYSIA)
+    counsel_author: str = "LexGraph Counsel"
+    counsel_initials: str = "LGC"
     rehydrate_pii: bool = True
     use_tenant_playbook: bool = True
     preferred_playbook_tier: PlaybookTier = "TIER_2_FALLBACK"
@@ -2050,13 +1631,9 @@ class DocxRoundTripVerification(BaseModel):
     residual_diagnostics: dict[str, Any] = Field(default_factory=dict)
 
 
-class CounterRedlineCompileResult(BaseModel):
-    document_id: str
+class CounterRedlineCompileResult(_DocId, _AsOf, _Regimes, _Scope, _TelDisc):
     filename: str
     audit_session_id: str
-    as_of_date: date
-    regimes: list[str] = Field(default_factory=list)
-    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
     counsel_author: str
     in_place_ooxml_mutation: bool = False
     accepted_count: int = 0
@@ -2069,21 +1646,17 @@ class CounterRedlineCompileResult(BaseModel):
     docx_base64: str
     clause_actions: list[CompiledClauseAction] = Field(default_factory=list)
     attestation_manifest: ComplianceAttestationManifest | None = None
-    telemetry: TelemetrySummary
     post_remediation_verified: bool = True
     roundtrip_verification: DocxRoundTripVerification | None = None
     roundtrip_diagnostics: dict[str, Any] = Field(default_factory=dict)
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
-class PrecedentPlaybookRule(BaseModel):
+class PrecedentPlaybookRule(_Regimes, _AsOf):
     rule_id: str
     tenant_id: str
     clause_archetype: str
     ast_fingerprint: str
-    regimes: list[str] = Field(default_factory=list)
     territorial_scope: str = TerritorialScope.ALL_MALAYSIA.value
-    as_of_date: date
     tier_1_preferred: str
     tier_2_fallback: str | None = None
     tier_3_statutory_floor: str
@@ -2104,15 +1677,13 @@ class PrecedentPlaybookRule(BaseModel):
     updated_at: str
 
 
-class PlaybookPromoteRequest(BaseModel):
+class PlaybookPromoteRequest(_RegimesOpt, _AsOfOpt):
     review_id: str | None = None
     clause_archetype: str | None = None
     original_clause_text: str | None = None
     tier_1_preferred: str | None = None
     tier_2_fallback: str | None = None
-    regimes: list[str] | None = None
     territorial_scope: str | None = None
-    as_of_date: date | None = None
     rationale: str = ""
     statutory_risk_waiver: bool = False
     waiver_rationale: str | None = None
@@ -2123,40 +1694,6 @@ class PlaybookListResponse(BaseModel):
     playbook_digest: str
     total: int = 0
     rules: list[PrecedentPlaybookRule] = Field(default_factory=list)
-
-
-# ==============================================================================
-# Phase 8 / v1.0: Multi-Document Deal-Room Coherence & Zero-Token Regulator Pack
-# ==============================================================================
-
-DealRoomDocRole = Literal[
-    "MSA",
-    "DPA",
-    "SLA_SCHEDULE",
-    "SUBPROCESSOR_FLOWDOWN",
-    "SOW_PRICING",
-    "AMENDMENT_SIDE_LETTER",
-    "CORPORATE_GUARANTEE",
-    "UNKNOWN",
-]
-
-DealRoomConflictType = Literal[
-    "PRECEDENCE_INVERSION",
-    "CROSS_CONTRACT_FLOWDOWN_GAP",
-    "DEFINED_TERM_DRIFT",
-    "SPLIT_CONSIDERATION_FISCAL_TRAP",
-    "TERRITORIAL_JURISDICTION_SPLIT",
-]
-
-DealRoomEdgeRelation = Literal[
-    "TAKES_PRECEDENCE_OVER",
-    "AMENDS_SUPERSEDES",
-    "GUARANTEES",
-    "FLOWS_DOWN_TO",
-    "SCHEDULES_CONSIDERATION_FOR",
-    "SHARES_DEFINITION_WITH",
-    "TERRITORIAL_CONFLICT_WITH",
-]
 
 
 class DefinedTermEntry(BaseModel):
@@ -2252,21 +1789,15 @@ class DealRoomConflict(BaseModel):
     witness: ConflictWitness | None = None
 
 
-class DealRoomVerifyRequest(BaseModel):
+class DealRoomVerifyRequest(_AsOfOpt, _RegimesOpt, _Scope, _SessOpt):
     packet_id: str = Field(default="DEAL-ROOM-001", min_length=1)
     documents: list[DealRoomDocumentInput] = Field(..., min_length=2, max_length=15)
-    as_of_date: date | None = None
-    regimes: list[str] | None = None
-    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
-    audit_session_id: str | None = None
     round_number: int | None = Field(default=None, ge=1)
     previous_packet_id: str | None = None
 
 
-class DealRoomCoherenceReport(BaseModel):
+class DealRoomCoherenceReport(_AsOf, _Scope, _TelDisc):
     packet_id: str
-    as_of_date: date
-    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
     regimes_evaluated: list[str] = Field(default_factory=list)
     overall_risk: RiskSeverity
     is_coherent: bool
@@ -2283,46 +1814,21 @@ class DealRoomCoherenceReport(BaseModel):
     audit_session_id: str
     attestation_manifest: ComplianceAttestationManifest
     attestation_record: AttestationLedgerRecord
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER
 
 
-class DealRoomPacketRecord(BaseModel):
+class DealRoomPacketRecord(_DRPacketBase):
     """Persisted Deal-Room packet verification snapshot scoped by tenant_id."""
 
-    packet_id: str
-    tenant_id: str
-    audit_session_id: str
-    as_of_date: date
     territorial_scope: TerritorialScope
     regimes_evaluated: list[str] = Field(default_factory=list)
     created_at: str
-    updated_at: str
-    document_count: int
-    conflict_count: int
-    overall_risk: RiskSeverity
-    is_coherent: bool
-    round_number: int = Field(default=1, ge=1)
-    previous_packet_id: str | None = None
     documents: list[DealRoomDocumentInput] = Field(default_factory=list)
     clause_snapshots: list[dict[str, Any]] = Field(default_factory=list)
     report: DealRoomCoherenceReport
 
 
-class DealRoomPacketSummary(BaseModel):
+class DealRoomPacketSummary(_DRPacketBase):
     """Lightweight summary returned by paginated tenant Deal-Room list endpoints."""
-
-    packet_id: str
-    tenant_id: str
-    audit_session_id: str
-    as_of_date: date
-    overall_risk: RiskSeverity
-    is_coherent: bool
-    document_count: int
-    conflict_count: int
-    round_number: int = Field(default=1, ge=1)
-    previous_packet_id: str | None = None
-    updated_at: str
 
 
 class DealRoomPacketListResponse(BaseModel):
@@ -2335,7 +1841,7 @@ class DealRoomPacketListResponse(BaseModel):
     items: list[DealRoomPacketSummary] = Field(default_factory=list)
 
 
-class RegulatoryPackRequest(BaseModel):
+class RegulatoryPackRequest(_Scope, _AsOfOpt, _SessOpt):
     document_id: str = Field(default="REG-PACK-MY-001", min_length=1)
     discovery_timestamp: str = Field(..., min_length=1)
     execution_date: date | None = None
@@ -2343,14 +1849,11 @@ class RegulatoryPackRequest(BaseModel):
     triggered_regimes: list[str] = Field(
         default_factory=lambda: ["ACT_709", "ACT_854", "BNM_RMIT", "ACT_378", "ACT_53"]
     )
-    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
-    as_of_date: date | None = None
     incident_summary: str = ""
     contract_text: str | None = None
     organization_name: str = "Regulated Malaysian Entity Sdn Bhd"
     dpo_contact: str = "dpo@entity.example.my"
     transaction_value_myr: float = 25000.0
-    audit_session_id: str | None = None
     rehydrate_pii: bool = False
     format: Literal["json", "docx", "lexpack"] = "json"
 
@@ -2369,10 +1872,8 @@ class RegulatoryArtifactSection(BaseModel):
     structured_fields: dict[str, Any] = Field(default_factory=dict)
 
 
-class RegulatoryPackResponse(BaseModel):
+class RegulatoryPackResponse(_DocId, _AsOf, _TelDisc):
     pack_id: str
-    document_id: str
-    as_of_date: date
     discovery_timestamp_utc: str
     discovery_timestamp_myt: str
     party_role: PartyRole
@@ -2388,5 +1889,3 @@ class RegulatoryPackResponse(BaseModel):
     output_sha256: str
     attestation_manifest: ComplianceAttestationManifest
     attestation_record: AttestationLedgerRecord
-    telemetry: TelemetrySummary
-    disclaimer: str = DEFAULT_LEGAL_DISCLAIMER

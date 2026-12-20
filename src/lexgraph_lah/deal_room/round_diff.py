@@ -13,7 +13,6 @@ from lexgraph_lah.deal_room.round_diff_evasion import detect_evasion_witnesses
 from lexgraph_lah.deal_room.round_diff_io import RoundSource, load_round_input
 from lexgraph_lah.deal_room.round_diff_models import (
     DealRoomRoundDiffReport,
-    EvasionWitness,
 )
 from lexgraph_lah.deal_room.round_diff_report import (
     finalize_round_diff_report,
@@ -57,10 +56,12 @@ class DealRoomRoundDiffSolver:
         pii_store: EncryptedPIISessionStore | None = None,
         playbook_store: Any = None,
     ) -> None:
-        self._store = store
-        self._ledger = ledger
-        self._pii_store = pii_store
-        self._playbook = playbook_store
+        self._store, self._ledger, self._pii_store, self._playbook = (
+            store,
+            ledger,
+            pii_store,
+            playbook_store,
+        )
 
     def diff(
         self,
@@ -79,61 +80,65 @@ class DealRoomRoundDiffSolver:
         record_telemetry: bool = True,
         ablate_precedence_dag: bool = False,
     ) -> DealRoomRoundDiffReport:
-        gs = self._store or get_default_temporal_store()
-        att_ledger = self._ledger or default_attestation_ledger
-        pii_st = self._pii_store or default_pii_session_store
-        pb = tenant_playbook if tenant_playbook is not None else self._playbook
-        eff_date = as_of_date or date.today()
-        eff_regs = normalize_regimes(regimes or list(_DEFAULT_REGIMES))
-        sess_id = audit_session_id or f"rdiff-{uuid.uuid4().hex[:10]}"
-
-        with measure_latency_ms() as elapsed:
+        gs, att_l = (
+            self._store or get_default_temporal_store(),
+            self._ledger or default_attestation_ledger,
+        )
+        pii_st, pb = (
+            self._pii_store or default_pii_session_store,
+            (tenant_playbook if tenant_playbook is not None else self._playbook),
+        )
+        eff_d, eff_r = (
+            as_of_date or date.today(),
+            normalize_regimes(regimes or list(_DEFAULT_REGIMES)),
+        )
+        sess = audit_session_id or f"rdiff-{uuid.uuid4().hex[:10]}"
+        with measure_latency_ms() as el:
             env = DeonticEnvelopeResolver(gs).resolve(
-                regimes=eff_regs, as_of_date=eff_date, territorial_scope=territory
+                regimes=eff_r, as_of_date=eff_d, territorial_scope=territory
             )
             base_v, inc_v = (
                 load_round_input(
-                    src,
+                    s,
                     packet_label=lbl,
-                    as_of_date=eff_date,
+                    as_of_date=eff_d,
                     territory=territory,
-                    regimes=eff_regs,
+                    regimes=eff_r,
                     tenant_id=tenant_id,
-                    session_id=sess_id,
+                    session_id=sess,
                     store=gs,
                     pii_store=pii_st,
                     role_overrides=role_overrides,
                 )
-                for src, lbl in ((baseline, baseline_label), (incoming, incoming_label))
+                for s, lbl in ((baseline, baseline_label), (incoming, incoming_label))
             )
-            b_br, _, _ = scan_round_view(base_v, env, eff_date, gs, eff_regs)
-            i_br, inc_by_key, advs = scan_round_view(inc_v, env, eff_date, gs, eff_regs)
-            witnesses: list[EvasionWitness] = []
-            w_by_dc: dict[tuple[str, str], EvasionWitness] = {}
-            if not ablate_precedence_dag:
-                witnesses, w_by_dc = detect_evasion_witnesses(
-                    base_v, inc_v, b_br, i_br, inc_by_key
-                )
+            b_br, _, _ = scan_round_view(base_v, env, eff_d, gs, eff_r)
+            i_br, inc_by_k, advs = scan_round_view(inc_v, env, eff_d, gs, eff_r)
+            wits, w_dc = (
+                ([], {})
+                if ablate_precedence_dag
+                else detect_evasion_witnesses(base_v, inc_v, b_br, i_br, inc_by_k)
+            )
             deltas = build_clause_deltas(
                 base_v,
                 inc_v,
                 b_br,
                 i_br,
-                w_by_dc,
+                w_dc,
                 playbook=pb,
                 tenant_id=tenant_id,
-                regimes=eff_regs,
+                regimes=eff_r,
                 territory=territory,
             )
             margins = compute_concession_margins(
-                base_v, inc_v, envelope=env, regimes=eff_regs
+                base_v, inc_v, envelope=env, regimes=eff_r
             )
             inc_cf = (
                 list(inc_v.coherence_report.conflicts) if inc_v.coherence_report else []
             )
             signoff = SignOffMatrixResolver().resolve(
                 deltas=deltas,
-                evasion_witnesses=witnesses,
+                evasion_witnesses=wits,
                 advisories=advs,
                 concession_margins=margins,
                 incoming_conflicts=inc_cf,
@@ -141,26 +146,25 @@ class DealRoomRoundDiffSolver:
             counts, score = score_round_convergence(
                 deltas, sum(len(v) for v in b_br.values()), len(inc_cf)
             )
-
         return finalize_round_diff_report(
             base_v=base_v,
             inc_v=inc_v,
-            eff_date=eff_date,
+            eff_date=eff_d,
             territory=territory,
-            eff_regimes=eff_regs,
-            sess_id=sess_id,
+            eff_regimes=eff_r,
+            sess_id=sess,
             tenant_id=tenant_id,
             env=env,
-            elapsed_ms=elapsed[0],
+            elapsed_ms=el[0],
             deltas=deltas,
-            witnesses=witnesses,
+            witnesses=wits,
             advisories=advs,
             signoff=signoff,
             margins=margins,
             inc_conflicts=inc_cf,
             counts=counts,
             conv_score=score,
-            att_ledger=att_ledger,
+            att_ledger=att_l,
             record_telemetry=record_telemetry,
         )
 

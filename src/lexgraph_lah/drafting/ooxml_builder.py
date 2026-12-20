@@ -1,84 +1,46 @@
-"""
-Deterministic Zero-Token OOXML (.docx) Synthesis & Validation Engine (`lxml.etree`).
-
-Constructs well-formed OOXML packages from scratch with:
-  - `[Content_Types].xml`
-  - `_rels/.rels` & `word/_rels/document.xml.rels` (zero external hyperlinks/macros)
-  - `docProps/core.xml`
-  - `word/styles.xml` (Light Legal Paper palette: #0F4C81 headings, #0F172A body, tabular mono)
-  - `word/numbering.xml` (multi-level legal clause numbering: 1., 1.1, (a))
-  - `word/header1.xml` & `word/footer1.xml`
-  - `word/document.xml` (clauses, side-by-side EN/BM `<w:tbl>` schedules, Ed25519 attestation block)
-"""
+"""Deterministic zero-token OOXML (.docx) synthesis & validation engine."""
 
 from __future__ import annotations
 
 import hashlib
 import io
-import re
 import zipfile
 from typing import Any, cast
 
 from lxml import etree
 
+from lexgraph_lah.core import ooxml as _ox
+from lexgraph_lah.core.ooxml import w_lxml_sub as _w_sub
+from lexgraph_lah.core.ooxml import xml_safe
+from lexgraph_lah.core.rules import parse_dsl_rows
 from lexgraph_lah.security.doc_firewall import scan_document_security
 
-_W_URI = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-_R_URI = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-_XML_URI = "http://www.w3.org/XML/1998/namespace"
-_REL_URI = "http://schemas.openxmlformats.org/package/2006/relationships"
 _CT_URI = "http://schemas.openxmlformats.org/package/2006/content-types"
 _CP_URI = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
 _DC_URI = "http://purl.org/dc/elements/1.1/"
-
-_W = f"{{{_W_URI}}}"
-_R = f"{{{_R_URI}}}"
-_XML = f"{{{_XML_URI}}}"
-
-_FIXED_ZIP_DT = (2026, 1, 1, 0, 0, 0)
-_ILLEGAL_XML_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-
-REQUIRED_OOXML_PARTS: tuple[str, ...] = (
-    "[Content_Types].xml",
-    "_rels/.rels",
-    "docProps/core.xml",
-    "word/_rels/document.xml.rels",
-    "word/document.xml",
-    "word/styles.xml",
-    "word/numbering.xml",
-    "word/header1.xml",
-    "word/footer1.xml",
+_OD_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_W = f"{{{_ox.W_URI}}}"
+_REQUIRED_RAW = (
+    "[Content_Types].xml _rels/.rels docProps/core.xml word/_rels/document.xml.rels "
+    "word/document.xml word/styles.xml word/numbering.xml word/header1.xml word/footer1.xml"
 )
-
-
-def xml_safe(text: str) -> str:
-    """Strips illegal XML 1.0 control characters while preserving legal punctuation."""
-    cleaned = _ILLEGAL_XML_RE.sub(" ", text or "")
-    return cleaned.replace("\r\n", "\n").replace("\r", "\n")
-
-
-def _w_el(tag: str, **attrib: str) -> etree._Element:
-    elem = etree.Element(f"{_W}{tag}")
-    for k, v in attrib.items():
-        if k.startswith("r_"):
-            elem.set(f"{_R}{k[2:]}", v)
-        elif k.startswith("xml_"):
-            elem.set(f"{_XML}{k[4:]}", v)
-        else:
-            elem.set(f"{_W}{k}", v)
-    return elem
-
-
-def _w_sub(parent: etree._Element, tag: str, **attrib: str) -> etree._Element:
-    elem = etree.SubElement(parent, f"{_W}{tag}")
-    for k, v in attrib.items():
-        if k.startswith("r_"):
-            elem.set(f"{_R}{k[2:]}", v)
-        elif k.startswith("xml_"):
-            elem.set(f"{_XML}{k[4:]}", v)
-        else:
-            elem.set(f"{_W}{k}", v)
-    return elem
+REQUIRED_OOXML_PARTS: tuple[str, ...] = tuple(_REQUIRED_RAW.split())
+_CT_OVERRIDES_DSL = """
+/word/document.xml|wordprocessingml.document.main+xml
+/word/styles.xml|wordprocessingml.styles+xml
+/word/numbering.xml|wordprocessingml.numbering+xml
+/word/header1.xml|wordprocessingml.header+xml
+/word/footer1.xml|wordprocessingml.footer+xml
+/docProps/core.xml|core-properties+xml
+"""
+_STYLE_DSL = """
+Normal|Normal|Calibri|20|0|0F172A
+LexTitle|LexTitle|Calibri|30|1|0F4C81
+Heading1|Heading 1|Calibri|24|1|0F4C81
+Heading2|Heading 2|Calibri|22|1|1E293B
+ClauseItem|Clause Item|Calibri|20|0|0F172A
+MonoMeta|Mono Meta|Consolas|18|0|1E293B
+"""
 
 
 def _append_run(
@@ -91,20 +53,16 @@ def _append_run(
     size_half_pt: int = 20,
     font_name: str = "Calibri",
 ) -> None:
-    """Appends a formatted text run (`size_half_pt >= 18`, dark ink `color_hex`)."""
-    safe_sz = max(18, size_half_pt)
-    run = _w_sub(para, "r")
-    rpr = _w_sub(run, "rPr")
+    sz = str(max(18, size_half_pt))
+    rpr = _w_sub(_w_sub(para, "r"), "rPr")
     _w_sub(rpr, "rFonts", ascii=font_name, hAnsi=font_name, cs=font_name)
     if bold:
         _w_sub(rpr, "b")
     if italic:
         _w_sub(rpr, "i")
-    _w_sub(rpr, "color", val=color_hex)
-    _w_sub(rpr, "sz", val=str(safe_sz))
-    _w_sub(rpr, "szCs", val=str(safe_sz))
-    t = _w_sub(run, "t", xml_space="preserve")
-    t.text = xml_safe(text)
+    for tag, v in (("color", color_hex), ("sz", sz), ("szCs", sz)):
+        _w_sub(rpr, tag, val=v)
+    _w_sub(rpr.getparent(), "t", xml_space="preserve").text = xml_safe(text)  # type: ignore[arg-type]
 
 
 class OOXMLDocumentBuilder:
@@ -118,42 +76,51 @@ class OOXMLDocumentBuilder:
         footer_text: str,
         author: str = "lexgraph-lah Deterministic Drafting Engine",
     ) -> None:
-        self.title = xml_safe(title)
-        self.header_text = xml_safe(header_text)
-        self.footer_text = xml_safe(footer_text)
-        self.author = xml_safe(author)
-
-        nsmap = {"w": _W_URI, "r": _R_URI}
-        self._doc = etree.Element(f"{_W}document", nsmap=nsmap)
+        self.title, self.header_text = xml_safe(title), xml_safe(header_text)
+        self.footer_text, self.author = xml_safe(footer_text), xml_safe(author)
+        self._doc = etree.Element(
+            f"{_W}document", nsmap={"w": _ox.W_URI, "r": _ox.R_URI}
+        )
         self._body = etree.SubElement(self._doc, f"{_W}body")
 
-    def add_title(self, title: str, subtitle: str | None = None) -> None:
+    def _ppr(
+        self, style: str | None = None, **sp: str
+    ) -> tuple[etree._Element, etree._Element]:
         p = _w_sub(self._body, "p")
         ppr = _w_sub(p, "pPr")
-        _w_sub(ppr, "pStyle", val="LexTitle")
-        _w_sub(ppr, "spacing", before="0", after="120")
+        if style:
+            _w_sub(ppr, "pStyle", val=style)
+        if sp:
+            _w_sub(ppr, "spacing", **sp)
+        return p, ppr
+
+    def add_title(self, title: str, subtitle: str | None = None) -> None:
+        p, _ = self._ppr("LexTitle", before="0", after="120")
         _append_run(p, title, bold=True, color_hex="0F4C81", size_half_pt=30)
         if subtitle:
-            ps = _w_sub(self._body, "p")
-            ppr_s = _w_sub(ps, "pPr")
-            _w_sub(ppr_s, "spacing", before="0", after="160")
-            pbdr = _w_sub(ppr_s, "pBdr")
-            _w_sub(pbdr, "bottom", val="single", sz="6", space="4", color="CBD5E1")
+            ps, pspr = self._ppr(before="0", after="160")
+            _w_sub(
+                _w_sub(pspr, "pBdr"),
+                "bottom",
+                val="single",
+                sz="6",
+                space="4",
+                color="CBD5E1",
+            )
             _append_run(ps, subtitle, italic=True, color_hex="334155", size_half_pt=20)
 
     def add_heading(self, text: str, *, level: int = 1) -> None:
-        p = _w_sub(self._body, "p")
-        ppr = _w_sub(p, "pPr")
-        style_id = "Heading1" if level <= 1 else "Heading2"
-        _w_sub(ppr, "pStyle", val=style_id)
+        h1 = level <= 1
+        p, ppr = self._ppr(
+            "Heading1" if h1 else "Heading2", before="200" if h1 else "140", after="80"
+        )
         _w_sub(ppr, "keepNext")
-        _w_sub(ppr, "spacing", before="200" if level <= 1 else "140", after="80")
         _append_run(
             p,
             text,
             bold=True,
-            color_hex="0F4C81" if level <= 1 else "1E293B",
-            size_half_pt=24 if level <= 1 else 22,
+            color_hex="0F4C81" if h1 else "1E293B",
+            size_half_pt=24 if h1 else 22,
         )
 
     def add_paragraph(
@@ -164,12 +131,14 @@ class OOXMLDocumentBuilder:
         mono: bool = False,
         color_hex: str = "0F172A",
     ) -> None:
-        p = _w_sub(self._body, "p")
-        ppr = _w_sub(p, "pPr")
-        _w_sub(ppr, "pStyle", val="MonoMeta" if mono else "Normal")
-        _w_sub(ppr, "spacing", before="40", after="90", line="260", lineRule="auto")
-        font = "Consolas" if mono else "Calibri"
-        sz = 18 if mono else 20
+        p, _ = self._ppr(
+            "MonoMeta" if mono else "Normal",
+            before="40",
+            after="90",
+            line="260",
+            lineRule="auto",
+        )
+        font, sz = ("Consolas", 18) if mono else ("Calibri", 20)
         if bold_prefix:
             _append_run(
                 p,
@@ -182,38 +151,28 @@ class OOXMLDocumentBuilder:
         _append_run(p, text, color_hex=color_hex, size_half_pt=sz, font_name=font)
 
     def add_numbered_clause(
-        self,
-        heading: str,
-        body_en: str,
-        body_bm: str | None = None,
-        *,
-        level: int = 0,
+        self, heading: str, body_en: str, body_bm: str | None = None, *, level: int = 0
     ) -> None:
-        p = _w_sub(self._body, "p")
-        ppr = _w_sub(p, "pPr")
-        _w_sub(ppr, "pStyle", val="ClauseItem")
-        num_pr = _w_sub(ppr, "numPr")
-        _w_sub(num_pr, "ilvl", val=str(max(0, min(2, level))))
-        _w_sub(num_pr, "numId", val="1")
-        _w_sub(ppr, "spacing", before="120", after="60", line="260", lineRule="auto")
+        p, ppr = self._ppr(
+            "ClauseItem", before="120", after="60", line="260", lineRule="auto"
+        )
+        np = _w_sub(ppr, "numPr")
+        _w_sub(np, "ilvl", val=str(max(0, min(2, level))))
+        _w_sub(np, "numId", val="1")
         _append_run(p, f"{heading}: ", bold=True, color_hex="0F4C81", size_half_pt=21)
         _append_run(p, body_en, color_hex="0F172A", size_half_pt=20)
         if body_bm:
-            p_bm = _w_sub(self._body, "p")
-            ppr_bm = _w_sub(p_bm, "pPr")
-            _w_sub(ppr_bm, "ind", left="540")
-            _w_sub(
-                ppr_bm, "spacing", before="20", after="90", line="250", lineRule="auto"
-            )
+            pb, ppr_b = self._ppr(before="20", after="90", line="250", lineRule="auto")
+            _w_sub(ppr_b, "ind", left="540")
             _append_run(
-                p_bm,
+                pb,
                 "[Bahasa Melayu]: ",
                 bold=True,
                 italic=True,
                 color_hex="1E40AF",
                 size_half_pt=19,
             )
-            _append_run(p_bm, body_bm, color_hex="334155", size_half_pt=19)
+            _append_run(pb, body_bm, color_hex="334155", size_half_pt=19)
 
     def add_table(
         self,
@@ -225,64 +184,55 @@ class OOXMLDocumentBuilder:
     ) -> None:
         if not headers:
             return
-        n_cols = len(headers)
-        widths = col_widths_dxa or [max(1400, 9360 // n_cols) for _ in range(n_cols)]
-        mono_cols = mono_columns or set()
-
+        n, widths, mcols = (
+            len(headers),
+            col_widths_dxa or [max(1400, 9360 // len(headers))] * len(headers),
+            mono_columns or set(),
+        )
         tbl = _w_sub(self._body, "tbl")
-        tbl_pr = _w_sub(tbl, "tblPr")
-        _w_sub(tbl_pr, "tblW", w=str(sum(widths)), type="dxa")
-        _w_sub(tbl_pr, "tblLayout", type="fixed")
-        borders = _w_sub(tbl_pr, "tblBorders")
-        for bname in ("top", "left", "bottom", "right", "insideH", "insideV"):
-            _w_sub(borders, bname, val="single", sz="4", space="0", color="CBD5E1")
-        cell_mar = _w_sub(tbl_pr, "tblCellMar")
-        for side, wval in (
+        tpr = _w_sub(tbl, "tblPr")
+        _w_sub(tpr, "tblW", w=str(sum(widths)), type="dxa")
+        _w_sub(tpr, "tblLayout", type="fixed")
+        bdr = _w_sub(tpr, "tblBorders")
+        for bn in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            _w_sub(bdr, bn, val="single", sz="4", space="0", color="CBD5E1")
+        cm = _w_sub(tpr, "tblCellMar")
+        for side, wv in (
             ("top", "80"),
             ("bottom", "80"),
             ("left", "110"),
             ("right", "110"),
         ):
-            _w_sub(cell_mar, side, w=wval, type="dxa")
-
+            _w_sub(cm, side, w=wv, type="dxa")
         grid = _w_sub(tbl, "tblGrid")
-        for w_val in widths:
-            _w_sub(grid, "gridCol", w=str(w_val))
+        for wi in widths:
+            _w_sub(grid, "gridCol", w=str(wi))
 
-        # Header row (Light Legal Paper tint fill #EEF4FA with #0F4C81 dark ink)
-        hdr_tr = _w_sub(tbl, "tr")
-        hdr_trpr = _w_sub(hdr_tr, "trPr")
-        _w_sub(hdr_trpr, "tblHeader")
-        _w_sub(hdr_trpr, "cantSplit")
-        for idx, h_text in enumerate(headers):
-            tc = _w_sub(hdr_tr, "tc")
-            tcpr = _w_sub(tc, "tcPr")
-            _w_sub(tcpr, "tcW", w=str(widths[idx]), type="dxa")
-            _w_sub(tcpr, "shd", val="clear", color="auto", fill="EEF4FA")
-            p = _w_sub(tc, "p")
-            _w_sub(_w_sub(p, "pPr"), "spacing", before="20", after="20")
-            _append_run(p, h_text, bold=True, color_hex="0F4C81", size_half_pt=19)
-
-        for r_idx, row in enumerate(rows):
+        def _row(cells: list[str], hdr: bool, fill: str) -> None:
             tr = _w_sub(tbl, "tr")
-            _w_sub(_w_sub(tr, "trPr"), "cantSplit")
-            fill_hex = "FFFFFF" if r_idx % 2 == 0 else "F8FAFC"
-            for c_idx in range(n_cols):
-                val = row[c_idx] if c_idx < len(row) else ""
+            trp = _w_sub(tr, "trPr")
+            if hdr:
+                _w_sub(trp, "tblHeader")
+            _w_sub(trp, "cantSplit")
+            for ci in range(n):
                 tc = _w_sub(tr, "tc")
-                tcpr = _w_sub(tc, "tcPr")
-                _w_sub(tcpr, "tcW", w=str(widths[c_idx]), type="dxa")
-                _w_sub(tcpr, "shd", val="clear", color="auto", fill=fill_hex)
+                tcp = _w_sub(tc, "tcPr")
+                _w_sub(tcp, "tcW", w=str(widths[ci]), type="dxa")
+                _w_sub(tcp, "shd", val="clear", color="auto", fill=fill)
                 p = _w_sub(tc, "p")
                 _w_sub(_w_sub(p, "pPr"), "spacing", before="20", after="20")
-                use_mono = c_idx in mono_cols
                 _append_run(
                     p,
-                    val,
-                    color_hex="0F172A",
-                    size_half_pt=18,
-                    font_name="Consolas" if use_mono else "Calibri",
+                    cells[ci] if ci < len(cells) else "",
+                    bold=hdr,
+                    color_hex="0F4C81" if hdr else "0F172A",
+                    size_half_pt=19 if hdr else 18,
+                    font_name="Consolas" if (not hdr and ci in mcols) else "Calibri",
                 )
+
+        _row(headers, True, "EEF4FA")
+        for idx, r in enumerate(rows):
+            _row(r, False, "FFFFFF" if idx % 2 == 0 else "F8FAFC")
 
     def add_attestation_block(
         self,
@@ -311,252 +261,140 @@ class OOXMLDocumentBuilder:
             mono_columns={1},
         )
 
+    def _edge_part(
+        self, tag: str, side: str, text: str, bold: bool, color: str
+    ) -> bytes:
+        root = etree.Element(f"{_W}{tag}", nsmap={"w": _ox.W_URI})
+        p = _w_sub(root, "p")
+        _w_sub(
+            _w_sub(_w_sub(p, "pPr"), "pBdr"),
+            side,
+            val="single",
+            sz="4",
+            space="3",
+            color="CBD5E1",
+        )
+        _append_run(p, text, bold=bold, color_hex=color, size_half_pt=18)
+        return _ox.lxml_bytes(root)
+
     def build_bytes(self) -> bytes:
         sect = _w_sub(self._body, "sectPr")
-        _w_sub(sect, "headerReference", type="default", r_id="rId3")
-        _w_sub(sect, "footerReference", type="default", r_id="rId4")
-        _w_sub(sect, "pgSz", w="11906", h="16838")  # A4 portrait
-        _w_sub(
-            sect,
-            "pgMar",
-            top="1134",
-            right="1134",
-            bottom="1134",
-            left="1134",
-            header="567",
-            footer="567",
-            gutter="0",
-        )
-
-        parts: dict[str, bytes] = {
-            "[Content_Types].xml": self._render_content_types(),
-            "_rels/.rels": self._render_root_rels(),
-            "docProps/core.xml": self._render_core_props(),
-            "word/_rels/document.xml.rels": self._render_doc_rels(),
-            "word/styles.xml": self._render_styles(),
-            "word/numbering.xml": self._render_numbering(),
-            "word/header1.xml": self._render_header(),
-            "word/footer1.xml": self._render_footer(),
-            "word/document.xml": etree.tostring(
-                self._doc, encoding="utf-8", xml_declaration=True
+        for tag, kw in (
+            ("headerReference", {"type": "default", "r_id": "rId3"}),
+            ("footerReference", {"type": "default", "r_id": "rId4"}),
+            ("pgSz", {"w": "11906", "h": "16838"}),
+            (
+                "pgMar",
+                {
+                    "top": "1134",
+                    "right": "1134",
+                    "bottom": "1134",
+                    "left": "1134",
+                    "header": "567",
+                    "footer": "567",
+                    "gutter": "0",
+                },
             ),
-        }
-
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for name, payload in parts.items():
-                zi = zipfile.ZipInfo(filename=name, date_time=_FIXED_ZIP_DT)
-                zi.compress_type = zipfile.ZIP_DEFLATED
-                zf.writestr(zi, payload)
-        return buf.getvalue()
-
-    def _render_content_types(self) -> bytes:
-        root = etree.Element("Types", nsmap=cast(Any, {None: _CT_URI}))
+        ):
+            _w_sub(sect, tag, **kw)
+        ct = etree.Element("Types", nsmap=cast(Any, {None: _CT_URI}))
         for ext, ctype in (
             ("rels", "application/vnd.openxmlformats-package.relationships+xml"),
             ("xml", "application/xml"),
         ):
-            d = etree.SubElement(root, "Default")
-            d.set("Extension", ext)
-            d.set("ContentType", ctype)
-        overrides = (
-            (
-                "/word/document.xml",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
-            ),
-            (
-                "/word/styles.xml",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml",
-            ),
-            (
-                "/word/numbering.xml",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
-            ),
-            (
-                "/word/header1.xml",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
-            ),
-            (
-                "/word/footer1.xml",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
-            ),
-            (
-                "/docProps/core.xml",
-                "application/vnd.openxmlformats-package.core-properties+xml",
-            ),
-        )
-        for pname, ctype in overrides:
-            ov = etree.SubElement(root, "Override")
-            ov.set("PartName", pname)
-            ov.set("ContentType", ctype)
-        return etree.tostring(root, encoding="utf-8", xml_declaration=True)
-
-    def _render_root_rels(self) -> bytes:
-        root = etree.Element("Relationships", nsmap=cast(Any, {None: _REL_URI}))
-        for rid, rtype, target in (
-            (
-                "rId1",
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
-                "word/document.xml",
-            ),
-            (
-                "rId2",
-                "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties",
-                "docProps/core.xml",
-            ),
-        ):
-            rel = etree.SubElement(root, "Relationship")
-            rel.set("Id", rid)
-            rel.set("Type", rtype)
-            rel.set("Target", target)
-        return etree.tostring(root, encoding="utf-8", xml_declaration=True)
-
-    def _render_core_props(self) -> bytes:
-        root = etree.Element(
+            etree.SubElement(ct, "Default", Extension=ext, ContentType=ctype)
+        for pn, suffix in parse_dsl_rows(_CT_OVERRIDES_DSL, 2):
+            pfx = (
+                "application/vnd.openxmlformats-package."
+                if pn.startswith("/docProps")
+                else "application/vnd.openxmlformats-officedocument."
+            )
+            etree.SubElement(ct, "Override", PartName=pn, ContentType=pfx + suffix)
+        core = etree.Element(
             f"{{{_CP_URI}}}coreProperties", nsmap={"cp": _CP_URI, "dc": _DC_URI}
         )
-        t_el = etree.SubElement(root, f"{{{_DC_URI}}}title")
-        t_el.text = self.title
-        c_el = etree.SubElement(root, f"{{{_DC_URI}}}creator")
-        c_el.text = self.author
-        return etree.tostring(root, encoding="utf-8", xml_declaration=True)
-
-    def _render_doc_rels(self) -> bytes:
-        root = etree.Element("Relationships", nsmap=cast(Any, {None: _REL_URI}))
-        rels = (
-            (
-                "rId1",
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles",
-                "styles.xml",
-            ),
-            (
-                "rId2",
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering",
-                "numbering.xml",
-            ),
-            (
-                "rId3",
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
-                "header1.xml",
-            ),
-            (
-                "rId4",
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer",
-                "footer1.xml",
-            ),
-        )
-        for rid, rtype, target in rels:
-            rel = etree.SubElement(root, "Relationship")
-            rel.set("Id", rid)
-            rel.set("Type", rtype)
-            rel.set("Target", target)
-        return etree.tostring(root, encoding="utf-8", xml_declaration=True)
-
-    def _render_styles(self) -> bytes:
-        root = etree.Element(f"{_W}styles", nsmap={"w": _W_URI})
-        specs = (
-            ("Normal", "Normal", "Calibri", 20, False, "0F172A"),
-            ("LexTitle", "LexTitle", "Calibri", 30, True, "0F4C81"),
-            ("Heading1", "Heading 1", "Calibri", 24, True, "0F4C81"),
-            ("Heading2", "Heading 2", "Calibri", 22, True, "1E293B"),
-            ("ClauseItem", "Clause Item", "Calibri", 20, False, "0F172A"),
-            ("MonoMeta", "Mono Meta", "Consolas", 18, False, "1E293B"),
-        )
-        for style_id, name, font, sz, is_bold, color_hex in specs:
-            st = _w_sub(root, "style", type="paragraph", styleId=style_id)
-            if style_id == "Normal":
+        etree.SubElement(core, f"{{{_DC_URI}}}title").text = self.title
+        etree.SubElement(core, f"{{{_DC_URI}}}creator").text = self.author
+        styles = etree.Element(f"{_W}styles", nsmap={"w": _ox.W_URI})
+        for sid, name, font, sz, is_b, ch in parse_dsl_rows(_STYLE_DSL, 6):
+            st = _w_sub(styles, "style", type="paragraph", styleId=sid)
+            if sid == "Normal":
                 st.set(f"{_W}default", "1")
             _w_sub(st, "name", val=name)
             rpr = _w_sub(st, "rPr")
             _w_sub(rpr, "rFonts", ascii=font, hAnsi=font, cs=font)
-            if is_bold:
+            if is_b == "1":
                 _w_sub(rpr, "b")
-            _w_sub(rpr, "color", val=color_hex)
-            _w_sub(rpr, "sz", val=str(sz))
-            _w_sub(rpr, "szCs", val=str(sz))
-        return etree.tostring(root, encoding="utf-8", xml_declaration=True)
-
-    def _render_numbering(self) -> bytes:
-        root = etree.Element(f"{_W}numbering", nsmap={"w": _W_URI})
-        ab = _w_sub(root, "abstractNum", abstractNumId="0")
+            for tg, val in (("color", ch), ("sz", sz), ("szCs", sz)):
+                _w_sub(rpr, tg, val=val)
+        num = etree.Element(f"{_W}numbering", nsmap={"w": _ox.W_URI})
+        ab = _w_sub(num, "abstractNum", abstractNumId="0")
         _w_sub(ab, "multiLevelType", val="multilevel")
-        levels = (
+        for ilvl, nfmt, lt, ind in (
             ("0", "decimal", "%1.", "360"),
             ("1", "decimal", "%1.%2.", "720"),
             ("2", "lowerLetter", "(%3)", "1080"),
-        )
-        for ilvl, num_fmt, lvl_text, indent in levels:
+        ):
             lv = _w_sub(ab, "lvl", ilvl=ilvl)
-            _w_sub(lv, "start", val="1")
-            _w_sub(lv, "numFmt", val=num_fmt)
-            _w_sub(lv, "lvlText", val=lvl_text)
-            ppr = _w_sub(lv, "pPr")
-            _w_sub(ppr, "ind", left=indent, hanging="360")
-        num = _w_sub(root, "num", numId="1")
-        _w_sub(num, "abstractNumId", val="0")
-        return etree.tostring(root, encoding="utf-8", xml_declaration=True)
-
-    def _render_header(self) -> bytes:
-        root = etree.Element(f"{_W}hdr", nsmap={"w": _W_URI})
-        p = _w_sub(root, "p")
-        ppr = _w_sub(p, "pPr")
-        pbdr = _w_sub(ppr, "pBdr")
-        _w_sub(pbdr, "bottom", val="single", sz="4", space="3", color="CBD5E1")
-        _append_run(p, self.header_text, bold=True, color_hex="0F4C81", size_half_pt=18)
-        return etree.tostring(root, encoding="utf-8", xml_declaration=True)
-
-    def _render_footer(self) -> bytes:
-        root = etree.Element(f"{_W}ftr", nsmap={"w": _W_URI})
-        p = _w_sub(root, "p")
-        ppr = _w_sub(p, "pPr")
-        pbdr = _w_sub(ppr, "pBdr")
-        _w_sub(pbdr, "top", val="single", sz="4", space="3", color="CBD5E1")
-        _append_run(p, self.footer_text, color_hex="334155", size_half_pt=18)
-        return etree.tostring(root, encoding="utf-8", xml_declaration=True)
+            for tg, val in (("start", "1"), ("numFmt", nfmt), ("lvlText", lt)):
+                _w_sub(lv, tg, val=val)
+            _w_sub(_w_sub(lv, "pPr"), "ind", left=ind, hanging="360")
+        _w_sub(_w_sub(num, "num", numId="1"), "abstractNumId", val="0")
+        return _ox.write_deterministic_zip(
+            {
+                "[Content_Types].xml": _ox.lxml_bytes(ct),
+                "_rels/.rels": _ox.build_rels_xml(
+                    (
+                        ("rId1", f"{_OD_REL}/officeDocument", "word/document.xml"),
+                        (
+                            "rId2",
+                            "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties",
+                            "docProps/core.xml",
+                        ),
+                    )
+                ),
+                "docProps/core.xml": _ox.lxml_bytes(core),
+                "word/_rels/document.xml.rels": _ox.build_rels_xml(
+                    (
+                        ("rId1", f"{_OD_REL}/styles", "styles.xml"),
+                        ("rId2", f"{_OD_REL}/numbering", "numbering.xml"),
+                        ("rId3", f"{_OD_REL}/header", "header1.xml"),
+                        ("rId4", f"{_OD_REL}/footer", "footer1.xml"),
+                    )
+                ),
+                "word/styles.xml": _ox.lxml_bytes(styles),
+                "word/numbering.xml": _ox.lxml_bytes(num),
+                "word/header1.xml": self._edge_part(
+                    "hdr", "bottom", self.header_text, True, "0F4C81"
+                ),
+                "word/footer1.xml": self._edge_part(
+                    "ftr", "top", self.footer_text, False, "334155"
+                ),
+                "word/document.xml": _ox.lxml_bytes(self._doc),
+            },
+            sort_keys=False,
+        )
 
 
 def validate_ooxml_package(
-    docx_bytes: bytes,
-    *,
-    filename: str = "generated.docx",
+    docx_bytes: bytes, *, filename: str = "generated.docx"
 ) -> dict[str, Any]:
-    """
-    Verifies OOXML zip integrity, XML well-formedness across every XML/RELS member,
-    internal relationship target resolution, and clean `doc_firewall.py` re-ingestion.
-    """
+    """Verify OOXML ZIP integrity, XML well-formedness, rels, and doc_firewall safety."""
     with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as zf:
         names = set(zf.namelist())
-        missing = [part for part in REQUIRED_OOXML_PARTS if part not in names]
-        if missing:
+        if missing := [p for p in REQUIRED_OOXML_PARTS if p not in names]:
             raise ValueError(
                 f"Generated OOXML archive missing required parts: {missing}"
             )
-
-        for member in sorted(names):
-            if member.endswith((".xml", ".rels")):
-                etree.fromstring(zf.read(member))
-
-        doc_rels = etree.fromstring(zf.read("word/_rels/document.xml.rels"))
-        for rel in doc_rels:
-            target = rel.get("Target") or ""
-            target_mode = (rel.get("TargetMode") or "").lower()
-            if target_mode == "external" or target.startswith(("http://", "https://")):
-                raise ValueError(
-                    f"External relationship disallowed in OOXML output: {target}"
-                )
-            resolved = target if target.startswith("word/") else f"word/{target}"
-            if resolved not in names:
-                raise ValueError(f"Dangling OOXML relationship target: {resolved}")
-
+        if not _ox.validate_ooxml_xml_and_rels(zf, names):
+            raise ValueError("Invalid or external relationship in OOXML output.")
     fw = scan_document_security(
-        document_id=filename,
-        file_bytes=docx_bytes,
-        filename=filename,
+        document_id=filename, file_bytes=docx_bytes, filename=filename
     )
     if not fw.passed or fw.blocked_injection_count > 0:
-        cats = [f"{f.category}:{f.rationale}" for f in fw.findings]
-        raise ValueError(f"Generated OOXML failed doc_firewall security check: {cats}")
-
+        raise ValueError(
+            f"Generated OOXML failed doc_firewall security check: {[f'{f.category}:{f.rationale}' for f in fw.findings]}"
+        )
     return {
         "valid_ooxml": True,
         "parts_verified": len(names),

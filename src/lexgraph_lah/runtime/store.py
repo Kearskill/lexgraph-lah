@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 from typing import Protocol
 
@@ -20,14 +19,10 @@ from lexgraph_lah.security.attestation_ledger import AttestationSigner
 
 
 class ObligationStoreBackend(Protocol):
-    """Persistence protocol across memory | sqlite | postgres backends."""
-
     def create(self, record: ObligationLedgerRecord) -> ObligationLedgerRecord: ...
-
     def get(
         self, ledger_id: str, *, tenant_id: str
     ) -> ObligationLedgerRecord | None: ...
-
     def append_transition(
         self,
         record: ObligationLedgerRecord,
@@ -35,47 +30,14 @@ class ObligationStoreBackend(Protocol):
         *,
         expected_version: int,
     ) -> ObligationLedgerRecord: ...
-
     def list_tenant(self, *, tenant_id: str) -> list[ObligationLedgerRecord]: ...
 
 
-class InMemoryObligationBackend:
-    """Thread-safe in-memory obligation store with tenant isolation and CAS."""
+class InMemoryObligationBackend(SQLiteObligationBackend):
+    """In-memory SQLite-backed obligation store with tenant isolation and CAS."""
 
     def __init__(self) -> None:
-        self._lock = threading.RLock()
-        self._ledgers: dict[tuple[str, str], ObligationLedgerRecord] = {}
-
-    def create(self, record: ObligationLedgerRecord) -> ObligationLedgerRecord:
-        with self._lock:
-            self._ledgers[(record.tenant_id, record.ledger_id)] = record
-        return record
-
-    def get(self, ledger_id: str, *, tenant_id: str) -> ObligationLedgerRecord | None:
-        with self._lock:
-            return self._ledgers.get((tenant_id, ledger_id))
-
-    def append_transition(
-        self,
-        record: ObligationLedgerRecord,
-        receipt: TransitionReceipt,
-        *,
-        expected_version: int,
-    ) -> ObligationLedgerRecord:
-        key = (record.tenant_id, record.ledger_id)
-        with self._lock:
-            current = self._ledgers.get(key)
-            if current is None or current.version != expected_version:
-                raise ConcurrencyConflictError(
-                    f"CAS conflict for ledger '{record.ledger_id}' expected_version={expected_version}."
-                )
-            self._ledgers[key] = record
-        return record
-
-    def list_tenant(self, *, tenant_id: str) -> list[ObligationLedgerRecord]:
-        with self._lock:
-            items = [v for (tid, _), v in self._ledgers.items() if tid == tenant_id]
-        return sorted(items, key=lambda r: (r.updated_at, r.ledger_id), reverse=True)
+        super().__init__(db_path=":memory:")
 
 
 class ObligationStore:
@@ -94,14 +56,15 @@ class ObligationStore:
         else:
             kind = (backend_kind or settings.obligation_store_backend).strip().lower()
             dsn = (postgres_dsn or settings.obligation_postgres_dsn).strip()
-            if kind == "postgres" and dsn:
-                self.backend = PostgresObligationBackend(dsn)
-            elif kind == "sqlite":
-                self.backend = SQLiteObligationBackend(
-                    db_path or settings.obligation_db_path
+            self.backend = (
+                PostgresObligationBackend(dsn)
+                if kind == "postgres" and dsn
+                else (
+                    SQLiteObligationBackend(db_path or settings.obligation_db_path)
+                    if kind == "sqlite"
+                    else InMemoryObligationBackend()
                 )
-            else:
-                self.backend = InMemoryObligationBackend()
+            )
 
     def save_ledger(self, record: ObligationLedgerRecord) -> ObligationLedgerRecord:
         return self.backend.create(record)
@@ -123,21 +86,18 @@ class ObligationStore:
         expected_version: int | None = None,
         signer: AttestationSigner | None = None,
     ) -> tuple[ObligationLedgerRecord, TransitionReceipt]:
-        current = self.backend.get(ledger_id, tenant_id=tenant_id)
-        if current is None:
+        cur = self.backend.get(ledger_id, tenant_id=tenant_id)
+        if cur is None:
             raise KeyError(
                 f"Obligation ledger '{ledger_id}' not found for tenant '{tenant_id}'."
             )
-        target_ver = current.version if expected_version is None else expected_version
-        if current.version != target_ver:
+        tv = cur.version if expected_version is None else expected_version
+        if cur.version != tv:
             raise ConcurrencyConflictError(
-                f"CAS conflict: current version {current.version} != expected {target_ver}."
+                f"CAS conflict: current version {cur.version} != expected {tv}."
             )
-        updated, receipt = apply_obligation_event(current, event, signer=signer)
-        persisted = self.backend.append_transition(
-            updated, receipt, expected_version=target_ver
-        )
-        return persisted, receipt
+        upd, rc = apply_obligation_event(cur, event, signer=signer)
+        return self.backend.append_transition(upd, rc, expected_version=tv), rc
 
 
 default_obligation_store = ObligationStore()

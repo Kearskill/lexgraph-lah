@@ -8,7 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from lexgraph_lah.cli.audit_cli import _evaluate_exit_code
+from lexgraph_lah.cli.audit_cli import _evaluate_exit_code, add_args_dsl
 from lexgraph_lah.cli.sarif import CLIAuditFinding
 from lexgraph_lah.cli.v2_exposure_cli import (
     emit_cli_output,
@@ -29,40 +29,47 @@ from lexgraph_lah.runtime import (
 from lexgraph_lah.schemas.domain import RiskSeverity
 from lexgraph_lah.spreadsheet import compile_remediated_xlsx, scan_xlsx_schedule
 
+_XLSX_ARGS = """
+file|pos|-|None|-|-
+--as-of|opt|as_of|2026-09-15|-|-
+--regimes|opt|-|@r|-|-
+--remediate-out|path|remediate_out|None|-|-
+--rehydrate-pii|flag|rehydrate_pii|-|-|-
+--format|opt|fmt|json|json,table,markdown,sarif,junit|-
+--fail-on|opt|fail_on|BREACH|BREACH,WARNING,NONE|-
+--output|path|-|None|-|-
+"""
+_OBL_ARGS = """
+--action|req|-|-|compile,event,export-ics|-
+--db|opt|-|:memory:|-|-
+--ledger-id|opt|ledger_id|CLI-LEDGER-001|-|-
+--doc-id|opt|doc_id|CLI-CONTRACT-001|-|-
+--territory|opt|-|W.P. Kuala Lumpur|-|-
+--weekend-override|opt|weekend_override|auto|-|-
+--regimes|opt|-|@r|-|-
+--event-type|opt|event_type|CONTRACT_SIGNED|-|-
+--occurred-at|opt|occurred_at|2026-08-24T10:00:00+08:00|-|-
+--format|opt|fmt|json|json,ics,table|-
+--output|path|-|None|-|-
+"""
+
 
 def run_xlsx_audit_cli(argv: list[str] | None = None) -> int:
     """Offline `lexgraph-lah xlsx-audit` firewall, formula DAG & schedule trap auditor."""
     p = argparse.ArgumentParser(prog="lexgraph-lah xlsx-audit")
-    p.add_argument("file", type=Path)
-    p.add_argument("--as-of", dest="as_of", default="2026-09-15")
-    p.add_argument("--regimes", default=",".join(ALL_SUPPORTED_REGIMES))
-    p.add_argument("--remediate-out", dest="remediate_out", type=Path, default=None)
-    p.add_argument("--rehydrate-pii", dest="rehydrate_pii", action="store_true")
-    p.add_argument(
-        "--format",
-        dest="fmt",
-        choices=("json", "table", "markdown", "sarif", "junit"),
-        default="json",
-    )
-    p.add_argument(
-        "--fail-on",
-        dest="fail_on",
-        choices=("BREACH", "WARNING", "NONE"),
-        default="BREACH",
-    )
-    p.add_argument("--output", type=Path, default=None)
+    add_args_dsl(p, _XLSX_ARGS, {"r": ",".join(ALL_SUPPORTED_REGIMES)})
     args = p.parse_args(argv)
-
-    raw_bytes = args.file.read_bytes()
+    fp = Path(args.file)
+    raw_bytes = fp.read_bytes()
     eff_d = date.fromisoformat(args.as_of)
     regs = normalize_regimes([r.strip() for r in args.regimes.split(",") if r.strip()])
     rep = scan_xlsx_schedule(
-        raw_bytes, document_id=args.file.stem, as_of_date=eff_d, regimes=regs
+        raw_bytes, document_id=fp.stem, as_of_date=eff_d, regimes=regs
     )
     if args.remediate_out is not None:
         rem_bytes, _ = compile_remediated_xlsx(
             raw_bytes,
-            document_id=args.file.stem,
+            document_id=fp.stem,
             as_of_date=eff_d,
             regimes=regs,
             audit_session_id=rep.audit_session_id,
@@ -70,13 +77,12 @@ def run_xlsx_audit_cli(argv: list[str] | None = None) -> int:
         )
         args.remediate_out.parent.mkdir(parents=True, exist_ok=True)
         args.remediate_out.write_bytes(rem_bytes)
-
     findings = [
         CLIAuditFinding(
             rule_id=f.rule_id,
             category=f.regime,
             severity=RiskSeverity(f.severity),
-            artifact_uri=args.file.name,
+            artifact_uri=fp.name,
             clause_id=f"{f.sheet}:R{f.row}",
             start_line=f.row,
             message=f.summary,
@@ -90,11 +96,8 @@ def run_xlsx_audit_cli(argv: list[str] | None = None) -> int:
         suite_name="lexgraph-lah-xlsx",
         as_of_date=eff_d,
         regimes=regs,
-        table_text=f"XLSX {args.file.name}: firewall={rep.firewall_passed} traps={traps}",
-        markdown_text=(
-            f"## XLSX Audit: {args.file.name}\n"
-            f"- **Firewall Passed:** `{rep.firewall_passed}` | **Traps:** `{traps}`"
-        ),
+        table_text=f"XLSX {fp.name}: firewall={rep.firewall_passed} traps={traps}",
+        markdown_text=f"## XLSX Audit: {fp.name}\n- **Firewall Passed:** `{rep.firewall_passed}` | **Traps:** `{traps}`",
         json_text=rep.model_dump_json(indent=2),
     )
     emit_cli_output(rendered, args.output)
@@ -104,25 +107,8 @@ def run_xlsx_audit_cli(argv: list[str] | None = None) -> int:
 def run_obligations_cli(argv: list[str] | None = None) -> int:
     """Offline `lexgraph-lah obligations` compiler, CAS event driver & .ics exporter."""
     p = argparse.ArgumentParser(prog="lexgraph-lah obligations")
-    p.add_argument(
-        "--action", choices=("compile", "event", "export-ics"), required=True
-    )
-    p.add_argument("--db", default=":memory:")
-    p.add_argument("--ledger-id", dest="ledger_id", default="CLI-LEDGER-001")
-    p.add_argument("--doc-id", dest="doc_id", default="CLI-CONTRACT-001")
-    p.add_argument("--territory", default="W.P. Kuala Lumpur")
-    p.add_argument("--weekend-override", dest="weekend_override", default="auto")
-    p.add_argument("--regimes", default=",".join(ALL_SUPPORTED_REGIMES))
-    p.add_argument("--event-type", dest="event_type", default="CONTRACT_SIGNED")
-    p.add_argument(
-        "--occurred-at", dest="occurred_at", default="2026-08-24T10:00:00+08:00"
-    )
-    p.add_argument(
-        "--format", dest="fmt", choices=("json", "ics", "table"), default="json"
-    )
-    p.add_argument("--output", type=Path, default=None)
+    add_args_dsl(p, _OBL_ARGS, {"r": ",".join(ALL_SUPPORTED_REGIMES)})
     args = p.parse_args(argv)
-
     store = ObligationStore(backend=SQLiteObligationBackend(args.db))
     if args.action == "compile":
         regs = normalize_regimes(
@@ -149,19 +135,20 @@ def run_obligations_cli(argv: list[str] | None = None) -> int:
             tenant_id="default-tenant",
         )
     else:
-        loaded = store.get_ledger(args.ledger_id, tenant_id="default-tenant")
-        if loaded is None:
+        if (
+            loaded := store.get_ledger(args.ledger_id, tenant_id="default-tenant")
+        ) is None:
             raise KeyError(f"Ledger '{args.ledger_id}' not found.")
         rec = loaded
-
-    if args.action == "export-ics" or args.fmt == "ics":
-        rendered = export_obligations_ics(rec, include_dormant=True)
-    elif args.fmt == "table":
-        rendered = (
+    rendered = (
+        export_obligations_ics(rec, include_dormant=True)
+        if (args.action == "export-ics" or args.fmt == "ics")
+        else (
             f"Ledger {rec.ledger_id} v{rec.version}: {len(rec.obligations)} obligations"
+            if args.fmt == "table"
+            else rec.model_dump_json(indent=2)
         )
-    else:
-        rendered = rec.model_dump_json(indent=2)
+    )
     emit_cli_output(rendered, args.output)
     return 0
 
