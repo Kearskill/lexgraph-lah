@@ -58,7 +58,7 @@ class ContractLSPServer:
                             "codeActionProvider": {"codeActionKinds": ["quickfix"]},
                             "documentSymbolProvider": True,
                         },
-                        "serverInfo": {"name": "lexgraph-lah-lsp", "version": "2.0.0"},
+                        "serverInfo": {"name": "lexgraph-lah-lsp", "version": "2.0.1"},
                     },
                 }
             )

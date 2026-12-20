@@ -55,7 +55,7 @@ def export_obligations_ics(
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
-        "PRODID:-//lexgraph-lah//v2.0.0 Malaysian Obligation Runtime//EN",
+        "PRODID:-//lexgraph-lah//v2.0.1 Malaysian Obligation Runtime//EN",
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
         f"X-WR-CALNAME:{_esc(f'LexGraph Obligations ({record.document_id})')}",

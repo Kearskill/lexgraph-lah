@@ -2,6 +2,25 @@
 
 All notable changes to `lexgraph-lah` are documented in this file using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [2.0.1] - 2026-12-21
+
+### Added
+- **Git Bug Archeology & Generative Property Suite (`tests/property/`):** Audited `93` commits and cataloged `70` historical defects (`HIST-01`..`HIST-70`) in [docs/BUG_ARCHEOLOGY_LEDGER.md](docs/BUG_ARCHEOLOGY_LEDGER.md), converting each into generative `Hypothesis` property tests and `RuleBasedStateMachine` workflows with `97.06%` mutation kill rate (`scripts/mutation_gate.py`).
+- **Formal Proofs & Symbolic Verification (`tests/formal/`):** Added executable `Z3` SMT proofs (`PROVED (UNSAT)`) and `CrossHair` symbolic checks across bi-temporal/territorial isolation, deontic meet-semilattice & modality separation, exact `Decimal` monetary/Act 378/DAG algebra, length-prefixed AAD & CAS receipt chains, Johor 2025 cutover rollover, and LSP UTF-16 sync ([docs/FORMAL_INVARIANTS.md](docs/FORMAL_INVARIANTS.md)).
+- **Hot-Path Benchmark Harness:** Added reproducible benchmark & profiling suite (`scripts/bench_hotpaths.py`) and quantitative report ([docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md)).
+
+### Fixed
+- Resolved `17` formally discovered counterexample classes (`CX-01`..`CX-17`) with permanent regression tests in `tests/formal/test_counterexample_regressions.py` covering PII AAD colon collisions & Redis RMW races, receipt/ledger hash integrity, DOCX/PDF/XLSX firewall ceilings, Johor 2025 calendar cutover monotonicity, hybrid retrieval OCR/NaN/regime isolation, tenant/PII cache digest aliasing, deal-room voluntary-delta/MUS/`Decimal` split-invoice checks, Excel formula DAG cycles/errors/precedence, LSP `\r`/surrogate sync, multi-recipient deontic dedup & envelope cache isolation, and `Decimal` IRR `Emax` overflow.
+- Fixed a `_TrigramCorpusIndex` cache-key omission (`is_overruled`) caught during Phase 4 property testing.
+
+### Changed
+- **Structural Unification (`src/lexgraph_lah`):** Collapsed duplicate storage/SQL/codec backends, DSL rule parsing, OOXML helpers, and transport wiring into shared kernels (`-19,019` net SLOC / `-31.8%`, `64,997 -> 44,503` total lines) while preserving 100% REST/SSE, 24-tool MCP, Word Add-in, LSP, CLI, schema, and corpus parity.
+
+### Performance
+- Reduced single-pass `cProfile` calls from `5,600,526` (`3.151 s`) to `43,463` (`0.053 s`) (**128.9x fewer calls**, **59.5x faster overall**).
+- Hot-path `p50` speedups: `hybrid_retrieval` **428.5x**, `get_default_temporal_store()` cold CoW clone **153.1x**, `deontic_resolve` **82.5x**, `temporal_store_pit` **63.8x**, `symbolic_audit` **33.1x**, `portfolio_20` **27.9x** (`71.6x` uninstrumented `cProfile`), `deal_room_5doc` **4.10x**, `ooxml_firewalls` **1.75x**, and `pii_vault_roundtrip` **1.27x**.
+- End-to-end 5-trial mock ablation benchmark latency improved **`1.60 ms / 24.73 ms` -> `0.42 ms / 17.20 ms`** (p50 / p95) at `100.00%` determinism & verdict accuracy and `0.00%` temporal contamination.
+
 ## [2.0.0] - 2026-12-08
 
 ### Added
