@@ -198,6 +198,22 @@ def _fmt_bound(c: _d.DeonticConstraint) -> str:
     )
 
 
+def _clone_envelope(env: _d.CompositeDeonticEnvelope) -> _d.CompositeDeonticEnvelope:
+    """Fast shallow structural clone isolating mutable containers without copy.deepcopy."""
+    return _d.CompositeDeonticEnvelope.model_construct(
+        as_of_date=env.as_of_date,
+        territorial_scope=env.territorial_scope,
+        regimes_evaluated=list(env.regimes_evaluated),
+        active_node_ids=list(env.active_node_ids),
+        pending_commencement_node_ids=list(env.pending_commencement_node_ids),
+        resolved_bounds=dict(env.resolved_bounds),
+        pre_commencement_advisories=dict(env.pre_commencement_advisories),
+        recipient_obligations=dict(env.recipient_obligations),
+        inter_regime_conflicts=list(env.inter_regime_conflicts),
+        envelope_hash=env.envelope_hash,
+    )
+
+
 class DeonticEnvelopeResolver:
     """Zero-token O(V + E) Multi-Regime Deontic Conflict Solver."""
 
@@ -259,7 +275,7 @@ class DeonticEnvelopeResolver:
             )
             with lock:
                 if (hit := cache.get(ck)) is not None:
-                    return hit.model_copy(deep=True)
+                    return _clone_envelope(hit)
         active = self.filter_active_nodes_for_regimes(tregs, as_of_date, sc)
         tset = set(tregs)
 
@@ -455,6 +471,6 @@ class DeonticEnvelopeResolver:
             with lock:
                 if len(cache) >= 256:
                     cache.clear()
-                cache[ck] = res.model_copy(deep=True)
-            return res.model_copy(deep=True)
+                cache[ck] = _clone_envelope(res)
+            return _clone_envelope(res)
         return res

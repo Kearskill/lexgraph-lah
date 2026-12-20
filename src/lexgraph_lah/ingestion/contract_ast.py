@@ -1,3 +1,4 @@
+import functools
 import importlib
 import io
 import os
@@ -5,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import zipfile
 import zlib
 from dataclasses import dataclass
@@ -371,6 +373,7 @@ def _classify_sla_match(
     return False, bool(_MOD_RES["asp_sla"].search(f"{pre} {post[:28]}")), is_st
 
 
+@functools.lru_cache(maxsize=512)
 def extract_numeric_sla_from_text(text: str) -> tuple[float | None, float | None]:
     """Extracts `(incident_notice_hours, full_report_days)` supporting EN/BM digits, word-numbers, and deferral floors."""
     low = canonicalize_legal_text(text).lower()
@@ -989,6 +992,28 @@ def _make_clause_node(
     )
 
 
+_AST_CACHE_LOCK = threading.RLock()
+_AST_TEXT_CACHE: dict[
+    tuple[str, str, Literal["vault", "legacy"]],
+    tuple[_d.ContractASTGraph, dict[str, str]],
+] = {}
+
+
+def _clone_ast(g: _d.ContractASTGraph) -> _d.ContractASTGraph:
+    return _d.ContractASTGraph.model_construct(
+        document_id=g.document_id,
+        source_format=g.source_format,
+        scrubbed_text=g.scrubbed_text,
+        raw_sha256=g.raw_sha256,
+        clauses=list(g.clauses),
+        edges=list(g.edges),
+        narrow_definition_traps=list(g.narrow_definition_traps),
+        shadow_override_traps=list(g.shadow_override_traps),
+        ocr_metadata=dict(g.ocr_metadata) if g.ocr_metadata is not None else None,
+        requires_ocr_abstention=g.requires_ocr_abstention,
+    )
+
+
 def build_contract_ast(
     document_id: str,
     raw_text: str | None = None,
@@ -999,6 +1024,17 @@ def build_contract_ast(
     ocr_adapter: OCRAdapter | None = None,
 ) -> tuple[_d.ContractASTGraph, ReversiblePIIVault]:
     """Ingests `.docx`/`.pdf`/text, scrubs PII, segments clauses/tables, and detects AST traps."""
+    ack: tuple[str, str, Literal["vault", "legacy"]] | None = (
+        (document_id, raw_text, token_style)
+        if file_bytes is None and ocr_adapter is None and raw_text is not None
+        else None
+    )
+    if ack is not None:
+        with _AST_CACHE_LOCK:
+            if (ahit := _AST_TEXT_CACHE.get(ack)) is not None:
+                return _clone_ast(ahit[0]), ReversiblePIIVault(
+                    initial_mapping=ahit[1], token_style=token_style
+                )
     fmt, pparas, full_t, dtbls, ometa = extract_contract_paragraphs(
         raw_text=raw_text,
         file_bytes=file_bytes,
@@ -1355,7 +1391,7 @@ def build_contract_ast(
                         False,
                         f"{sc.clause_id} cross-references {tid}.",
                     )
-    return _d.ContractASTGraph(
+    ast_out = _d.ContractASTGraph(
         document_id=document_id,
         source_format=fmt,
         scrubbed_text=scr,
@@ -1368,4 +1404,11 @@ def build_contract_ast(
         requires_ocr_abstention=bool(
             ometa and ometa.get("abstention_recommended") is True
         ),
-    ), vault
+    )
+    if ack is not None:
+        with _AST_CACHE_LOCK:
+            if len(_AST_TEXT_CACHE) >= 256:
+                _AST_TEXT_CACHE.pop(next(iter(_AST_TEXT_CACHE)))
+            _AST_TEXT_CACHE[ack] = (ast_out, vault.token_map)
+        return _clone_ast(ast_out), vault
+    return ast_out, vault

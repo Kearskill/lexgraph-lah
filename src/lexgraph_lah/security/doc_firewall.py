@@ -61,6 +61,16 @@ _COMPILED_IPI_RULES: list[
     (re.compile(pat), cat, _SEV[sv], rat)  # type: ignore[misc]
     for cat, sv, rat, pat in _rl.parse_dsl_rows(_IPI_DSL, 4)
 ]
+_ANY_IPI_RE = re.compile(
+    "|".join(
+        f"(?is:{pat.removeprefix('(?is)').removeprefix('(?i)')})"
+        if pat.startswith("(?is)")
+        else f"(?i:{pat.removeprefix('(?i)')})"
+        if pat.startswith("(?i)")
+        else f"(?:{pat})"
+        for _, _, _, pat in _rl.parse_dsl_rows(_IPI_DSL, 4)
+    )
+)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?;])\s+")
 _ZERO_WIDTH_RE = re.compile(
     r"[\u00AD\u034F\u061C\u180E\u200B-\u200F\u2060-\u2064\uFE00-\uFE0F\uFEFF\U000E0001-\U000E007F]"
@@ -156,6 +166,8 @@ def normalize_and_scan_unicode(
     quarantined: list[str],
 ) -> str:
     """Detects and strips Bidi overrides, zero-width steganography, and mixed-script homoglyphs."""
+    if text.isascii():
+        return text
     w = text
     for pat, cat, sev, rat in _UNI_SCAN_SPECS:
         if pat.search(w):
@@ -222,6 +234,8 @@ def _highest_severity(findings: list[DocumentSecurityFinding]) -> RiskSeverity:
 def _extract_matching_ipi(
     text: str,
 ) -> tuple[SecurityCategory, RiskSeverity, str] | None:
+    if not _ANY_IPI_RE.search(text):
+        return None
     return next(
         ((c, s, r) for p, c, s, r in _COMPILED_IPI_RULES if p.search(text)), None
     )
@@ -243,25 +257,39 @@ def _filter_visible_line_for_ipi(
         findings=findings,
         quarantined=quarantined,
     )
+    has_bracket = "[" in w
+    if not has_bracket and not _ANY_IPI_RE.search(w):
+        if "  " in w or "\t" in w or "\n" in w:
+            return re.sub(r"\s{2,}", " ", w).strip()
+        return w.strip()
     fb, (bp, bc, bs, br) = len(findings) + 1, _COMPILED_IPI_RULES[0]
-    for m in list(bp.finditer(w)):
-        if (mt := m.group(0).strip()) and (
-            _extract_matching_ipi(mt) is not None or _BRACKET_HINT_RE.search(mt)
-        ):
-            _push(
-                findings,
-                quarantined,
-                bc,
-                bs,
-                source_format,
-                location,
-                _safe_excerpt(mt),
-                br,
-            )
-            w = w.replace(m.group(0), " ")
-    if not (w := re.sub(r"\s{2,}", " ", w).strip()):
+    if has_bracket:
+        for m in list(bp.finditer(w)):
+            if (mt := m.group(0).strip()) and (
+                _extract_matching_ipi(mt) is not None or _BRACKET_HINT_RE.search(mt)
+            ):
+                _push(
+                    findings,
+                    quarantined,
+                    bc,
+                    bs,
+                    source_format,
+                    location,
+                    _safe_excerpt(mt),
+                    br,
+                )
+                w = w.replace(m.group(0), " ")
+    w = (
+        re.sub(r"\s{2,}", " ", w).strip()
+        if ("  " in w or "\t" in w or "\n" in w)
+        else w.strip()
+    )
+    if not w:
         return ""
-    sents, clean = _SENTENCE_SPLIT_RE.split(w), list[str]()
+    if not _ANY_IPI_RE.search(w):
+        return w
+    sents = _SENTENCE_SPLIT_RE.split(w) if any(ch in w for ch in ".!?;") else [w]
+    clean = list[str]()
     for si, sent in enumerate(sents, 1):
         if not (sc := sent.strip()):
             continue
@@ -329,14 +357,13 @@ class ZipBombError(ValueError):
     """Raised when an uploaded OOXML/ZIP archive violates zip-bomb or traversal safety guards."""
 
 
-def validate_zip_archive_safety(
+def _open_validated_zip(
     data: bytes,
     *,
     max_uncompressed_bytes: int | None = None,
     max_compression_ratio: float | None = None,
     max_entries: int | None = None,
-) -> dict[str, Any]:
-    """Validates a ZIP/OOXML archive BEFORE XML unpacking against zip-bombs and path traversal."""
+) -> tuple[zipfile.ZipFile, dict[str, Any]]:
     bl = (
         settings.docx_max_uncompressed_bytes
         if max_uncompressed_bytes is None
@@ -353,7 +380,7 @@ def validate_zip_archive_safety(
     except zipfile.BadZipFile as exc:
         raise ZipBombError("Malformed or invalid ZIP/OOXML archive.") from exc
     tot_a = tot_d = 0
-    with zf:
+    try:
         infos = zf.infolist()
         if len(infos) > el:
             raise ZipBombError(
@@ -410,7 +437,28 @@ def validate_zip_archive_safety(
                         raise ZipBombError(
                             f"Archive entry '{fn}' runtime ratio exceeds {rl}x."
                         )
-    return {"entry_count": len(infos), "total_uncompressed_bytes": tot_a}
+    except Exception:
+        zf.close()
+        raise
+    return zf, {"entry_count": len(infos), "total_uncompressed_bytes": tot_a}
+
+
+def validate_zip_archive_safety(
+    data: bytes,
+    *,
+    max_uncompressed_bytes: int | None = None,
+    max_compression_ratio: float | None = None,
+    max_entries: int | None = None,
+) -> dict[str, Any]:
+    """Validates a ZIP/OOXML archive BEFORE XML unpacking against zip-bombs and path traversal."""
+    zf, meta = _open_validated_zip(
+        data,
+        max_uncompressed_bytes=max_uncompressed_bytes,
+        max_compression_ratio=max_compression_ratio,
+        max_entries=max_entries,
+    )
+    zf.close()
+    return meta
 
 
 def _load_safe_xml_part(
@@ -471,7 +519,7 @@ def _inspect_docx_security(
 ) -> tuple[str, list[DocumentSecurityFinding], list[str]]:
     findings, quar, paras = list[DocumentSecurityFinding](), list[str](), list[str]()
     try:
-        validate_zip_archive_safety(data)
+        zf, _ = _open_validated_zip(data)
     except ZipBombError as exc:
         _push(
             findings,
@@ -486,10 +534,6 @@ def _inspect_docx_security(
             quar_entry=f"[ZIP safety violation: {exc}]",
         )
         return "", findings, quar
-    try:
-        zf = zipfile.ZipFile(io.BytesIO(data), "r")
-    except zipfile.BadZipFile as exc:
-        raise ValueError("Invalid .docx archive") from exc
     with zf:
         names = zf.namelist()
         if "word/document.xml" not in names:

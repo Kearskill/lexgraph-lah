@@ -67,6 +67,9 @@ class ReversiblePIIVault:
         self._raw_to_token: dict[tuple[str, str], str] = {}
         self._entity_counts: dict[str, int] = {}
         self._token_style = token_style
+        self._rehydrate_re: re.Pattern[str] | None = None
+        self._rehydrate_map: dict[str, str] = {}
+        self._rehydrate_dirty: bool = True
         for tok, raw_val in self._token_to_raw.items():
             if mv := _VAULT_TOK_PARSE_RE.match(tok):
                 lbl, idx = _TOKEN_LABEL_TO_ENTITY.get(mv[1], mv[1]), int(mv[2])
@@ -85,8 +88,38 @@ class ReversiblePIIVault:
     def scrub(self, text: str) -> tuple[str, PIIScrubSummary]:
         t0, masked = time.perf_counter(), text
         counts, seen, ph = dict[str, int](), set[tuple[str, str]](), dict[str, str]()
+        has_at = "@" in masked
+        has_digit = any(ch.isdigit() for ch in masked)
+        if not has_at and not has_digit:
+            return masked, PIIScrubSummary(
+                original_length=len(text),
+                masked_text=masked,
+                redaction_count=0,
+                placeholders=ph,
+                entity_counts=counts,
+                scrub_latency_ms=round((time.perf_counter() - t0) * 1000.0, 4),
+            )
+        low = masked.lower()
+        has_dash = "-" in masked
         with self._lock:
             for lbl, pat in _PATTERN_SPECS:
+                if lbl == "EMAIL":
+                    if not has_at:
+                        continue
+                elif (
+                    not has_digit
+                    or lbl == "MY_NRIC"
+                    and not has_dash
+                    or lbl == "MY_KWSP"
+                    and "kwsp" not in low
+                    and "epf" not in low
+                    or (
+                        lbl == "MY_PERKESO"
+                        and "perkeso" not in low
+                        and "socso" not in low
+                    )
+                ):
+                    continue
                 tp, hp = _VAULT_TOKEN_LABELS.get(lbl, lbl), pat.groups >= 2
 
                 def _repl(
@@ -107,6 +140,7 @@ class ReversiblePIIVault:
                         self._entity_counts[ent] = nxt
                         self._raw_to_token[(ent, raw)] = tok
                         self._token_to_raw[tok] = raw
+                        self._rehydrate_dirty = True
                     if (ent, raw) not in seen:
                         seen.add((ent, raw))
                         counts[ent] = counts.get(ent, 0) + 1
@@ -126,15 +160,37 @@ class ReversiblePIIVault:
     def rehydrate(self, text: str) -> str:
         """Restores original PII locally from ephemeral vault tokens in one pass."""
         with self._lock:
-            items = sorted(
-                self._token_to_raw.items(), key=lambda kv: len(kv[0]), reverse=True
-            )
-            mapping = {tok: raw for tok, raw in items if tok}
-        if not mapping:
+            if not self._token_to_raw:
+                return text
+            if self._rehydrate_dirty or self._rehydrate_re is None:
+                items = sorted(
+                    self._token_to_raw.items(), key=lambda kv: len(kv[0]), reverse=True
+                )
+                mapping = {tok: raw for tok, raw in items if tok}
+                self._rehydrate_map = mapping
+                self._rehydrate_re = (
+                    re.compile("|".join(re.escape(k) for k, _ in items if k))
+                    if mapping
+                    else None
+                )
+                self._rehydrate_dirty = False
+            pat = self._rehydrate_re
+            mapping = self._rehydrate_map
+        if pat is None or not mapping:
             return text
-        return re.compile("|".join(re.escape(k) for k, _ in items)).sub(
-            lambda m: mapping[m[0]], text
-        )
+        if (
+            self._token_style == "vault"
+            and "[" not in text
+            and all(k.startswith("[") for k in mapping)
+        ):
+            return text
+        if (
+            self._token_style == "legacy"
+            and "<" not in text
+            and all(k.startswith("<") for k in mapping)
+        ):
+            return text
+        return pat.sub(lambda m: mapping[m[0]], text)
 
     def persist_session(
         self,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import threading
 from datetime import date
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -60,8 +61,12 @@ def _split_clauses(text: str) -> list[str]:
     return out
 
 
+_WIN_CACHE_LOCK = threading.RLock()
+_WIN_CTX_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+
 def _resolve_seed(store: TemporalGraphStore, pid: str) -> _d.StatutoryNode:
-    nodes = store.nodes
+    nodes = store._nodes if hasattr(store, "_nodes") else store.nodes
     if pid in nodes:
         return nodes[pid]
     low = pid.strip().lower()
@@ -78,20 +83,46 @@ def _same_versions(
         _d.TemporalEdgeType.SUPERSEDED_BY,
         _d.TemporalEdgeType.AMENDS,
     }
-    seen, q, nodes, edges = {seed.node_id}, [seed.node_id], store.nodes, store.edges
-    while q:
-        cur = q.pop(0)
-        for e in edges:
-            if e.edge_type not in etypes:
-                continue
-            nxt = (
-                e.target_id
-                if e.source_id == cur
-                else (e.source_id if e.target_id == cur else "")
-            )
-            if nxt and nxt in nodes and nxt not in seen:
-                seen.add(nxt)
-                q.append(nxt)
+    has_idx = hasattr(store, "_ensure_edge_indexes") and hasattr(store, "_nodes")
+    if has_idx:
+        store._ensure_edge_indexes()
+        nodes = store._nodes
+        es = store._edges_by_source
+        et = store._edges_by_target
+        seen, q = {seed.node_id}, [seed.node_id]
+        while q:
+            cur = q.pop(0)
+            for e in es.get(cur, ()):
+                if (
+                    e.edge_type in etypes
+                    and e.target_id in nodes
+                    and e.target_id not in seen
+                ):
+                    seen.add(e.target_id)
+                    q.append(e.target_id)
+            for e in et.get(cur, ()):
+                if (
+                    e.edge_type in etypes
+                    and e.source_id in nodes
+                    and e.source_id not in seen
+                ):
+                    seen.add(e.source_id)
+                    q.append(e.source_id)
+    else:
+        seen, q, nodes, edges = {seed.node_id}, [seed.node_id], store.nodes, store.edges
+        while q:
+            cur = q.pop(0)
+            for e in edges:
+                if e.edge_type not in etypes:
+                    continue
+                nxt = (
+                    e.target_id
+                    if e.source_id == cur
+                    else (e.source_id if e.target_id == cur else "")
+                )
+                if nxt and nxt in nodes and nxt not in seen:
+                    seen.add(nxt)
+                    q.append(nxt)
     seen.update(
         k
         for k, c in nodes.items()
@@ -192,11 +223,17 @@ def diff_statute_lineage(
             _d.TemporalEdgeType.REPEALED_BY,
         }
         trs, seen_tr = [], set[tuple[str, str, str, date]]()
-        for e in store.edges:
+        if hasattr(store, "_edges_by_source") and hasattr(
+            store, "_ensure_edge_indexes"
+        ):
+            store._ensure_edge_indexes()
+            src_edges = (e for vid in vids for e in store._edges_by_source.get(vid, ()))
+        else:
+            src_edges = (e for e in store.edges if e.source_id in vids)
+        for e in src_edges:
             k = (e.source_id, e.target_id, e.edge_type.value, e.effective_date)
             if (
-                e.source_id in vids
-                and e.edge_type in t_types
+                e.edge_type in t_types
                 and from_date < e.effective_date <= to_date
                 and k not in seen_tr
             ):
@@ -273,41 +310,46 @@ def diff_statute_lineage(
                 to_span_id=tsid if t or ct != "REMOVED" else None,
             )
 
-        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
-            None, fc_l, tc_l
-        ).get_opcodes():
-            if tag == "equal":
-                red.extend(
-                    _seg("UNCHANGED", fc_l[i1 + i], tc_l[j1 + i])
-                    for i in range(i2 - i1)
-                )
-            elif tag == "delete":
-                removed.extend(fc_l[i1:i2])
-                red.extend(_seg("REMOVED", f=x) for x in fc_l[i1:i2])
-            elif tag == "insert":
-                added.extend(tc_l[j1:j2])
-                red.extend(_seg("ADDED", t=x) for x in tc_l[j1:j2])
-            else:
-                ds, ins = fc_l[i1:i2], tc_l[j1:j2]
-                cl = min(len(ds), len(ins))
-                for i in range(cl):
-                    if (
-                        difflib.SequenceMatcher(
-                            None, ds[i].lower(), ins[i].lower()
-                        ).ratio()
-                        >= 0.40
-                    ):
-                        sg = _seg("MODIFIED", ds[i], ins[i])
-                        mod.append(sg)
-                        red.append(sg)
-                    else:
-                        removed.append(ds[i])
-                        added.append(ins[i])
-                        red.extend([_seg("REMOVED", f=ds[i]), _seg("ADDED", t=ins[i])])
-                removed.extend(ds[cl:])
-                red.extend(_seg("REMOVED", f=x) for x in ds[cl:])
-                added.extend(ins[cl:])
-                red.extend(_seg("ADDED", t=x) for x in ins[cl:])
+        if ftxt == ttxt:
+            red.extend(_seg("UNCHANGED", c, c) for c in fc_l)
+        else:
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+                None, fc_l, tc_l
+            ).get_opcodes():
+                if tag == "equal":
+                    red.extend(
+                        _seg("UNCHANGED", fc_l[i1 + i], tc_l[j1 + i])
+                        for i in range(i2 - i1)
+                    )
+                elif tag == "delete":
+                    removed.extend(fc_l[i1:i2])
+                    red.extend(_seg("REMOVED", f=x) for x in fc_l[i1:i2])
+                elif tag == "insert":
+                    added.extend(tc_l[j1:j2])
+                    red.extend(_seg("ADDED", t=x) for x in tc_l[j1:j2])
+                else:
+                    ds, ins = fc_l[i1:i2], tc_l[j1:j2]
+                    cl = min(len(ds), len(ins))
+                    for i in range(cl):
+                        if (
+                            difflib.SequenceMatcher(
+                                None, ds[i].lower(), ins[i].lower()
+                            ).ratio()
+                            >= 0.40
+                        ):
+                            sg = _seg("MODIFIED", ds[i], ins[i])
+                            mod.append(sg)
+                            red.append(sg)
+                        else:
+                            removed.append(ds[i])
+                            added.append(ins[i])
+                            red.extend(
+                                [_seg("REMOVED", f=ds[i]), _seg("ADDED", t=ins[i])]
+                            )
+                    removed.extend(ds[cl:])
+                    red.extend(_seg("REMOVED", f=x) for x in ds[cl:])
+                    added.extend(ins[cl:])
+                    red.extend(_seg("ADDED", t=x) for x in ins[cl:])
         gaz = _related_gazettes(store, vers, trs, from_date, to_date)
     return _d.StatutoryVersionDiff(
         provision_id=seed.node_id,
@@ -360,10 +402,40 @@ def compute_statutory_window_context(
         store = get_default_temporal_store()
     from lexgraph_lah.graph.deontic_solver import (
         DeonticEnvelopeResolver,
+        _clone_envelope,
         normalize_regimes,
     )
 
     regs = normalize_regimes(regimes) if regimes else ["ACT_709"]
+    rn = getattr(store, "_nodes", None)
+    re_l = getattr(store, "_edges", None)
+    wkey: tuple[Any, ...] | None = (
+        (
+            id(store),
+            getattr(store, "_mutation_version", 0),
+            len(rn),
+            len(re_l),
+            from_date,
+            to_date,
+            tuple(regs),
+            act_filter,
+            territorial_scope,
+        )
+        if rn is not None and re_l is not None
+        else None
+    )
+    if wkey is not None:
+        with _WIN_CACHE_LOCK:
+            if (hit := _WIN_CTX_CACHE.get(wkey)) is not None:
+                return {
+                    "env_from": _clone_envelope(hit["env_from"]),
+                    "env_to": _clone_envelope(hit["env_to"]),
+                    "intervening_diffs": list(hit["intervening_diffs"]),
+                    "newly_commenced_gazettes": list(hit["newly_commenced_gazettes"]),
+                    "active_nodes_from": list(hit["active_nodes_from"]),
+                    "active_nodes_to": list(hit["active_nodes_to"]),
+                    "bilingual_cache": {},
+                }
     res = DeonticEnvelopeResolver(store)
     ef, et = (
         res.resolve(
@@ -374,8 +446,9 @@ def compute_statutory_window_context(
         ),
     )
     diffs, seen_k, gazs, seen_g = [], set[tuple[str, str]](), [], set[str]()
+    node_vals = (rn if rn is not None else store.nodes).values()
     for n in sorted(
-        store.nodes.values(),
+        node_vals,
         key=lambda x: (
             x.normalized_language != "en",
             x.act_number,
@@ -398,7 +471,7 @@ def compute_statutory_window_context(
                 if g not in seen_g:
                     seen_g.add(g)
                     gazs.append(g)
-    return {
+    out: dict[str, Any] = {
         "env_from": ef,
         "env_to": et,
         "intervening_diffs": diffs,
@@ -415,6 +488,21 @@ def compute_statutory_window_context(
             include_translations=True,
             territorial_scope=territorial_scope,
         ),
+        "bilingual_cache": {},
+    }
+    if wkey is not None:
+        with _WIN_CACHE_LOCK:
+            if len(_WIN_CTX_CACHE) >= 128:
+                _WIN_CTX_CACHE.pop(next(iter(_WIN_CTX_CACHE)))
+            _WIN_CTX_CACHE[wkey] = out
+    return {
+        **out,
+        "env_from": _clone_envelope(ef),
+        "env_to": _clone_envelope(et),
+        "intervening_diffs": list(diffs),
+        "newly_commenced_gazettes": list(gazs),
+        "active_nodes_from": list(out["active_nodes_from"]),
+        "active_nodes_to": list(out["active_nodes_to"]),
         "bilingual_cache": {},
     }
 

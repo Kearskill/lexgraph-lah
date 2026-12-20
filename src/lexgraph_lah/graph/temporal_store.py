@@ -380,6 +380,129 @@ class Neo4jGraphBackend:
             self._driver.close()
 
 
+_SCOPE_BIT: dict[str, int] = {
+    TerritorialScope.PENINSULAR_MALAYSIA.value: 1,
+    TerritorialScope.SABAH.value: 2,
+    TerritorialScope.SARAWAK.value: 4,
+    TerritorialScope.LABUAN.value: 8,
+    TerritorialScope.FEDERAL_TERRITORIES.value: 16,
+    TerritorialScope.ALL_MALAYSIA.value: 63,
+}
+_CONT_LEVELS = frozenset(
+    {
+        HierarchyLevel.ACT,
+        HierarchyLevel.PART,
+        HierarchyLevel.CHAPTER,
+        HierarchyLevel.PROVISO,
+        HierarchyLevel.ILLUSTRATION,
+    }
+)
+_INF_ORD = 9_999_999
+_TEMPLATE_LOCK = threading.RLock()
+_DEFAULT_STORE_TEMPLATE: "TemporalGraphStore | None" = None
+_ORIG_SEED_FN: Any = None
+
+
+def _node_scope_mask(scopes: list[TerritorialScope]) -> int:
+    m = 0
+    for s in scopes:
+        m |= _SCOPE_BIT.get(s.value, 0)
+    return m
+
+
+class _CorpusIndex:
+    """Immutable pre-sorted integer-indexed snapshot of a TemporalGraphStore."""
+
+    __slots__ = (
+        "act_name",
+        "adj_cite",
+        "adj_cite_tr",
+        "eff_from_ord",
+        "id_to_idx",
+        "is_case",
+        "is_container",
+        "lang",
+        "nodes",
+        "norm_lang",
+        "scope_mask",
+        "upper_ord",
+    )
+
+    def __init__(
+        self,
+        nodes_map: dict[str, StatutoryNode],
+        edges_by_source: dict[str, list[StatutoryEdge]],
+        repeal_dates: dict[str, date],
+    ) -> None:
+        ordered = sorted(
+            nodes_map.values(),
+            key=lambda n: (
+                int(n.authority_tier),
+                n.act_name,
+                n.section_code,
+                n.version,
+            ),
+        )
+        self.nodes: tuple[StatutoryNode, ...] = tuple(ordered)
+        id_to_idx = {n.node_id: i for i, n in enumerate(ordered)}
+        self.id_to_idx = id_to_idx
+        ef_l: list[int] = []
+        up_l: list[int] = []
+        sm_l: list[int] = []
+        ic_l: list[bool] = []
+        is_c: list[bool] = []
+        lg_l: list[str] = []
+        nl_l: list[str] = []
+        an_l: list[str] = []
+        for n in ordered:
+            ef = (n.effective_from or n.valid_from).toordinal()
+            et = (
+                n.effective_to.toordinal() + 1
+                if n.effective_to is not None
+                else _INF_ORD
+            )
+            vt = n.valid_to.toordinal() if n.valid_to is not None else _INF_ORD
+            rd = repeal_dates.get(n.node_id)
+            ro = rd.toordinal() if rd is not None else _INF_ORD
+            ef_l.append(ef)
+            up_l.append(min(et, vt, ro))
+            sm_l.append(_node_scope_mask(n.territorial_scope))
+            ic_l.append(n.hierarchy_level in _CONT_LEVELS)
+            is_c.append(n.hierarchy_level == HierarchyLevel.CASE)
+            lg_l.append(n.language)
+            nl_l.append(n.normalized_language)
+            an_l.append(n.act_name)
+        self.eff_from_ord = tuple(ef_l)
+        self.upper_ord = tuple(up_l)
+        self.scope_mask = tuple(sm_l)
+        self.is_container = tuple(ic_l)
+        self.is_case = tuple(is_c)
+        self.lang = tuple(lg_l)
+        self.norm_lang = tuple(nl_l)
+        self.act_name = tuple(an_l)
+        tr_types = {TemporalEdgeType.HAS_TRANSLATION, TemporalEdgeType.BM_EN_EQUIVALENT}
+        c_adj: list[tuple[tuple[int, int], ...]] = []
+        ct_adj: list[tuple[tuple[int, int], ...]] = []
+        for n in ordered:
+            es = edges_by_source.get(n.node_id, ())
+            c_rows: list[tuple[int, int]] = []
+            ct_rows: list[tuple[int, int]] = []
+            for e in es:
+                ti = id_to_idx.get(e.target_id)
+                if ti is None:
+                    continue
+                eo = e.effective_date.toordinal()
+                if e.edge_type == TemporalEdgeType.CITES:
+                    c_rows.append((ti, eo))
+                    ct_rows.append((ti, eo))
+                elif e.edge_type in tr_types:
+                    ct_rows.append((ti, eo))
+            c_adj.append(tuple(c_rows))
+            ct_adj.append(tuple(ct_rows))
+        self.adj_cite = tuple(c_adj)
+        self.adj_cite_tr = tuple(ct_adj)
+
+
 class TemporalGraphStore:
     """
     Bi-temporal, bilingual, hierarchy-aware Malaysian legal knowledge graph store
@@ -398,10 +521,35 @@ class TemporalGraphStore:
         self._repeal_dates_by_node: dict[str, date] = {}
         self._overrule_edges_by_target: dict[str, list[StatutoryEdge]] = {}
         self._indexed_edge_count: int = 0
+        self._indexed_node_count: int = 0
+        self._corpus_index: _CorpusIndex | None = None
         self._mutation_version: int = 0
         self._envelope_cache: dict[tuple[Any, ...], Any] = {}
+        self._pit_cache: dict[tuple[Any, ...], tuple[StatutoryNode, ...]] = {}
         self._cache_lock = threading.RLock()
         self._backend: GraphBackend = backend or InMemoryGraphBackend()
+
+    def _clone_cow(self) -> "TemporalGraphStore":
+        """O(1) copy-on-write clone sharing immutable _CorpusIndex until mutation."""
+        c = TemporalGraphStore.__new__(TemporalGraphStore)
+        c._nodes = dict(self._nodes)
+        c._edges = list(self._edges)
+        c._edge_keys = set(self._edge_keys)
+        c._edges_by_source = {k: list(v) for k, v in self._edges_by_source.items()}
+        c._edges_by_target = {k: list(v) for k, v in self._edges_by_target.items()}
+        c._repeal_dates_by_node = dict(self._repeal_dates_by_node)
+        c._overrule_edges_by_target = {
+            k: list(v) for k, v in self._overrule_edges_by_target.items()
+        }
+        c._indexed_edge_count = self._indexed_edge_count
+        c._indexed_node_count = self._indexed_node_count
+        c._corpus_index = self._corpus_index
+        c._mutation_version = 0
+        c._envelope_cache = {}
+        c._pit_cache = {}
+        c._cache_lock = threading.RLock()
+        c._backend = InMemoryGraphBackend()
+        return c
 
     def _bump_mutation_version(self) -> None:
         lock = getattr(self, "_cache_lock", None)
@@ -409,8 +557,11 @@ class TemporalGraphStore:
             lock.acquire()
         try:
             self._mutation_version = getattr(self, "_mutation_version", 0) + 1
+            self._corpus_index = None
             if (cache := getattr(self, "_envelope_cache", None)) is not None:
                 cache.clear()
+            if (pcache := getattr(self, "_pit_cache", None)) is not None:
+                pcache.clear()
         finally:
             if lock is not None:
                 lock.release()
@@ -567,6 +718,21 @@ class TemporalGraphStore:
         for edge in self._edges:
             self._index_edge(edge)
         self._indexed_edge_count = len(self._edges)
+        self._corpus_index = None
+
+    def _ensure_corpus_index(self) -> _CorpusIndex:
+        self._ensure_edge_indexes()
+        idx = getattr(self, "_corpus_index", None)
+        if idx is not None and getattr(self, "_indexed_node_count", -1) == len(
+            self._nodes
+        ):
+            return idx
+        idx = _CorpusIndex(
+            self._nodes, self._edges_by_source, self._repeal_dates_by_node
+        )
+        self._corpus_index = idx
+        self._indexed_node_count = len(self._nodes)
+        return idx
 
     def add_edge(self, edge: StatutoryEdge) -> None:
         self._ensure_edge_indexes()
@@ -724,92 +890,97 @@ class TemporalGraphStore:
         include_cases: bool = False,
     ) -> list[StatutoryNode]:
         """Resolves StatutoryNodes active on `as_of_date` with optional territorial/citation traversal."""
-        self._ensure_edge_indexes()
-        rep = self._repeal_dates_by_node
-        excl: set[HierarchyLevel] = set()
-        if not include_containers:
-            excl.update(
-                {
-                    HierarchyLevel.ACT,
-                    HierarchyLevel.PART,
-                    HierarchyLevel.CHAPTER,
-                    HierarchyLevel.PROVISO,
-                    HierarchyLevel.ILLUSTRATION,
-                }
+        t_sv = (
+            None
+            if territorial_scope is None
+            else (
+                territorial_scope.value
+                if isinstance(territorial_scope, TerritorialScope)
+                else str(territorial_scope).strip()
             )
-        if not include_cases:
-            excl.add(HierarchyLevel.CASE)
+        )
+        all_my = TerritorialScope.ALL_MALAYSIA.value
+        ao = as_of_date.toordinal()
+        pcache = getattr(self, "_pit_cache", None)
+        lock = getattr(self, "_cache_lock", None)
+        ck: tuple[Any, ...] | None = None
+        if pcache is not None and lock is not None:
+            ck = (
+                getattr(self, "_mutation_version", 0),
+                len(self._nodes),
+                len(self._edges),
+                ao,
+                act_name,
+                include_citations,
+                max_hops,
+                language,
+                t_sv,
+                include_containers,
+                include_translations,
+                include_cases,
+            )
+            with lock:
+                if (hit := pcache.get(ck)) is not None:
+                    return list(hit)
+        idx = self._ensure_corpus_index()
+        ef_o = idx.eff_from_ord
+        up_o = idx.upper_ord
+        sm_o = idx.scope_mask
+        ic_o = idx.is_container
+        ca_o = idx.is_case
+        lg_o = idx.lang
+        nl_o = idx.norm_lang
+        an_o = idx.act_name
+        nodes = idx.nodes
         norm_lang = "ms" if language in {"bm", "ms"} else language
-        _lang_ok = lambda n: (
-            language is None
-            or n.language == language
-            or n.normalized_language == norm_lang
-        )
-        _alive = lambda n: (
-            n.is_active_on(as_of_date)
-            and ((rd := rep.get(n.node_id)) is None or rd > as_of_date)
-            and n.hierarchy_level not in excl
-            and _lang_ok(n)
-        )
-        seeds = filter_by_territorial_scope(
-            [
-                n
-                for n in self._nodes.values()
-                if _alive(n) and (act_name is None or n.act_name == act_name)
-            ],
-            territorial_scope,
-        )
-        resolved: dict[str, StatutoryNode] = {n.node_id: n for n in seeds}
-        if include_citations and max_hops > 0:
-            allowed = {TemporalEdgeType.CITES} | (
-                {TemporalEdgeType.HAS_TRANSLATION, TemporalEdgeType.BM_EN_EQUIVALENT}
-                if include_translations
-                else set()
+        check_sc = bool(t_sv and t_sv != all_my)
+        q_bit = _SCOPE_BIT.get(t_sv, 0) if check_sc and t_sv is not None else 0
+        unknown_sc = check_sc and q_bit == 0
+        n_total = len(nodes)
+
+        def _scope_ok(i: int) -> bool:
+            if not check_sc:
+                return True
+            if not unknown_sc:
+                return bool(sm_o[i] & q_bit)
+            return any(s.value in (t_sv, all_my) for s in nodes[i].territorial_scope)
+
+        def _alive_i(i: int) -> bool:
+            return (
+                ef_o[i] <= ao < up_o[i]
+                and (include_containers or not ic_o[i])
+                and (include_cases or not ca_o[i])
+                and (language is None or lg_o[i] == language or nl_o[i] == norm_lang)
+                and _scope_ok(i)
             )
-            t_sv = (
-                None
-                if territorial_scope is None
-                else (
-                    territorial_scope.value
-                    if isinstance(territorial_scope, TerritorialScope)
-                    else str(territorial_scope).strip()
-                )
-            )
-            all_my = TerritorialScope.ALL_MALAYSIA.value
-            frontier = {n.node_id for n in seeds}
+
+        selected = [
+            i
+            for i in range(n_total)
+            if _alive_i(i) and (act_name is None or an_o[i] == act_name)
+        ]
+        if include_citations and max_hops > 0 and selected:
+            sel_set = set(selected)
+            frontier = list(selected)
+            adj = idx.adj_cite_tr if include_translations else idx.adj_cite
             for _ in range(max_hops):
-                nxt: set[str] = set()
-                for sid in frontier:
-                    for e in self._edges_by_source.get(sid, ()):
-                        if (
-                            e.edge_type in allowed
-                            and e.effective_date <= as_of_date
-                            and (cn := self._nodes.get(e.target_id)) is not None
-                            and cn.node_id not in resolved
-                            and _alive(cn)
-                            and (
-                                not t_sv
-                                or t_sv == all_my
-                                or any(
-                                    s.value in (t_sv, all_my)
-                                    for s in cn.territorial_scope
-                                )
-                            )
-                        ):
-                            resolved[cn.node_id] = cn
-                            nxt.add(cn.node_id)
+                nxt: list[int] = []
+                for si in frontier:
+                    for ti, eo in adj[si]:
+                        if eo <= ao and ti not in sel_set and _alive_i(ti):
+                            sel_set.add(ti)
+                            nxt.append(ti)
                 if not nxt:
                     break
                 frontier = nxt
-        return sorted(
-            resolved.values(),
-            key=lambda n: (
-                int(n.authority_tier),
-                n.act_name,
-                n.section_code,
-                n.version,
-            ),
-        )
+            selected = sorted(sel_set)
+        result = tuple(nodes[i] for i in selected)
+        if pcache is not None and lock is not None and ck is not None:
+            with lock:
+                if len(pcache) >= 512:
+                    pcache.pop(next(iter(pcache)))
+                pcache[ck] = result
+        return list(result)
 
     def query_pending_commencement(
         self,
@@ -1716,9 +1887,21 @@ def get_default_temporal_store() -> TemporalGraphStore:
     with full Act -> Part -> Section -> Subsection -> SourceSpan hierarchy and
     synchronized EN <-> BM translations.
     """
+    global _DEFAULT_STORE_TEMPLATE, _ORIG_SEED_FN
     if (settings.graph_backend or "memory").strip().lower() == "neo4j":
         return create_temporal_store(backend_mode="neo4j", seed_defaults=True)
-    return _seed_default_corpus(TemporalGraphStore(backend=InMemoryGraphBackend()))
+    if _ORIG_SEED_FN is None:
+        _ORIG_SEED_FN = _seed_default_corpus
+    if _seed_default_corpus is not _ORIG_SEED_FN:
+        return _seed_default_corpus(TemporalGraphStore(backend=InMemoryGraphBackend()))
+    with _TEMPLATE_LOCK:
+        if _DEFAULT_STORE_TEMPLATE is None:
+            tmpl = _seed_default_corpus(
+                TemporalGraphStore(backend=InMemoryGraphBackend())
+            )
+            tmpl._ensure_corpus_index()
+            _DEFAULT_STORE_TEMPLATE = tmpl
+        return _DEFAULT_STORE_TEMPLATE._clone_cow()
 
 
 _CORE_CORPUS_TABLE = """

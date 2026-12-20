@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import math
+import operator
 import re
 import threading
 from collections import Counter, defaultdict
@@ -549,8 +550,12 @@ def build_embedding_provider(
 def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     if not a or not b or len(a) != len(b):
         return 0.0
-    dot = sum(x * y for x, y in zip(a, b, strict=False))
+    dot = sum(map(operator.mul, a, b))
     return max(0.0, min(1.0, dot)) if math.isfinite(dot) else 0.0
+
+
+_EXPLAIN_CACHE_LOCK = threading.RLock()
+_EXPLAIN_CACHE: dict[tuple[Any, ...], _d.RetrievalExplainResponse] = {}
 
 
 _BM25_CACHE_LOCK = threading.RLock()
@@ -664,6 +669,49 @@ class BM25FIndex:
         self._idf = {
             t: math.log(1.0 + (nd - f + 0.5) / (f + 0.5)) for t, f in df.items()
         }
+        post_tmp: dict[str, list[tuple[str, float, tuple[str, ...]]]] = defaultdict(
+            list
+        )
+        k1 = self._k1
+        for n in nodes:
+            nid = n.node_id
+            df_d, lf_d = self._doc_fields[nid], self._field_lens[nid]
+            for term in self._doc_vocab[nid]:
+                ptf = 0.0
+                mfs: list[str] = []
+                for fn, w in self.FIELD_WEIGHTS.items():
+                    if (tf := df_d[fn].get(term, 0)) > 0:
+                        mfs.append(fn)
+                        b = self.FIELD_B[fn]
+                        ptf += w * (
+                            tf / (1.0 - b + b * (lf_d[fn] / self._avg_lens[fn]))
+                        )
+                if ptf > 0.0:
+                    post_tmp[term].append((nid, ptf / (k1 + ptf), tuple(mfs)))
+        self._postings: dict[str, tuple[tuple[str, float, tuple[str, ...]], ...]] = {
+            t: tuple(v) for t, v in post_tmp.items()
+        }
+
+    def score_all(
+        self, query_tokens: list[str], node_ids: list[str]
+    ) -> tuple[dict[str, float], dict[str, list[str]]]:
+        tots: dict[str, float] = dict.fromkeys(node_ids, 0.0)
+        mfs_map: dict[str, set[str]] = {nid: set() for nid in node_ids}
+        idf_get = self._idf.get
+        post_get = self._postings.get
+        for t in dict.fromkeys(query_tokens):
+            if (idf := idf_get(t, 0.0)) <= 0.0:
+                continue
+            if (plist := post_get(t)) is None:
+                continue
+            for nid, norm_tf, fns in plist:
+                if nid in tots:
+                    tots[nid] += idf * norm_tf
+                    mfs_map[nid].update(fns)
+        return (
+            {nid: round(v, 4) for nid, v in tots.items()},
+            {nid: sorted(fs) for nid, fs in mfs_map.items()},
+        )
 
     def score_node(
         self, node_id: str, query_tokens: list[str]
@@ -838,6 +886,45 @@ class HybridStatutoryRetriever:
             if isinstance(territorial_scope, _d.TerritorialScope)
             else territorial_scope
         )
+        nlook = rn if isinstance(rn := getattr(st, "_nodes", None), dict) else st.nodes
+        nregs = (
+            frozenset(r.strip().upper() for r in regimes if r.strip())
+            if regimes
+            else frozenset()
+        )
+        eck: tuple[Any, ...] | None = None
+        if candidate_nodes is None and isinstance(rn, dict):
+            eck = (
+                id(st),
+                getattr(st, "_mutation_version", 0),
+                len(rn),
+                len(getattr(st, "_edges", ())),
+                self._embedder.provider_name,
+                self._rrf_k,
+                query,
+                ed,
+                sv,
+                top_k,
+                thr,
+                tuple(sorted(nregs)),
+                enable_temporal_filter,
+                enable_rrf_dense,
+            )
+            with _EXPLAIN_CACHE_LOCK:
+                if (ehit := _EXPLAIN_CACHE.get(eck)) is not None:
+                    return _d.RetrievalExplainResponse.model_construct(
+                        query=ehit.query,
+                        detected_language=ehit.detected_language,
+                        as_of_date=ehit.as_of_date,
+                        territorial_scope=ehit.territorial_scope,
+                        abstention_threshold=ehit.abstention_threshold,
+                        is_abstained=ehit.is_abstained,
+                        abstention_reason=ehit.abstention_reason,
+                        max_score=ehit.max_score,
+                        embedding_provider=ehit.embedding_provider,
+                        rrf_k=ehit.rrf_k,
+                        candidates=list(ehit.candidates),
+                    )
         nq, dl, et = normalize_and_expand_query(
             normalize_ocr_text(query) if enable_rrf_dense else query
         )
@@ -868,13 +955,11 @@ class HybridStatutoryRetriever:
                 list(candidate_nodes)
                 if candidate_nodes is not None
                 else [
-                    n
-                    for n in st.nodes.values()
-                    if n.hierarchy_level not in _EXCL_LEVELS
+                    n for n in nlook.values() if n.hierarchy_level not in _EXCL_LEVELS
                 ],
                 territorial_scope,
             )
-        if regimes and (nregs := {r.strip().upper() for r in regimes if r.strip()}):
+        if nregs:
             valid = [n for n in valid if n.regime_code.upper() in nregs]
         if not valid:
             return _d.RetrievalExplainResponse(
@@ -890,7 +975,6 @@ class HybridStatutoryRetriever:
                 rrf_k=self._rrf_k,
                 candidates=[],
             )
-        nlook = rn if isinstance(rn := getattr(st, "_nodes", None), dict) else st.nodes
         skey = tuple(
             sorted(
                 (
@@ -928,14 +1012,9 @@ class HybridStatutoryRetriever:
             )
         else:
             qc, qt, qv = set[str](), tokenize_bilingual(query, include_stems=False), []
-        bm_sc, mf_map, vec_sc = (
-            dict[str, float](),
-            dict[str, list[str]](),
-            dict[str, float](),
-        )
-        for n in valid:
-            bm_sc[n.node_id], mf_map[n.node_id] = idx.score_node(n.node_id, qt)
-            vec_sc[n.node_id] = (
+        bm_sc, mf_map = idx.score_all(qt, [n.node_id for n in valid])
+        vec_sc = {
+            n.node_id: (
                 round(
                     _cosine_similarity(qv, self._get_node_vector(n, node_lookup=nlook)),
                     4,
@@ -943,6 +1022,8 @@ class HybridStatutoryRetriever:
                 if enable_rrf_dense
                 else 0.0
             )
+            for n in valid
+        }
         _rank = lambda sc_m, min_v: {
             nid: i
             for i, nid in enumerate(
@@ -1130,7 +1211,7 @@ class HybridStatutoryRetriever:
         )[: max(1, top_k)]
         msc = max((c.calibrated_score for c in top), default=0.0)
         ab = not top or msc < thr
-        return _d.RetrievalExplainResponse(
+        resp = _d.RetrievalExplainResponse(
             query=query,
             detected_language=dl,
             as_of_date=ed,
@@ -1145,6 +1226,12 @@ class HybridStatutoryRetriever:
             rrf_k=k,
             candidates=top,
         )
+        if eck is not None:
+            with _EXPLAIN_CACHE_LOCK:
+                if len(_EXPLAIN_CACHE) >= 512:
+                    _EXPLAIN_CACHE.pop(next(iter(_EXPLAIN_CACHE)))
+                _EXPLAIN_CACHE[eck] = resp
+        return resp
 
 
 default_hybrid_retriever = HybridStatutoryRetriever()

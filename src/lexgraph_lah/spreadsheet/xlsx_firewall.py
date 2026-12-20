@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import io
 import posixpath
 import zipfile
 
 from lexgraph_lah.schemas.domain import RiskSeverity
-from lexgraph_lah.security.doc_firewall import ZipBombError, validate_zip_archive_safety
+from lexgraph_lah.security.doc_firewall import ZipBombError, _open_validated_zip
 from lexgraph_lah.spreadsheet.xlsx_firewall_rules import (
     MAIN_NS,
     REL_NS,
@@ -58,7 +57,7 @@ def inspect_xlsx_security(xlsx_bytes: bytes) -> XlsxFirewallResult:
     """Validates ZIP safety, XML ceilings, hidden sheets/rows/cols/styles, links, macros, DDE & IPI."""
     res = XlsxFirewallResult(sanitized_text="")
     try:
-        validate_zip_archive_safety(xlsx_bytes)
+        zf, _ = _open_validated_zip(xlsx_bytes)
     except ZipBombError as exc:
         add_xlsx_finding(
             res.findings,
@@ -70,11 +69,6 @@ def inspect_xlsx_security(xlsx_bytes: bytes) -> XlsxFirewallResult:
             rationale=str(exc),
         )
         return res
-
-    try:
-        zf = zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r")
-    except zipfile.BadZipFile as exc:
-        raise ValueError("Invalid .xlsx archive") from exc
 
     with zf:
         names = sorted(zf.namelist())

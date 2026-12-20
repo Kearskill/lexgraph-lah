@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 from datetime import date
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.ingestion.text_canonicalizer import (
@@ -165,6 +166,10 @@ def _excerpt(text: str, limit: int = 220) -> str:
     return c if len(c) <= limit else c[: limit - 3].rstrip() + "..."
 
 
+_BI_CACHE_LOCK = threading.RLock()
+_BI_PAIR_CACHE: dict[tuple[Any, ...], _d.BilingualDivergenceReport] = {}
+
+
 def audit_bilingual_pair(
     en_node: _d.StatutoryNode | None,
     bm_node: _d.StatutoryNode | None,
@@ -179,8 +184,31 @@ def audit_bilingual_pair(
     bm_text: str | None = None,
 ) -> _d.BilingualDivergenceReport:
     """Deterministic zero-token Act 388 s. 63 Bilingual Divergence Critic."""
+    eff_d = as_of_date or date.today()
+    bck: tuple[Any, ...] | None = (
+        (
+            en_node.node_id if en_node else "",
+            en_node.content_hash if en_node else "",
+            bm_node.node_id if bm_node else "",
+            bm_node.content_hash if bm_node else "",
+            authoritative_node_id,
+            authoritative_language,
+            eff_d,
+            provision_id,
+            act_name,
+            act_number,
+            section_code,
+        )
+        if en_text is None and bm_text is None and (en_node or bm_node)
+        else None
+    )
+    if bck is not None:
+        with _BI_CACHE_LOCK:
+            if (bhit := _BI_PAIR_CACHE.get(bck)) is not None:
+                return _d.BilingualDivergenceReport.model_construct(
+                    **{**bhit.__dict__, "issues": list(bhit.issues)}
+                )
     with measure_latency_ms() as elapsed:
-        eff_d = as_of_date or date.today()
         en_t = canonicalize_legal_text(
             en_node.text
             if en_node
@@ -385,7 +413,7 @@ def audit_bilingual_pair(
                 if issues
                 else f"Aligned: Both English and Bahasa Melayu versions of {r_num} {r_sec} say the same thing. Authoritative text: {auth_lbl}."
             )
-    return _d.BilingualDivergenceReport(
+    rep = _d.BilingualDivergenceReport(
         provision_id=r_pid,
         act_name=r_name,
         act_number=r_num,
@@ -408,6 +436,15 @@ def audit_bilingual_pair(
         telemetry=compute_telemetry_summary(0, 0, elapsed[0], 0, True, trace_id=tid),
         disclaimer=_d.DEFAULT_LEGAL_DISCLAIMER,
     )
+    if bck is not None:
+        with _BI_CACHE_LOCK:
+            if len(_BI_PAIR_CACHE) >= 512:
+                _BI_PAIR_CACHE.pop(next(iter(_BI_PAIR_CACHE)))
+            _BI_PAIR_CACHE[bck] = rep
+        return _d.BilingualDivergenceReport.model_construct(
+            **{**rep.__dict__, "issues": list(rep.issues)}
+        )
+    return rep
 
 
 def audit_bilingual_divergence(

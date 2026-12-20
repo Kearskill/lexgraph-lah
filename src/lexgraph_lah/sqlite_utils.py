@@ -59,6 +59,7 @@ def connect_sqlite_wal(
         if raw != ":memory:":
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA temp_store=MEMORY;")
     return conn, lock
 
 
