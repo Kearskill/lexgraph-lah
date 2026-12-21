@@ -16,6 +16,11 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from lexgraph_lah.attestation.merkle import (
+    build_ledger_merkle_proof,
+    canonical_ledger_leaf_bytes,
+)
+from lexgraph_lah.attestation.merkle_verify import verify_merkle_proof_bundle
 from lexgraph_lah.core.ooxml import canonical_json_bytes, write_deterministic_zip
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.schemas import domain as _d
@@ -150,6 +155,10 @@ def build_lexpack_bundle(
         }
         if docx_bytes is not None:
             files["redlined_contract.docx"] = docx_bytes
+        merkle_proof = build_ledger_merkle_proof(att_ledger, rec.manifest_id)
+        files["merkle_proof.json"] = canonical_json_bytes(
+            merkle_proof.model_dump(mode="json")
+        )
         if extra_files:
             reserved = set(_REQUIRED_BUNDLE_FILES) | {"redlined_contract.docx"}
             for raw_n, content in extra_files.items():
@@ -385,6 +394,37 @@ def verify_lexpack_bundle(
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
         reasons.append(f"Invalid statutory_snapshot.json: {exc}")
 
+    merkle_info: dict[str, Any] = {"present": False, "verified": False}
+    if "merkle_proof.json" in file_map:
+        try:
+            mp_obj = json.loads(file_map["merkle_proof.json"].decode("utf-8"))
+            leaf_b = canonical_ledger_leaf_bytes(
+                seq=int(obj["seq"]),
+                manifest_id=rec.manifest_id,
+                manifest_sha256=rec.manifest_sha256,
+                chain_hash=rec.chain_hash,
+            )
+            m_ok, m_reasons = verify_merkle_proof_bundle(mp_obj, raw_pub, leaf_b)
+            checks["merkle_inclusion_valid"] = m_ok
+            reasons.extend(m_reasons)
+            sth_obj = mp_obj.get("signed_tree_head") or {}
+            merkle_info = {
+                "present": True,
+                "verified": m_ok,
+                "root_hash_sha256": sth_obj.get("root_hash_sha256"),
+                "leaf_index": mp_obj.get("leaf_index"),
+                "tree_size": mp_obj.get("tree_size"),
+            }
+        except (
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            KeyError,
+            ValueError,
+            TypeError,
+        ) as exc:
+            checks["merkle_inclusion_valid"] = False
+            reasons.append(f"Invalid merkle_proof.json: {exc}")
+
     verified = all(checks.values()) and not reasons
     return {
         "verified": verified,
@@ -392,5 +432,6 @@ def verify_lexpack_bundle(
         "manifest_id": mid or None,
         "as_of_date": obj.get("as_of_date"),
         "checks": checks,
+        "merkle": merkle_info,
         "reasons": reasons,
     }

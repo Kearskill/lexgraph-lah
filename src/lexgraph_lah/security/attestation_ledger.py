@@ -221,6 +221,7 @@ class _SQLAttestationBackend:
                     ("signature_b64", "TEXT NOT NULL DEFAULT ''"),
                     ("signing_key_id", "TEXT NOT NULL DEFAULT ''"),
                     ("signature_algorithm", "TEXT NOT NULL DEFAULT 'Ed25519'"),
+                    ("tenant_id", "TEXT NOT NULL DEFAULT 'default-tenant'"),
                 )
             },
         )
@@ -390,6 +391,8 @@ class AttestationLedger:
         self,
         manifest: _d.ComplianceAttestationManifest,
         telemetry: _d.TelemetrySummary | None = None,
+        *,
+        tenant_id: str | None = None,
     ) -> _d.AttestationLedgerRecord:
         """Append a manifest + telemetry snapshot into the signed hash-chained ledger."""
         manifest.manifest_sha256 = msha = compute_manifest_sha256(manifest)
@@ -472,9 +475,32 @@ class AttestationLedger:
             )
             inserted = self._backend.get_by_manifest_id(mid)
             assert inserted is not None
+            eff_tid = tenant_id
+            if eff_tid is None:
+                from lexgraph_lah.security.auth import get_current_tenant_context
+
+                ctx = get_current_tenant_context()
+                eff_tid = ctx.tenant_id if ctx is not None else "default-tenant"
+            if isinstance(self._backend, _SQLAttestationBackend) and eff_tid:
+                with self._backend._sql.tx():
+                    self._backend._sql.execute(
+                        "UPDATE attestations SET tenant_id = ? WHERE manifest_id = ?",
+                        (eff_tid, mid),
+                    )
             rec = self._row_to_record(inserted)
             _apply_chain_fields(manifest, rec)
             return rec
+
+    def list_rows_ordered(self) -> list[dict[str, Any]]:
+        """Returns raw ledger rows ordered by seq ASC (for RFC 6962 Merkle proofs)."""
+        with self._lock:
+            return self._backend.list_rows()
+
+    def get_record_tenant_id(self, manifest_id: str) -> str | None:
+        """Returns owning tenant_id for a manifest, or None if absent."""
+        with self._lock:
+            row = self._backend.get_by_manifest_id(manifest_id)
+            return str(row.get("tenant_id") or "default-tenant") if row else None
 
     def get(self, manifest_id: str) -> _d.AttestationLedgerRecord | None:
         with self._lock:

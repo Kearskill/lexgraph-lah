@@ -48,6 +48,14 @@ def main(argv: list[str] | None = None) -> int:
         pub_pem = args.pubkey.read_text(encoding="utf-8")
 
     result = verify_lexpack_bundle(args.bundle, pubkey_pem=pub_pem)
+    merkle = result.get("merkle") or {}
+    if merkle.get("present") and merkle.get("verified"):
+        line = (
+            f"MERKLE_INCLUSION_VERIFIED: root={merkle.get('root_hash_sha256')} "
+            f"index={merkle.get('leaf_index')}/{merkle.get('tree_size')}"
+        )
+        result["merkle_verification_line"] = line
+        print(line, file=sys.stderr)
     print(json.dumps(result, indent=2))
     return 0 if result.get("verified") is True else 1
 
