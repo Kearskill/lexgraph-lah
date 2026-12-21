@@ -273,6 +273,7 @@
             <div class="segmented-control" role="tablist" aria-label="Contract Audit Submode">
               <button id="subTabAuditBtn" type="button" class="seg-btn is-active" role="tab" aria-selected="true" onclick="switchAuditSubTab('audit')">Compliance Audit</button>
               <button id="subTabNegotiationBtn" type="button" class="seg-btn" role="tab" aria-selected="false" onclick="switchAuditSubTab('negotiation')">Counterparty .docx Critic</button>
+              <button id="subTabParetoMyInvoisBtn" type="button" class="seg-btn" role="tab" aria-selected="false" onclick="switchAuditSubTab('pareto')">Pareto &amp; MyInvois</button>
               <button id="subTabDealRoomBtn" type="button" class="seg-btn" role="tab" aria-selected="false" onclick="switchView('dealroom')">Deal-Room Packet Verifier</button>
             </div>
           </div>
@@ -696,6 +697,42 @@
               </div>
               <div id="negDeltasContainer" style="display:flex;flex-direction:column;gap:var(--space-3);">
                 <div class="muted-text">Run Counterparty Redline analysis to classify &lt;w:ins&gt;/&lt;w:del&gt; revisions against active deontic bounds.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-panel C: Z3 Pareto Counter-Offer Synthesizer & MyInvois 3-Way Reconciler -->
+          <div id="paretoMyInvoisPanel" class="hidden" style="display:none;flex-direction:column;gap:var(--space-4);">
+            <div class="grid-2">
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <h2 class="panel-title">Z3 Pareto Counter-Offer Synthesizer</h2>
+                    <p class="panel-sub">Zero-token multi-issue counter-offers obeying Act 709, Act 854, BNM RMiT &amp; Act 136 s. 75 floors.</p>
+                  </div>
+                  <span id="paretoStatusBadge" class="status-badge status-neutral">READY</span>
+                </div>
+                <div class="btn-toolbar">
+                  <button id="loadParetoPresetBtn" type="button" class="btn btn-primary btn-sm" onclick="runParetoPreset()">Load BNM Cloud Redline -&gt; Solve 3 Pareto Packages</button>
+                </div>
+                <div id="paretoPackagesContainer" style="display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-2);">
+                  <div class="muted-text">Click the preset above to compute Defensive, Commercial Balanced, and Fast-Close packages via Z3 Optimize ($0.00 USD).</div>
+                </div>
+              </div>
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <h2 class="panel-title">LHDN MyInvois UBL 2.1 3-Way Reconciler</h2>
+                    <p class="panel-sub">Exact Decimal reconciliation across Contract, XLSX Schedule &amp; MyInvois UBL 2.1 payloads (Act 53 s. 82C).</p>
+                  </div>
+                  <span id="myInvoisStatusBadge" class="status-badge status-neutral">READY</span>
+                </div>
+                <div class="btn-toolbar">
+                  <button id="loadMyInvoisPresetBtn" type="button" class="btn btn-primary btn-sm" onclick="runMyInvoisPreset()">Load RM15k Split-SOW + Consolidated UBL 004 Trap</button>
+                </div>
+                <div id="myInvoisResultContainer" style="display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-2);">
+                  <div class="muted-text">Click the preset above to detect consolidated &gt;RM10k violations, split invoicing, and Act 53 s. 120(1)(d) fine exposure.</div>
+                </div>
               </div>
             </div>
           </div>
@@ -1359,7 +1396,10 @@
                   <h2 class="panel-title">Ed25519 Ledger Verifier &amp; .lexpack.zip</h2>
                   <p id="ed25519KeyFingerprint" class="mono caption-text">Loading signing key...</p>
                 </div>
-                <span id="attestVerifyStatusBadge" class="status-badge status-neutral">READY</span>
+                <div style="display:flex;gap:var(--space-2);align-items:center;">
+                  <span id="merkleProofBadge" class="status-badge status-neutral">MERKLE READY</span>
+                  <span id="attestVerifyStatusBadge" class="status-badge status-neutral">READY</span>
+                </div>
               </div>
               <div class="field">
                 <label for="verifyManifestIdInput" class="field-label">Manifest ID</label>

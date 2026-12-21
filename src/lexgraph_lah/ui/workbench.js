@@ -374,16 +374,22 @@ function switchView(viewName) {
 function switchAuditSubTab(subTab) {
   const auditPanel = document.getElementById('auditSubPanel');
   const negPanel = document.getElementById('negotiationSubPanel');
+  const paretoPanel = document.getElementById('paretoMyInvoisPanel');
   const drPanel = document.getElementById('dealRoomSubPanel');
   const btnAudit = document.getElementById('subTabAuditBtn');
   const btnNeg = document.getElementById('subTabNegotiationBtn');
+  const btnPareto = document.getElementById('subTabParetoMyInvoisBtn');
   const btnDr = document.getElementById('subTabDealRoomBtn');
   if (!auditPanel || !negPanel) return;
 
-  const activeTab = subTab === 'negotiation' || subTab === 'dealroom' ? subTab : 'audit';
+  const activeTab = (subTab === 'negotiation' || subTab === 'dealroom' || subTab === 'pareto') ? subTab : 'audit';
   auditPanel.classList.toggle('hidden', activeTab !== 'audit');
   negPanel.classList.toggle('hidden', activeTab !== 'negotiation');
   negPanel.style.display = activeTab === 'negotiation' ? 'flex' : 'none';
+  if (paretoPanel) {
+    paretoPanel.classList.toggle('hidden', activeTab !== 'pareto');
+    paretoPanel.style.display = activeTab === 'pareto' ? 'flex' : 'none';
+  }
   if (drPanel) {
     drPanel.classList.toggle('hidden', activeTab !== 'dealroom');
     drPanel.style.display = activeTab === 'dealroom' ? 'flex' : 'none';
@@ -391,6 +397,7 @@ function switchAuditSubTab(subTab) {
   const map = [
     [btnAudit, activeTab === 'audit'],
     [btnNeg, activeTab === 'negotiation'],
+    [btnPareto, activeTab === 'pareto'],
     [btnDr, activeTab === 'dealroom']
   ];
   map.forEach(([btn, isOn]) => {
@@ -3678,6 +3685,26 @@ async function verifyAttestationManifest(simulateTamper) {
     const v = await res.json();
     badge.textContent = v.status;
     badge.className = statusBadgeClass(v.status);
+    const mBadge = document.getElementById('merkleProofBadge');
+    if (mBadge) {
+      if (v.verified) {
+        try {
+          const mRes = await apiFetch(`/api/v1/attestation/${encodeURIComponent(manifestId)}/merkle-proof`);
+          if (mRes.ok) {
+            const mp = await mRes.json();
+            const isVis = new URLSearchParams(window.location.search).get('visual_test') === '1';
+            const rootShort = isVis ? 'RFC6962-DET' : String(mp.signed_tree_head.root_hash_sha256 || '').slice(0, 10);
+            mBadge.textContent = `MERKLE ${rootShort}`;
+            mBadge.className = 'status-badge status-compliant';
+          }
+        } catch (_e) {
+          mBadge.textContent = 'MERKLE N/A';
+        }
+      } else {
+        mBadge.textContent = 'MERKLE FAIL';
+        mBadge.className = 'status-badge status-breach';
+      }
+    }
     details.innerHTML = `
       <div>Manifest: <strong>${escapeHtml(detVisualVal(v.manifest_id, 'ATT-DET-0001'))}</strong> &middot; Algorithm: ${escapeHtml(v.signature_algorithm)} (${escapeHtml(v.signing_key_id || '-')})</div>
       <div>Signature Valid: <strong>${v.signature_valid}</strong> &middot; SHA-256 Digest Match: <strong>${v.digest_matches}</strong> &middot; WAL Chain Valid: <strong>${v.ledger_chain_valid}</strong></div>
@@ -3947,3 +3974,91 @@ async function downloadObligationsIcs() {
 }
 
 initWorkbench();
+
+async function runParetoPreset() {
+  const btn = document.getElementById('loadParetoPresetBtn');
+  const badge = document.getElementById('paretoStatusBadge');
+  const box = document.getElementById('paretoPackagesContainer');
+  if (!box || !badge) return;
+  setButtonLoading(btn, true, 'Solving Z3...');
+  try {
+    const res = await apiFetch('/api/v1/negotiation/pareto-frontier', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        document_id: 'UI-PARETO-BNM-CLOUD',
+        raw_text: 'Aggregate liability capped at RM 100,000. Vendor notifies incidents within 24 hours.',
+        as_of_date: (document.getElementById('refDateInput') && document.getElementById('refDateInput').value) || '2026-09-15',
+        regimes: ['ACT_709', 'ACT_854', 'BNM_RMIT'],
+        total_contract_value_myr: '1000000.00'
+      })
+    });
+    const rep = await res.json();
+    badge.textContent = rep.status || 'DONE';
+    badge.className = rep.status === 'FEASIBLE' ? 'status-badge status-compliant' : 'status-badge status-breach';
+    box.innerHTML = (rep.packages || []).map((pk) => `
+      <div class="subpanel" data-pareto-profile="${escapeHtml(pk.profile)}">
+        <div class="kv-row">
+          <strong>${escapeHtml(pk.profile)}</strong>
+          <span class="mono caption-text">Cap RM ${escapeHtml(pk.terms.liability_cap_myr)} | ${escapeHtml(pk.terms.supercap_multiplier)}x | Notice ${escapeHtml(String(pk.terms.vendor_incident_notice_minutes))}m</span>
+        </div>
+        <div class="caption-text" style="margin-top:4px;">${escapeHtml(pk.clause_en)}</div>
+        <div class="caption-text muted-text" style="margin-top:2px;">${escapeHtml(pk.clause_bm)}</div>
+      </div>
+    `).join('');
+  } catch (err) {
+    badge.textContent = 'ERROR';
+    badge.className = 'status-badge status-breach';
+    box.textContent = String(err);
+  } finally {
+    setButtonLoading(btn, false);
+  }
+}
+
+async function runMyInvoisPreset() {
+  const btn = document.getElementById('loadMyInvoisPresetBtn');
+  const badge = document.getElementById('myInvoisStatusBadge');
+  const box = document.getElementById('myInvoisResultContainer');
+  if (!box || !badge) return;
+  setButtonLoading(btn, true, 'Reconciling...');
+  try {
+    const inv = JSON.stringify({
+      ID: 'UI-INV-004-TRAP',
+      InvoiceTypeCode: '01',
+      IssueDate: '2026-09-15',
+      DocumentCurrencyCode: 'MYR',
+      line_items: [{ line_id: '1', classification_code: '004', line_extension_amount: '15000.00', tax_amount: '0.00' }],
+      tax_exclusive_amount: '15000.00',
+      tax_total_amount: '0.00',
+      payable_amount: '15000.00'
+    });
+    const res = await apiFetch('/api/v1/myinvois/reconcile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        document_id: 'UI-MYINVOIS-15K',
+        as_of_date: (document.getElementById('refDateInput') && document.getElementById('refDateInput').value) || '2026-09-15',
+        contract_raw_text: 'Total Contract Value: RM 18,000.00 payable in MYR.',
+        invoices_raw: [inv],
+        sow_prohibits_consolidated: true
+      })
+    });
+    const rep = await res.json();
+    badge.textContent = rep.is_compliant ? 'COMPLIANT' : 'DISCREPANCY';
+    badge.className = rep.is_compliant ? 'status-badge status-compliant' : 'status-badge status-breach';
+    const hdr = `<div class="subpanel mono caption-text">Contract: RM ${escapeHtml(rep.contract_tcv_myr || '0.00')} | Invoiced: RM ${escapeHtml(rep.invoiced_total_myr)} | Act 53 s.120(1)(d): RM ${escapeHtml(rep.act_53_s120_min_fine_myr)} - RM ${escapeHtml(rep.act_53_s120_max_fine_myr)}</div>`;
+    const rows = (rep.discrepancies || []).map((d) => `
+      <div class="subpanel" data-myinvois-code="${escapeHtml(d.code)}">
+        <div class="kv-row"><strong>${escapeHtml(d.code)}</strong><span class="status-badge status-breach">${escapeHtml(d.severity)}</span></div>
+        <div class="caption-text">${escapeHtml(d.summary_en)}</div>
+      </div>
+    `).join('');
+    box.innerHTML = hdr + rows;
+  } catch (err) {
+    badge.textContent = 'ERROR';
+    badge.className = 'status-badge status-breach';
+    box.textContent = String(err);
+  } finally {
+    setButtonLoading(btn, false);
+  }
+}

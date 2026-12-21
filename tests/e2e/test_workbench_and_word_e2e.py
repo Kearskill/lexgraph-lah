@@ -121,6 +121,20 @@ def test_workbench_deal_room_omnibus_escape_regpack_and_word_safeharbor_e2e(
                 timeout=10000,
             )
 
+            # 1b. Pareto Counter-Offer & MyInvois 3-Way Reconciler sub-tab presets
+            page.click("#subTabParetoMyInvoisBtn")
+            page.click("#loadParetoPresetBtn")
+            page.wait_for_function(
+                "() => document.querySelectorAll('#paretoPackagesContainer [data-pareto-profile]').length === 3",
+                timeout=30000,
+            )
+            page.click("#loadMyInvoisPresetBtn")
+            page.wait_for_selector(
+                '#myInvoisResultContainer [data-myinvois-code="CONSOLIDATED_OVER_10K_PROHIBITED"]',
+                timeout=15000,
+            )
+            assert "15000.00" in page.locator("#myInvoisResultContainer").inner_text()
+
             # 2. Deal-Room nav item loads 5-Doc FinTech packet, renders Cytoscape DAG & compiles Omnibus .docx
             page.click('.nav-item[data-view="dealroom"]')
             page.wait_for_function(
