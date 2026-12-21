@@ -29,6 +29,7 @@ from lexgraph_lah.mcp.round_diff_tools import (
     resolve_mcp_tenant,
 )
 from lexgraph_lah.mcp.v2_tools import V2_MCP_TOOL_DEFINITIONS, dispatch_v2_mcp_tool
+from lexgraph_lah.mcp.v21_tools import V21_MCP_TOOL_DEFINITIONS, dispatch_v21_mcp_tool
 from lexgraph_lah.middleware.pii_scrubber import (
     default_pii_session_store,
     scrub_malaysian_pii,
@@ -127,6 +128,7 @@ MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
     *_parse_mcp_defs(_MCP_TOOL_DSL),
     *ROUND_DIFF_MCP_TOOL_DEFINITIONS,
     *V2_MCP_TOOL_DEFINITIONS,
+    *V21_MCP_TOOL_DEFINITIONS,
 ]
 
 _SEVERITY_RANK: dict[_d.RiskSeverity, int] = {
@@ -493,6 +495,8 @@ def _dispatch_sync_only(
         return handler(arguments)
     if (v2_res := dispatch_v2_mcp_tool(tool_name, arguments)) is not None:
         return v2_res
+    if (v21_res := dispatch_v21_mcp_tool(tool_name, arguments)) is not None:
+        return v21_res
     return dispatch_round_diff_mcp_tool(tool_name, arguments)
 
 

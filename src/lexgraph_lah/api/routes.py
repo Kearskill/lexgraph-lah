@@ -29,6 +29,7 @@ from lexgraph_lah.api.round_diff_routes import (
     resolve_parent_round,
 )
 from lexgraph_lah.api.v2_routes import v2_router
+from lexgraph_lah.api.v21_routes import v21_router
 from lexgraph_lah.attestation.bundle import build_lexpack_bundle
 from lexgraph_lah.compliance.clause_cache import (
     compute_clause_ast_digest,
@@ -1869,6 +1870,9 @@ async def api_v1_finops_tenant_usage(
 )
 async def api_v1_attestation_public_key() -> _d.AttestationPublicKeyResponse:
     return default_attestation_ledger.get_public_key_info()
+
+
+router.include_router(v21_router)
 
 
 @router.get(

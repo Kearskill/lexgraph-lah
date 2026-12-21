@@ -1,0 +1,55 @@
+{
+  "name": "vscode-lexgraph-lah",
+  "displayName": "LexGraph-LAH (Malaysian Legal Compliance LSP)",
+  "description": "Zero-token neuro-symbolic Contract-as-Code LSP for Malaysian statutes (Act 709, Act 854, BNM RMiT, Act 378, Act 53 MyInvois, Act 873).",
+  "version": "2.1.0",
+  "publisher": "lexgraph-lah",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters",
+    "Other"
+  ],
+  "activationEvents": [
+    "onLanguage:plaintext",
+    "onLanguage:markdown"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "LexGraph-LAH",
+      "properties": {
+        "lexgraphLah.command": {
+          "type": "string",
+          "default": "uv run lexgraph-lah lsp --stdio",
+          "description": "Shell command used to launch the lexgraph-lah stdio LSP server."
+        },
+        "lexgraphLah.asOfDate": {
+          "type": "string",
+          "default": "2026-09-15",
+          "description": "Point-in-time statutory evaluation date (YYYY-MM-DD)."
+        },
+        "lexgraphLah.territory": {
+          "type": "string",
+          "default": "All Malaysia",
+          "enum": [
+            "All Malaysia",
+            "Peninsular Malaysia",
+            "Sabah",
+            "Sarawak",
+            "Labuan",
+            "Federal Territories"
+          ],
+          "description": "Malaysian territorial scope for statutory resolution."
+        },
+        "lexgraphLah.tcvMyr": {
+          "type": "string",
+          "default": "500000.00",
+          "description": "Default Total Contract Value (MYR) for cap & stamp-duty analysis."
+        }
+      }
+    }
+  }
+}

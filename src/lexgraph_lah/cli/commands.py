@@ -26,6 +26,7 @@ from lexgraph_lah.cli.sarif import (
     load_baseline_fingerprints,
 )
 from lexgraph_lah.cli.v2_commands import V2_SUBCOMMAND_HANDLERS
+from lexgraph_lah.cli.v21_commands import V21_SUBCOMMAND_HANDLERS
 from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.deal_room import (
     DealRoomDocumentInput,
@@ -466,6 +467,7 @@ SUBCOMMAND_HANDLERS: dict[str, Any] = {
     "horizon": run_horizon_cli,
     "regulatory-pack": run_regulatory_pack_cli,
     **V2_SUBCOMMAND_HANDLERS,
+    **V21_SUBCOMMAND_HANDLERS,
 }
 
 

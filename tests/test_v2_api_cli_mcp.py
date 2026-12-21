@@ -378,7 +378,7 @@ async def test_v2_mcp_tools_list_and_calls(monkeypatch: pytest.MonkeyPatch) -> N
         )
         assert r_list.status_code == 200
         names = {t["name"] for t in r_list.json()["result"]["tools"]}
-        assert len(names) == 24
+        assert len(names) == 28
         assert {
             "calculate_quantitative_exposure",
             "audit_xlsx_schedule",
