@@ -298,7 +298,7 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
         ObligationEvent(
             event_id="EV-SIGN-2",
             event_type="CONTRACT_SIGNED",
-            occurred_at=datetime(2026, 8, 25, 9, 0, tzinfo=MYT_TZ),
+            occurred_at=datetime(2026, 8, 24, 9, 30, tzinfo=MYT_TZ),
         ),
     )
     assert r_sign2.deltas == []
@@ -353,13 +353,13 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
         == "DUE_SOON"
     )
 
-    # 3. EVIDENCE_ATTESTED preserves explicit evidence_sha256 & GAZETTE_APPLIED ignores SATISFIED
+    # 3. EVIDENCE_ATTESTED on-time preserves explicit evidence_sha256 & GAZETTE_APPLIED ignores SATISFIED
     sat, r_sat = apply_obligation_event(
         t_exact_due,
         ObligationEvent(
             event_id="EV-EVD",
             event_type="EVIDENCE_ATTESTED",
-            occurred_at=datetime(2026, 8, 24, 11, 5, tzinfo=MYT_TZ),
+            occurred_at=datetime(2026, 8, 24, 11, 0, tzinfo=MYT_TZ),
             target_obligation_ids=["INCIDENT_BNM_1H"],
             evidence_sha256="custom-digest-99",
         ),
@@ -367,6 +367,24 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
     assert len(r_sat.deltas) == 1
     bnm = next(o for o in sat.obligations if o.kind == "INCIDENT_BNM_1H")
     assert bnm.state == "SATISFIED" and bnm.evidence_sha256 == "custom-digest-99"
+    assert bnm.late_by_seconds == 0
+
+    # Late attestation after effective_due_at transitions to BREACHED_LATE_ATTESTED
+    late, r_late = apply_obligation_event(
+        t_exact_due,
+        ObligationEvent(
+            event_id="EV-EVD-LATE",
+            event_type="EVIDENCE_ATTESTED",
+            occurred_at=datetime(2026, 8, 24, 11, 5, tzinfo=MYT_TZ),
+            target_obligation_ids=["INCIDENT_BNM_1H"],
+            evidence_sha256="late-digest-100",
+        ),
+    )
+    bnm_late = next(o for o in late.obligations if o.kind == "INCIDENT_BNM_1H")
+    assert bnm_late.state == "BREACHED_LATE_ATTESTED"
+    assert bnm_late.late_by_seconds == 300
+    assert bnm_late.evidence_sha256 == "late-digest-100"
+    assert r_late.deltas[0].late_by_seconds == 300
 
     # Non-matching target_obligation_ids with empty target_regimes must produce 0 deltas
     no_hit, r_no_hit = apply_obligation_event(

@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from lexgraph_lah.runtime.calendar_my import compute_statutory_deadline, to_myt
 from lexgraph_lah.runtime.compiler import compute_obligations_state_hash
 from lexgraph_lah.runtime.models import (
+    DuplicateObligationEventError,
+    NonMonotonicClockError,
     ObligationEvent,
     ObligationLedgerRecord,
     ObligationState,
@@ -30,6 +32,7 @@ def apply_obligation_event(
     event: ObligationEvent,
     *,
     signer: AttestationSigner | None = None,
+    updated_at: datetime | None = None,
 ) -> tuple[ObligationLedgerRecord, TransitionReceipt]:
     """Applies one discrete event purely without mutating `record`, returning signed receipt."""
     eff_signer = signer or default_attestation_ledger.signer
@@ -37,10 +40,21 @@ def apply_obligation_event(
     prev_chain_hash = record.chain_tip_hash
     occurred_myt = to_myt(event.occurred_at)
     extra_hols = set(event.extra_holidays)
+    ev_type = event.event_type
+
+    if any(r.event_id == event.event_id for r in record.receipts):
+        raise DuplicateObligationEventError(
+            f"Duplicate obligation event_id '{event.event_id}' already recorded."
+        )
+    if ev_type == "CLOCK_TICK" and record.receipts:
+        latest_ts = max(to_myt(r.occurred_at) for r in record.receipts)
+        if occurred_myt < latest_ts:
+            raise NonMonotonicClockError(
+                f"CLOCK_TICK {occurred_myt.isoformat()} precedes latest receipt {latest_ts.isoformat()}."
+            )
 
     updated_obs = [o.model_copy(deep=True) for o in record.obligations]
     deltas: list[TransitionDelta] = []
-    ev_type = event.event_type
 
     for ob in updated_obs:
         old_state: ObligationState = ob.state
@@ -71,11 +85,21 @@ def apply_obligation_event(
                 "DUE_SOON",
                 "ACT_388_HOLIDAY_EXTENDED",
             }:
-                ob.state = "SATISFIED"
                 ob.evidence_sha256 = (
                     event.evidence_sha256
                     or hashlib.sha256(event.event_id.encode("utf-8")).hexdigest()
                 )
+                if (
+                    ob.effective_due_at is not None
+                    and occurred_myt > ob.effective_due_at
+                ):
+                    ob.state = "BREACHED_LATE_ATTESTED"
+                    ob.late_by_seconds = int(
+                        (occurred_myt - ob.effective_due_at).total_seconds()
+                    )
+                else:
+                    ob.state = "SATISFIED"
+                    ob.late_by_seconds = 0
         elif ev_type == "CLOCK_TICK":
             if (
                 ob.state in {"ARMED", "DUE_SOON", "ACT_388_HOLIDAY_EXTENDED"}
@@ -102,6 +126,7 @@ def apply_obligation_event(
                 "SATISFIED",
                 "SUPERSEDED",
                 "BREACHED_OVERDUE",
+                "BREACHED_LATE_ATTESTED",
             }:
                 ob.state = "SUPERSEDED"
                 ob.gazette_ref = event.gazette_ref
@@ -114,6 +139,7 @@ def apply_obligation_event(
                     from_state=old_state,
                     to_state=ob.state,
                     effective_due_at=ob.effective_due_at,
+                    late_by_seconds=ob.late_by_seconds,
                 )
             )
 
@@ -152,7 +178,11 @@ def apply_obligation_event(
             "chain_tip_hash": chain_hash,
             "obligations": updated_obs,
             "receipts": [*record.receipts, receipt],
-            "updated_at": datetime.now(UTC),
+            "updated_at": (
+                updated_at.astimezone(UTC)
+                if updated_at is not None
+                else occurred_myt.astimezone(UTC)
+            ),
         }
     )
     return updated_rec, receipt

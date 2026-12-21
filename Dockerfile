@@ -18,7 +18,8 @@ COPY src ./src
 COPY examples ./examples
 COPY evals ./evals
 
-RUN uv sync --frozen --no-dev
+ARG INSTALL_EXTRAS=""
+RUN uv sync --frozen --no-dev ${INSTALL_EXTRAS}
 
 # ==============================================================================
 # Stage 2: Hardened non-root minimal runtime (UID 10001, read-only rootfs ready)

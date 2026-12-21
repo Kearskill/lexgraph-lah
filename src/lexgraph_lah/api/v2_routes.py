@@ -21,6 +21,8 @@ from lexgraph_lah.graph.deontic_solver import ALL_SUPPORTED_REGIMES, normalize_r
 from lexgraph_lah.runtime import (
     MYT_TZ,
     ConcurrencyConflictError,
+    DuplicateObligationEventError,
+    NonMonotonicClockError,
     ObligationEvent,
     ObligationEventType,
     ObligationLedgerRecord,
@@ -148,8 +150,10 @@ async def api_v1_apply_obligation_event(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ConcurrencyConflictError as exc:
+    except (ConcurrencyConflictError, DuplicateObligationEventError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except NonMonotonicClockError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {
         "ledger": updated.model_dump(mode="json"),
         "receipt": receipt.model_dump(mode="json"),

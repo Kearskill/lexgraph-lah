@@ -20,7 +20,9 @@ from lexgraph_lah.runtime.holidays_data import MALAYSIA_TERRITORIES, normalize_t
 from lexgraph_lah.runtime.ics_exporter import export_obligations_ics, fold_ics_line
 from lexgraph_lah.runtime.models import (
     ConcurrencyConflictError,
+    DuplicateObligationEventError,
     ExecutableObligation,
+    NonMonotonicClockError,
     ObligationEvent,
     ObligationEventType,
     ObligationKind,
@@ -42,8 +44,10 @@ __all__ = [
     "MYT_TZ",
     "ConcurrencyConflictError",
     "DeadlineComputation",
+    "DuplicateObligationEventError",
     "ExecutableObligation",
     "InMemoryObligationBackend",
+    "NonMonotonicClockError",
     "ObligationEvent",
     "ObligationEventType",
     "ObligationKind",

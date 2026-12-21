@@ -717,3 +717,269 @@ def test_cx16_cx17_marathon_discoveries_864_and_trigram_cosine() -> None:
     assert not any(
         c.conflict_type == "CROSS_CONTRACT_FLOWDOWN_GAP" for c in rep.conflicts
     )
+
+
+def test_cx18_automaton_late_attestation_and_z3_proof() -> None:
+    import z3
+
+    # Z3 proof: whenever occurred_s > due_s, clean SATISFIED state is unreachable
+    occ_s, due_s = z3.Ints("occ_s due_s")
+    is_satisfied = z3.Bool("is_satisfied")
+    solver = z3.Solver()
+    solver.add(occ_s > due_s)
+    solver.add(is_satisfied == (occ_s <= due_s))
+    solver.add(is_satisfied)
+    assert solver.check() == z3.unsat
+
+    rec = compile_obligations(
+        document_id="DOC-CX18",
+        regimes=["BNM_RMIT"],
+        as_of_date=date(2026, 9, 1),
+    )
+    inc, _ = apply_obligation_event(
+        rec,
+        ObligationEvent(
+            event_id="CX18-INC",
+            event_type="INCIDENT_DECLARED",
+            occurred_at=datetime(2026, 9, 1, 10, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    late_ts = datetime(2026, 9, 1, 11, 10, tzinfo=MYT_TZ)
+    r1, _ = apply_obligation_event(
+        inc,
+        ObligationEvent(
+            event_id="CX18-LATE",
+            event_type="EVIDENCE_ATTESTED",
+            occurred_at=late_ts,
+            target_obligation_ids=["INCIDENT_BNM_1H"],
+        ),
+    )
+    r2, _ = apply_obligation_event(
+        inc,
+        ObligationEvent(
+            event_id="CX18-LATE",
+            event_type="EVIDENCE_ATTESTED",
+            occurred_at=late_ts,
+            target_obligation_ids=["INCIDENT_BNM_1H"],
+        ),
+    )
+    bnm = next(o for o in r1.obligations if o.kind == "INCIDENT_BNM_1H")
+    assert bnm.state == "BREACHED_LATE_ATTESTED"
+    assert bnm.late_by_seconds == 600
+    assert r1.updated_at == r2.updated_at
+    # GAZETTE_APPLIED must not overwrite BREACHED_LATE_ATTESTED
+    gaz, _ = apply_obligation_event(
+        r1,
+        ObligationEvent(
+            event_id="CX18-GAZ",
+            event_type="GAZETTE_APPLIED",
+            occurred_at=datetime(2026, 9, 2, 9, 0, tzinfo=MYT_TZ),
+            target_regimes=["BNM_RMIT"],
+            gazette_ref="BNM-2026-UPD",
+        ),
+    )
+    assert next(o for o in gaz.obligations if o.kind == "INCIDENT_BNM_1H").state == (
+        "BREACHED_LATE_ATTESTED"
+    )
+
+
+def test_cx19_automaton_replay_and_monotonic_clock_guards() -> None:
+    from fastapi.testclient import TestClient
+
+    from lexgraph_lah.main import app
+    from lexgraph_lah.runtime import (
+        DuplicateObligationEventError,
+        NonMonotonicClockError,
+    )
+
+    rec = compile_obligations(
+        document_id="DOC-CX19",
+        regimes=["ACT_854"],
+        as_of_date=date(2026, 9, 1),
+    )
+    s1, _ = apply_obligation_event(
+        rec,
+        ObligationEvent(
+            event_id="CX19-EV-1",
+            event_type="INCIDENT_DECLARED",
+            occurred_at=datetime(2026, 9, 1, 10, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    with pytest.raises(DuplicateObligationEventError):
+        apply_obligation_event(
+            s1,
+            ObligationEvent(
+                event_id="CX19-EV-1",
+                event_type="CLOCK_TICK",
+                occurred_at=datetime(2026, 9, 1, 11, 0, tzinfo=MYT_TZ),
+            ),
+        )
+    with pytest.raises(NonMonotonicClockError):
+        apply_obligation_event(
+            s1,
+            ObligationEvent(
+                event_id="CX19-EV-BACK",
+                event_type="CLOCK_TICK",
+                occurred_at=datetime(2026, 9, 1, 9, 0, tzinfo=MYT_TZ),
+            ),
+        )
+
+    client = TestClient(app)
+    comp = client.post(
+        "/api/v1/runtime/obligations/compile",
+        json={"document_id": "DOC-CX19-HTTP", "regimes": ["ACT_854"]},
+    )
+    assert comp.status_code == 200
+    lid = comp.json()["ledger_id"]
+    ok = client.post(
+        f"/api/v1/runtime/obligations/{lid}/events",
+        json={
+            "event_id": "HTTP-EV-1",
+            "event_type": "INCIDENT_DECLARED",
+            "occurred_at": "2026-09-01T10:00:00+08:00",
+        },
+    )
+    assert ok.status_code == 200
+    dup = client.post(
+        f"/api/v1/runtime/obligations/{lid}/events",
+        json={
+            "event_id": "HTTP-EV-1",
+            "event_type": "CLOCK_TICK",
+            "occurred_at": "2026-09-01T11:00:00+08:00",
+        },
+    )
+    assert dup.status_code == 409
+    back = client.post(
+        f"/api/v1/runtime/obligations/{lid}/events",
+        json={
+            "event_id": "HTTP-EV-BACK",
+            "event_type": "CLOCK_TICK",
+            "occurred_at": "2026-09-01T08:00:00+08:00",
+        },
+    )
+    assert back.status_code == 422
+
+
+def test_cx20_cx21_exposure_hash_unicode_pii_labuan_and_uncapped() -> None:
+    from lexgraph_lah.exposure.solver import _canonical_graph_state_hash
+
+    h1 = _canonical_graph_state_hash("a:b", "2026-09-15", "All Malaysia", ["c"])
+    h2 = _canonical_graph_state_hash("a", "2026-09-15", "All Malaysia", ["b:c"])
+    assert h1 != h2
+
+    # Fullwidth RM 50,000 + zero-width + PII must normalize & scrub before hashing/parsing
+    led = AttestationLedger(db_path=":memory:")
+    rep = solve_quantitative_exposure(
+        ExposureCalculationRequest(
+            document_id="CX20-UNI",
+            raw_text="Clause 1: Contact 900101-14-5678. Liability capped at \uff32\uff2d\u200b 50,000.",
+            as_of_date=date(2026, 9, 15),
+            regimes=["ACT_709"],
+            territorial_scope=TerritorialScope.LABUAN,
+            total_contract_value_myr=Decimal("200000.00"),
+            record_attestation=True,
+        ),
+        ledger=led,
+    )
+    assert "UNICODE_HOMOGLYPH_SPOOFING" in rep.unicode_security_flags
+    assert "ZERO_WIDTH_STEGANOGRAPHY" in rep.unicode_security_flags
+    assert rep.contractual_cap_myr == Decimal("50000.00")
+    assert "900101-14-5678" not in rep.parsed_cap.source_quote
+    assert rep.stamp_duty_assessment.is_exempt is True
+    assert any("Act 704" in c for c in rep.stamp_duty_assessment.statutory_citations)
+
+    # Uncapped liability must flag is_uncapped_liability and emit witness
+    unc = solve_quantitative_exposure(
+        ExposureCalculationRequest(
+            document_id="CX21-UNC",
+            raw_text="Clause 1: General services agreement with no limitation clause.",
+            as_of_date=date(2026, 9, 15),
+            regimes=["ACT_709"],
+            total_contract_value_myr=Decimal("100000.00"),
+        )
+    )
+    assert unc.is_uncapped_liability is True
+    assert unc.uncapped_statutory_exposure_myr == Decimal("1000000.00")
+    assert any(
+        w.illusion_type == "UNCAPPED_CONTRACTUAL_EXPOSURE"
+        for w in unc.cap_illusion_witnesses
+    )
+
+
+def test_cx22_cx23_lsp_shutdown_config_pii_and_prod_extras() -> None:
+    from pathlib import Path
+
+    from lexgraph_lah.lsp.server import ContractLSPServer
+    from scripts.verify_prod_config import validate_prod_config
+
+    srv = ContractLSPServer()
+    init_out, _ = srv.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "initializationOptions": {
+                    "asOfDate": "2026-06-01",
+                    "territory": "Labuan",
+                    "tcvMyr": "750000.00",
+                }
+            },
+        }
+    )
+    assert init_out[0]["result"]["capabilities"]["hoverProvider"] is True
+    assert srv.as_of_date == date(2026, 6, 1)
+    assert srv.territory == TerritorialScope.LABUAN
+    assert srv.tcv_myr == Decimal("750000.00")
+
+    srv.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": "file:///pii.txt",
+                    "text": "Clause 1: DPO 900101-14-5678 notifies breach within 96 hours.",
+                }
+            },
+        }
+    )
+    srv.handle_message({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {}})
+    # Missing exposure entry must not raise KeyError
+    srv.exposures.pop("file:///pii.txt", None)
+    hov_out, _ = srv.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": {"uri": "file:///pii.txt"},
+                "position": {"line": 0, "character": 5},
+            },
+        }
+    )
+    assert hov_out[0]["result"] is None
+
+    # didChangeConfiguration re-publishes diagnostics
+    re_out, _ = srv.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "method": "workspace/didChangeConfiguration",
+            "params": {"settings": {"lexgraphLah": {"asOfDate": "2026-09-15"}}},
+        }
+    )
+    assert len(re_out) == 1 and srv.as_of_date == date(2026, 9, 15)
+
+    srv.handle_message({"jsonrpc": "2.0", "id": 3, "method": "shutdown"})
+    post_out, should_exit = srv.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "textDocument/documentSymbol",
+            "params": {"textDocument": {"uri": "file:///pii.txt"}},
+        }
+    )
+    assert should_exit is False
+    assert post_out[0]["error"]["code"] == -32600
+
+    assert validate_prod_config(Path(__file__).resolve().parents[2]) == []

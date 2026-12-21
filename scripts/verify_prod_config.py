@@ -243,6 +243,31 @@ def validate_env_example_text(env_text: str) -> list[str]:
     return errors
 
 
+def validate_pyproject_and_dockerfile_extras(
+    pyproject_text: str, dockerfile_text: str
+) -> list[str]:
+    """Ensures cryptography is explicit and enterprise DB extras match Dockerfile."""
+    errors: list[str] = []
+    if '"cryptography' not in pyproject_text and "'cryptography" not in pyproject_text:
+        errors.append(
+            "pyproject.toml must explicitly declare `cryptography` in [project].dependencies."
+        )
+    if "[project.optional-dependencies]" not in pyproject_text:
+        errors.append(
+            "pyproject.toml must define [project.optional-dependencies] for DB drivers."
+        )
+    for extra in ("postgres", "neo4j", "redis", "enterprise"):
+        if not re.search(rf"^\s*{extra}\s*=", pyproject_text, re.MULTILINE):
+            errors.append(
+                f"pyproject.toml missing optional-dependencies extra `{extra}`."
+            )
+    if "INSTALL_EXTRAS" not in dockerfile_text and "--extra" not in dockerfile_text:
+        errors.append(
+            "Dockerfile builder stage must expose `ARG INSTALL_EXTRAS` or `--extra` support."
+        )
+    return errors
+
+
 def validate_prod_config(root_dir: Path | None = None) -> list[str]:
     """Runs all static production configuration invariant checks against `root_dir`."""
     base = root_dir or ROOT_DIR
@@ -251,6 +276,7 @@ def validate_prod_config(root_dir: Path | None = None) -> list[str]:
     compose_path = base / "docker-compose.prod.yml"
     dockerfile_path = base / "Dockerfile"
     env_prod_path = base / ".env.prod.example"
+    pyproject_path = base / "pyproject.toml"
 
     if not compose_path.is_file():
         errors.append(f"Missing {compose_path}")
@@ -275,6 +301,16 @@ def validate_prod_config(root_dir: Path | None = None) -> list[str]:
         errors.extend(
             validate_env_example_text(env_prod_path.read_text(encoding="utf-8"))
         )
+
+    if pyproject_path.is_file() and dockerfile_path.is_file():
+        errors.extend(
+            validate_pyproject_and_dockerfile_extras(
+                pyproject_path.read_text(encoding="utf-8"),
+                dockerfile_path.read_text(encoding="utf-8"),
+            )
+        )
+    elif not pyproject_path.is_file():
+        errors.append(f"Missing {pyproject_path}")
 
     return errors
 

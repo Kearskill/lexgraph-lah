@@ -15,6 +15,8 @@ from lexgraph_lah.exposure.solver import solve_quantitative_exposure
 from lexgraph_lah.graph.deontic_solver import ALL_SUPPORTED_REGIMES
 from lexgraph_lah.lsp.protocol import char_span_to_lsp_range
 from lexgraph_lah.lsp.rules import LSP_RULES, extract_symbols
+from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
+from lexgraph_lah.schemas.domain import TerritorialScope
 
 
 def analyze_document(
@@ -23,6 +25,8 @@ def analyze_document(
     *,
     as_of_date: date | None = None,
     regimes: list[str] | None = None,
+    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA,
+    tcv_myr: Decimal = Decimal("500000.00"),
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], QuantitativeExposureReport]:
     """Analyzes contract text in <15ms emitting LSP Diagnostics, Symbols & MYR exposure."""
     eff_date = as_of_date or date(2026, 9, 15)
@@ -32,8 +36,9 @@ def analyze_document(
             document_id=uri,
             raw_text=text,
             as_of_date=eff_date,
+            territorial_scope=territorial_scope,
             regimes=eff_regimes,
-            total_contract_value_myr=Decimal("500000.00"),
+            total_contract_value_myr=tcv_myr,
         )
     )
     diags: list[dict[str, Any]] = []
@@ -46,7 +51,7 @@ def analyze_document(
                     "severity": rule["severity"],
                     "code": rule["code"],
                     "source": "lexgraph-lah",
-                    "message": rule["message"],
+                    "message": scrub_malaysian_pii(rule["message"]).masked_text,
                     "data": {
                         "regime": rule["regime"],
                         "statute_ids": rule["statute_ids"],
@@ -77,7 +82,9 @@ def analyze_document(
                 "severity": 2,
                 "code": "LEX-CAP-ILLUSION",
                 "source": "lexgraph-lah",
-                "message": f"Cap Illusion ({w0.illusion_type}): {w0.proof_summary_en}",
+                "message": scrub_malaysian_pii(
+                    f"Cap Illusion ({w0.illusion_type}): {w0.proof_summary_en}"
+                ).masked_text,
                 "data": {
                     "regime": w0.regime_code,
                     "statute_ids": [],

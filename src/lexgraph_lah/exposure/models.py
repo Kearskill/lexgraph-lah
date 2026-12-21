@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from lexgraph_lah.schemas.domain import TelemetrySummary
+from lexgraph_lah.schemas.domain import TelemetrySummary, TerritorialScope
 
 CurrencyCode = Literal["MYR", "USD", "SGD", "EUR", "GBP"]
 InstrumentType = Literal[
@@ -100,6 +100,7 @@ class CapIllusionWitness(BaseModel):
         "BANKING_SECRECY_UNDER_CAPPED",
         "CYBERSECURITY_UNDER_CAPPED",
         "CARVEOUT_MISSING",
+        "UNCAPPED_CONTRACTUAL_EXPOSURE",
     ]
     regime_code: str
     clause_ref: str
@@ -127,6 +128,8 @@ class ExposureCalculationRequest(BaseModel):
     document_id: str = "EXPOSURE-DOC-001"
     raw_text: str = ""
     as_of_date: date = Field(default_factory=lambda: date(2026, 9, 15))
+    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
+    scrub_pii: bool = True
     regimes: list[str] = Field(
         default_factory=lambda: ["ACT_709", "ACT_854", "ACT_378"]
     )
@@ -155,6 +158,10 @@ class QuantitativeExposureReport(BaseModel):
 
     document_id: str
     as_of_date: date
+    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
+    is_uncapped_liability: bool = False
+    uncapped_statutory_exposure_myr: Decimal = Decimal("0.00")
+    unicode_security_flags: list[str] = Field(default_factory=list)
     contractual_cap_myr: Decimal | None = None
     carveout_supercap_myr: Decimal | None = None
     effective_cap_myr: Decimal | None = None

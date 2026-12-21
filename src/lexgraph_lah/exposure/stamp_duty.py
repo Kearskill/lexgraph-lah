@@ -7,6 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from lexgraph_lah.exposure.fx import quantize_myr
 from lexgraph_lah.exposure.models import InstrumentType, StampDutyAssessment
+from lexgraph_lah.schemas.domain import TerritorialScope
 
 ZERO = Decimal("0.00")
 SDSAS_CUTOVER = date(2026, 1, 1)
@@ -97,6 +98,7 @@ def calculate_stamp_duty(
     stamping_date: date | None = None,
     days_late: int | None = None,
     duty_paid_myr: Decimal = ZERO,
+    territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA,
 ) -> StampDutyAssessment:
     """Computes exact Act 378 duty, s. 47A late-stamping penalty, and s. 52 flag."""
     principal = quantize_myr(max(ZERO, principal_value_myr))
@@ -114,6 +116,16 @@ def calculate_stamp_duty(
         as_of_date=as_of_date,
         is_principal_security=is_principal_security,
     )
+    if territorial_scope == TerritorialScope.LABUAN and instrument_type in {
+        "service_agreement",
+        "corporate_guarantee",
+        "general_agreement",
+    }:
+        base_duty, is_exempt = ZERO, True
+        exempt_reason = "Labuan offshore commercial instrument exempt under Act 704 & Stamp Duty (Exemption) (No. 3) Order 2000."
+        citations.append("Labuan Financial Services and Securities Act 2010 [Act 704]")
+    elif territorial_scope in {TerritorialScope.SABAH, TerritorialScope.SARAWAK}:
+        citations.append(f"Act 378 East Malaysia scope ({territorial_scope.value})")
 
     if days_late is not None:
         eff_days_late = max(0, days_late)

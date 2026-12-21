@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from lexgraph_lah.exposure.models import QuantitativeExposureReport
+from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 
 
 def _pos_in_range(pos: dict[str, int], rng: dict[str, dict[str, int]]) -> bool:
@@ -57,7 +58,8 @@ def build_hover_response(
         lines.append(
             "- **Prevalence:** Act 388 s. 63 — Authoritative BM text prevails on ambiguity."
         )
-    return {"contents": {"kind": "markdown", "value": "\n".join(lines)}}
+    safe_md = scrub_malaysian_pii("\n".join(lines)).masked_text
+    return {"contents": {"kind": "markdown", "value": safe_md}}
 
 
 def build_code_actions(

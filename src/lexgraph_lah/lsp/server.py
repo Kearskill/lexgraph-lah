@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from typing import Any, BinaryIO
 
 from lexgraph_lah.exposure.models import QuantitativeExposureReport
@@ -14,6 +15,15 @@ from lexgraph_lah.lsp.protocol import (
     read_lsp_message,
     write_lsp_message,
 )
+from lexgraph_lah.schemas.domain import TerritorialScope
+
+
+def _parse_scope(raw: Any) -> TerritorialScope:
+    val = str(raw or "").strip()
+    for sc in TerritorialScope:
+        if sc.value.lower() == val.lower() or sc.name.lower() == val.lower():
+            return sc
+    return TerritorialScope.ALL_MALAYSIA
 
 
 class ContractLSPServer:
@@ -21,18 +31,42 @@ class ContractLSPServer:
 
     def __init__(self, *, as_of_date: date | None = None) -> None:
         self.as_of_date = as_of_date or date(2026, 9, 15)
+        self.territory = TerritorialScope.ALL_MALAYSIA
+        self.regimes: list[str] | None = None
+        self.tcv_myr = Decimal("500000.00")
         self.docs: dict[str, str] = {}
         self.diags: dict[str, list[dict[str, Any]]] = {}
         self.symbols: dict[str, list[dict[str, Any]]] = {}
         self.exposures: dict[str, QuantitativeExposureReport] = {}
         self.shutdown_requested = False
 
+    def _apply_options(self, opts: dict[str, Any]) -> None:
+        if (raw_d := opts.get("asOfDate")) and isinstance(raw_d, str):
+            try:
+                self.as_of_date = date.fromisoformat(raw_d.strip())
+            except ValueError:
+                pass
+        if opts.get("territory"):
+            self.territory = _parse_scope(opts["territory"])
+        if isinstance(opts.get("regimes"), list) and opts["regimes"]:
+            self.regimes = [str(r) for r in opts["regimes"]]
+        if opts.get("tcvMyr") is not None:
+            try:
+                self.tcv_myr = max(Decimal("0.00"), Decimal(str(opts["tcvMyr"])))
+            except (InvalidOperation, ValueError):
+                pass
+
     def _refresh_doc(self, uri: str) -> dict[str, Any]:
         text = self.docs.get(uri, "")
-        d, syms, exp = analyze_document(uri, text, as_of_date=self.as_of_date)
-        self.diags[uri] = d
-        self.symbols[uri] = syms
-        self.exposures[uri] = exp
+        d, syms, exp = analyze_document(
+            uri,
+            text,
+            as_of_date=self.as_of_date,
+            regimes=self.regimes,
+            territorial_scope=self.territory,
+            tcv_myr=self.tcv_myr,
+        )
+        self.diags[uri], self.symbols[uri], self.exposures[uri] = d, syms, exp
         return {
             "jsonrpc": "2.0",
             "method": "textDocument/publishDiagnostics",
@@ -46,7 +80,18 @@ class ContractLSPServer:
         params = msg.get("params") or {}
         outbound: list[dict[str, Any]] = []
 
+        if self.shutdown_requested and method != "exit":
+            if req_id is not None:
+                err = {
+                    "code": -32600,
+                    "message": "Invalid Request: server is shutting down",
+                }
+                outbound.append({"jsonrpc": "2.0", "id": req_id, "error": err})
+            return outbound, False
+
         if method == "initialize":
+            if isinstance(init_opts := params.get("initializationOptions"), dict):
+                self._apply_options(init_opts)
             outbound.append(
                 {
                     "jsonrpc": "2.0",
@@ -62,8 +107,14 @@ class ContractLSPServer:
                     },
                 }
             )
-        elif method == "initialized":
+        elif method in {"initialized", "$/cancelRequest"}:
             return outbound, False
+        elif method == "workspace/didChangeConfiguration":
+            cfg = params.get("settings") or {}
+            if isinstance(cfg, dict):
+                sub = cfg.get("lexgraphLah")
+                self._apply_options(sub if isinstance(sub, dict) else cfg)
+            outbound.extend(self._refresh_doc(u) for u in list(self.docs))
         elif method == "shutdown":
             self.shutdown_requested = True
             outbound.append({"jsonrpc": "2.0", "id": req_id, "result": None})
@@ -90,10 +141,8 @@ class ContractLSPServer:
             outbound.append(self._refresh_doc(uri))
         elif method == "textDocument/didClose":
             uri = str((params.get("textDocument") or {}).get("uri") or "")
-            self.docs.pop(uri, None)
-            self.diags.pop(uri, None)
-            self.symbols.pop(uri, None)
-            self.exposures.pop(uri, None)
+            for store in (self.docs, self.diags, self.symbols, self.exposures):
+                store.pop(uri, None)
             outbound.append(
                 {
                     "jsonrpc": "2.0",
@@ -104,12 +153,12 @@ class ContractLSPServer:
         elif method == "textDocument/hover":
             uri = str((params.get("textDocument") or {}).get("uri") or "")
             pos = params.get("position") or {"line": 0, "character": 0}
-            if uri in self.docs:
-                res = build_hover_response(
-                    self.docs[uri], pos, self.diags.get(uri, []), self.exposures[uri]
-                )
-            else:
-                res = None
+            exp = self.exposures.get(uri)
+            res = (
+                build_hover_response(self.docs[uri], pos, self.diags.get(uri, []), exp)
+                if (uri in self.docs and exp is not None)
+                else None
+            )
             outbound.append({"jsonrpc": "2.0", "id": req_id, "result": res})
         elif method == "textDocument/codeAction":
             uri = str((params.get("textDocument") or {}).get("uri") or "")
@@ -121,39 +170,27 @@ class ContractLSPServer:
             outbound.append({"jsonrpc": "2.0", "id": req_id, "result": acts})
         elif method == "textDocument/documentSymbol":
             uri = str((params.get("textDocument") or {}).get("uri") or "")
-            outbound.append(
-                {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": self.symbols.get(uri, []),
-                }
-            )
+            syms = self.symbols.get(uri, [])
+            outbound.append({"jsonrpc": "2.0", "id": req_id, "result": syms})
         elif req_id is not None:
-            outbound.append(
-                {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": {"code": -32601, "message": f"Method not found: {method}"},
-                }
-            )
-
+            err = {"code": -32601, "message": f"Method not found: {method}"}
+            outbound.append({"jsonrpc": "2.0", "id": req_id, "error": err})
         return outbound, False
 
 
 def run_stdio_server(
-    in_stream: BinaryIO | None = None,
-    out_stream: BinaryIO | None = None,
+    in_stream: BinaryIO | None = None, out_stream: BinaryIO | None = None
 ) -> int:
     """Runs blocking JSON-RPC 2.0 Content-Length LSP loop over binary stdio streams."""
-    inp = in_stream or sys.stdin.buffer
-    outp = out_stream or sys.stdout.buffer
-    srv = ContractLSPServer()
-    while True:
-        msg = read_lsp_message(inp)
-        if msg is None:
-            return 0
+    inp, outp, srv = (
+        in_stream or sys.stdin.buffer,
+        out_stream or sys.stdout.buffer,
+        ContractLSPServer(),
+    )
+    while (msg := read_lsp_message(inp)) is not None:
         responses, should_exit = srv.handle_message(msg)
         for resp in responses:
             write_lsp_message(outp, resp)
         if should_exit:
             return 0 if srv.shutdown_requested else 1
+    return 0

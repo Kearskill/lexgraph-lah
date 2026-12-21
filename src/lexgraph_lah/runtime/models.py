@@ -29,6 +29,7 @@ ObligationState = Literal[
     "ACT_388_HOLIDAY_EXTENDED",
     "SATISFIED",
     "BREACHED_OVERDUE",
+    "BREACHED_LATE_ATTESTED",
     "SUPERSEDED",
 ]
 
@@ -44,6 +45,14 @@ ObligationEventType = Literal[
 
 class ConcurrencyConflictError(RuntimeError):
     """Raised on compare-and-swap (CAS) version mismatch in ObligationStore."""
+
+
+class DuplicateObligationEventError(RuntimeError):
+    """Raised when replaying an event_id already recorded in ObligationLedgerRecord."""
+
+
+class NonMonotonicClockError(ValueError):
+    """Raised when CLOCK_TICK occurred_at precedes the latest receipt timestamp."""
 
 
 class ExecutableObligation(BaseModel):
@@ -64,6 +73,7 @@ class ExecutableObligation(BaseModel):
     rolled_over: bool = False
     rollover_reasons: list[str] = Field(default_factory=list)
     evidence_sha256: str | None = None
+    late_by_seconds: int = 0
     gazette_ref: str | None = None
     statutory_citation: str
     span_ids: list[str] = Field(default_factory=list)
@@ -90,6 +100,7 @@ class TransitionDelta(BaseModel):
     from_state: ObligationState
     to_state: ObligationState
     effective_due_at: datetime | None = None
+    late_by_seconds: int = 0
 
 
 class TransitionReceipt(BaseModel):

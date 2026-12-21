@@ -30,6 +30,7 @@ from scripts.verify_prod_config import (
     validate_dockerfile_text,
     validate_env_example_text,
     validate_prod_config,
+    validate_pyproject_and_dockerfile_extras,
 )
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -79,6 +80,14 @@ def test_prod_compose_validator_rejects_security_regressions() -> None:
     bad_env = "POSTGRES_PASSWORD=hardcoded\nNEO4J_AUTH=\n"
     env_errors = validate_env_example_text(bad_env)
     assert any("no hardcoded defaults" in err for err in env_errors)
+
+    py_errs = validate_pyproject_and_dockerfile_extras(
+        "[project]\ndependencies = []\n",
+        "FROM python:3.12\nRUN uv sync --frozen --no-dev\n",
+    )
+    assert any("cryptography" in err for err in py_errs)
+    assert any("optional-dependencies" in err for err in py_errs)
+    assert any("INSTALL_EXTRAS" in err for err in py_errs)
 
 
 def test_deterministic_ed25519_seed_across_restarts() -> None:

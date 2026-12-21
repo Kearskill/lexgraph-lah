@@ -84,6 +84,7 @@ def build_cap_illusion_witnesses(
     penalties: list[RegimePenaltyEntry],
     *,
     effective_cap_myr: Decimal | None,
+    tcv_myr: Decimal = ZERO,
 ) -> list[CapIllusionWitness]:
     """Constructs minimal proofs for illusory statutory fine caps or under-capped indemnities."""
     witnesses: list[CapIllusionWitness] = []
@@ -115,6 +116,29 @@ def build_cap_illusion_witnesses(
                     f"berbanding denda statutori RM {total_active}."
                 ),
                 statutory_citation="Contracts Act 1950 [Act 136] s. 24 & Penal Statutes",
+            )
+        )
+
+    if effective_cap_myr is None and (total_active > ZERO or tcv_myr > ZERO):
+        witnesses.append(
+            CapIllusionWitness(
+                witness_id="WIT-UNCAPPED-LIABILITY",
+                illusion_type="UNCAPPED_CONTRACTUAL_EXPOSURE",
+                regime_code=",".join(p.regime_code for p in active_entries)
+                or "GENERAL",
+                clause_ref=parsed.clause_ref,
+                contractual_cap_myr=ZERO,
+                statutory_ceiling_myr=total_active,
+                shortfall_myr=total_active,
+                proof_summary_en=(
+                    f"No binding liability cap found; uncapped contractual & statutory exposure "
+                    f"(active statutory ceiling RM {total_active}, TCV RM {quantize_myr(tcv_myr)})."
+                ),
+                proof_summary_bm=(
+                    f"Tiada had liabiliti ditemui; pendedahan kontrak dan berkanun tidak terhad "
+                    f"(siling statutori aktif RM {total_active}, TCV RM {quantize_myr(tcv_myr)})."
+                ),
+                statutory_citation="Contracts Act 1950 [Act 136] & Active Penal Statutes",
             )
         )
 
