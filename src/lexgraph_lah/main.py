@@ -128,7 +128,7 @@ def create_app() -> FastAPI:
             "Point-in-Time Legal Graph-RAG, Automated Entity/Citation Verification, "
             "and FinOps-Instrumented Compliance Engine"
         ),
-        version="2.0.1",
+        version="2.1.0",
         lifespan=lifespan,
     )
     app.add_middleware(PIIScrubberMiddleware)

@@ -21,7 +21,7 @@ from lexgraph_lah.mcp.tools import MCP_TOOL_DEFINITIONS, dispatch_mcp_tool_async
 MCP_PROTOCOL_VERSION = "2025-03-26"
 SERVER_INFO: dict[str, str] = {
     "name": "lexgraph-lah",
-    "version": "2.0.1",
+    "version": "2.1.0",
 }
 
 

@@ -3,7 +3,8 @@
 import importlib
 from typing import Any
 
-__all__ = ["app", "create_app", "main"]
+__version__ = "2.1.0"
+__all__ = ["__version__", "app", "create_app", "main"]
 
 
 def __getattr__(name: str) -> Any:

@@ -52,12 +52,35 @@
 
 ## 3. Phase Execution Checklist
 
-- [x] **Phase 0:** Branch setup, codebase audit, baseline metrics ledger (`docs/V2_1_OVERNIGHT_SHIP_LOG.md`)
-- [ ] **Phase 1:** Surgical bug fixes, packaging hardening, `CX-18`..`CX-23` formal regression proofs
-- [ ] **Phase 2:** Z3 Pareto multi-issue negotiation synthesizer (`src/lexgraph_lah/pareto/`)
-- [ ] **Phase 3:** LHDN MyInvois UBL 2.1 validator & 3-way cross-artifact reconciler (`src/lexgraph_lah/myinvois/`)
-- [ ] **Phase 4:** RFC 6962 cryptographic Merkle audit proofs & `SignedTreeHead` (`src/lexgraph_lah/attestation/`)
-- [ ] **Phase 5:** LSP 3.17 `codeLens`/`definition`, VS Code extension, REST/CLI/28-tool MCP wiring
-- [ ] **Phase 6:** Workbench Pareto/MyInvois UI panels, Merkle badge, E2E & Retina visual gate
-- [ ] **Phase 7:** 165-scenario 7-way ablation benchmark, AST mutation gate (`>= 96.5%`), CI hardening
-- [ ] **Phase 8:** Version bump (`2.1.0`), docs drift elimination, final clean sweep & release commit
+- [x] **Phase 0 (`f8c84b0`):** Branch setup, codebase audit, baseline metrics ledger (`docs/V2_1_OVERNIGHT_SHIP_LOG.md`)
+- [x] **Phase 1 (`33b4ef7`):** Surgical bug fixes, packaging hardening, `CX-18`..`CX-23` formal regression proofs
+- [x] **Phase 2 (`bd0d590`):** Z3 Pareto multi-issue negotiation synthesizer (`src/lexgraph_lah/pareto/`)
+- [x] **Phase 3 (`13476d9`):** LHDN MyInvois UBL 2.1 validator & 3-way cross-artifact reconciler (`src/lexgraph_lah/myinvois/`)
+- [x] **Phase 4 (`e316ddc`):** RFC 6962 cryptographic Merkle audit proofs & `SignedTreeHead` (`src/lexgraph_lah/attestation/`)
+- [x] **Phase 5 (`344cea5`):** LSP 3.17 `codeLens`/`definition`, VS Code extension, REST/CLI/28-tool MCP wiring
+- [x] **Phase 6 (`4dca29a`):** Workbench Pareto/MyInvois UI panels, Merkle badge, E2E & Retina visual gate
+- [x] **Phase 7 (`e673d5b`):** 165-scenario 7-way ablation benchmark, AST mutation gate (`96.67%`), CI hardening
+- [x] **Phase 8:** Version bump (`2.1.0`), docs drift elimination, Retina refresh, final 10-command sweep & release commit
+
+---
+
+## 4. Before vs. After Metrics (`v2.0.1` -> `v2.1.0`)
+
+| Metric | Before (`v2.0.1`) | After (`v2.1.0`) | Delta |
+| :--- | :--- | :--- | :--- |
+| **Golden Benchmark** | `135` x `3` (`405` runs) | `165` x `5` (`825` runs) | `+30` scenarios, 7-way ablation |
+| **Determinism / Accuracy / Grounding** | `100.00% / 100.00% / 100.00%` | `100.00% / 100.00% / 100.00%` | Zero regression |
+| **Temporal Contamination** | `0.00%` | `0.00%` | Zero leakage |
+| **Benchmark `p50 / p95` Latency** | `1.47 ms / 43.93 ms` | `1.32 ms / 94.51 ms` | `104.2` mean tokens (`$0.000026` USD / `RM 0.000115`) |
+| **7th Ablation (`no_cross_artifact_reconciler`)** | N/A | `87.88%` (`-12.12%`) | Verified real symbolic impact |
+| **AST Mutation Gate (`scripts/mutation_gate.py`)** | Timeout >120s (baseline) | **`377/390` (`96.67%`)** | `0` survivors in `merkle.py`, `statutory_rules.py`, `reconciler.py`, `constraints.py`, `automaton.py` |
+| **MCP Tool Count** | `24` | **`28`** | `+4` v2.1 tools |
+| **Hotpath `temporal_store_pit` `p50`** | `0.109 ms` | **`0.050 ms`** (`19,193.86 ops/s`) | **2.2x faster** |
+| **Hotpath `hybrid_retrieval` `p50`** | `1.620 ms` | **`0.646 ms`** (`1,544.23 ops/s`) | **2.5x faster** |
+| **Hotpath `deontic_resolve` `p50`** | `0.174 ms` | **`0.127 ms`** (`7,661.90 ops/s`) | **1.4x faster** |
+| **Hotpath `symbolic_audit` `p50`** | `8.135 ms` | **`3.839 ms`** (`260.26 ops/s`) | **2.1x faster** |
+| **Hotpath `portfolio_20` `p50`** | `157.374 ms` | **`99.153 ms`** (`9.82 ops/s`) | **1.6x faster** |
+| **Hotpath `ooxml_firewalls` `p50`** | `27.671 ms` | **`14.667 ms`** (`60.52 ops/s`) | **1.9x faster** |
+| **Hotpath `deal_room_5doc` `p50`** | `36.901 ms` | **`18.209 ms`** (`55.31 ops/s`) | **2.0x faster** |
+| **Hotpath `pii_vault_roundtrip` `p50`** | `1.441 ms` | **`0.720 ms`** (`1,385.45 ops/s`) | **2.0x faster** |
+| **Pareto 30-Scenario v2.1 Suite** | `43.80 s` (`z3.Int`) | **`0.40 s`** (`z3.Real` LP) | **109.5x faster** |

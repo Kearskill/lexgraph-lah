@@ -89,3 +89,19 @@ Observed result (`exit code 0`, 0 counterexamples):
 - `src/lexgraph_lah/exposure/rule78.py:16`: `info: Not confirmed.` (previous `Overflow: above Emax when calling solve_monthly_irr(Decimal('1'), Decimal('-1E+999999'), 10)` fixed and re-verified with zero counterexamples)
 - `src/lexgraph_lah/runtime/calendar_my.py:47`: `info: Not confirmed.` (`0` counterexamples)
 - `src/lexgraph_lah/lsp/protocol.py:30,39`: `info: Not confirmed.` (`0` counterexamples)
+
+---
+
+## 5. `v2.1.0` Formal Proofs & Counterexample Regressions (`CX-18`..`CX-23`)
+
+| Suite / ID | Module / File | Verified Formal Property / Fix | Status |
+| :--- | :--- | :--- | :--- |
+| Z3 Pareto Frontier & Unsat-Core | [test_formal_pareto_frontier.py](../tests/formal/test_formal_pareto_frontier.py) | Active statutory bounds obeyed (`UNSAT` on violation), `FAST_CLOSE_MINIMUM_FLOOR` L1 optimality (`UNSAT` on strictly lower compliant point), minimal `unsat_core()` blocking statutes, `z3.Real` totally-unimodular exact integer vertices | `PROVED (UNSAT)` |
+| Z3 MyInvois 10k Cutover & 3-Way Conservation | [test_formal_myinvois_reconciler.py](../tests/formal/test_formal_myinvois_reconciler.py) | Post-`2026-01-01` consolidated (`004`) `> RM10,000.00` prohibition (`UNSAT`), exact `Decimal` tax/subtotal/payable & 3-way drift conservation, XXE/DTD rejection, phased `2024-08-01`–`2026-08-30` cutovers | `PROVED (UNSAT)` |
+| RFC 6962 Merkle Proofs & `SignedTreeHead` | [test_formal_merkle_rfc6962.py](../tests/formal/test_formal_merkle_rfc6962.py) | `0x00`/`0x01` domain separation, Hypothesis inclusion & append-only consistency proofs (`n=1..64`), single-bit tamper rejection, malformed proof rejection, `.lexpack.zip` roundtrip | `VERIFIED (0 FAIL)` |
+| `CX-18` | [automaton.py](../src/lexgraph_lah/runtime/automaton.py) | Late `EVIDENCE_ATTESTED` after `effective_due_at` previously returned clean `SATISFIED` | Transitions to `BREACHED_LATE_ATTESTED` with `late_by_seconds > 0`; preserved across `GAZETTE_APPLIED` |
+| `CX-19` | [automaton.py](../src/lexgraph_lah/runtime/automaton.py) | Duplicate `event_id` replay & backward `CLOCK_TICK` accepted; wall-clock `datetime.now(UTC)` broke replay purity | `DuplicateObligationEventError` (`409`), `NonMonotonicClockError` (`422`), deterministic `updated_at = occurred_myt.astimezone(UTC)` |
+| `CX-20` | [solver.py](../src/lexgraph_lah/exposure/solver.py) | Collision-prone colon `graph_state_hash` & unscrubbed/unnormalized `raw_text` | Length-prefixed canonical hash + `normalize_and_scan_unicode` + `ReversiblePIIVault` scrubbing |
+| `CX-21` | [stamp_duty.py](../src/lexgraph_lah/exposure/stamp_duty.py), [witnesses.py](../src/lexgraph_lah/exposure/witnesses.py) | Hardcoded `ALL_MALAYSIA` & silent `0.00` gap on uncapped liability | Explicit `territorial_scope` (Labuan Act 704 / East MY metadata) + `is_uncapped_liability` & `UNCAPPED_CONTRACTUAL_EXPOSURE` witness |
+| `CX-22` | [lsp/server.py](../src/lexgraph_lah/lsp/server.py), [diagnostics.py](../src/lexgraph_lah/lsp/diagnostics.py) | Post-`shutdown` requests mutated state; raw PII leaked in diagnostics/hovers | Strict LSP 3.17 `-32600` shutdown rejection, `initializationOptions`, `didChangeConfiguration`, `$/cancelRequest`, `scrub_malaysian_pii` |
+| `CX-23` | [pyproject.toml](../pyproject.toml), [Dockerfile](../Dockerfile), [verify_prod_config.py](../scripts/verify_prod_config.py) | Transitive-only `cryptography` & missing optional DB driver extras | Explicit `cryptography>=44.0.0`, `[project.optional-dependencies]` (`postgres`/`neo4j`/`redis`/`enterprise`), `ARG INSTALL_EXTRAS=""` automated check |

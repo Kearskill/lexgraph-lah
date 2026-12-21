@@ -93,7 +93,7 @@ class ContractLSPServer:
         if method == "initialize":
             if isinstance(io := params.get("initializationOptions"), dict):
                 self._apply_options(io)
-            info = {"name": "lexgraph-lah-lsp", "version": "2.0.1"}
+            info = {"name": "lexgraph-lah-lsp", "version": "2.1.0"}
             res: Any = {"capabilities": _CAPABILITIES, "serverInfo": info}
             out.append({"jsonrpc": "2.0", "id": req_id, "result": res})
         elif method in {"initialized", "$/cancelRequest"}:

@@ -2,6 +2,25 @@
 
 All notable changes to `lexgraph-lah` are documented in this file using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [2.1.0] - 2026-12-21
+
+### Added
+- **Z3 Pareto Multi-Issue Negotiation Synthesizer (`src/lexgraph_lah/pareto/`):** Zero-token (`$0.00 USD`) totally-unimodular `z3.Real` LP optimizer (`~10 ms`/profile, **48x faster** than `z3.Int` branch-and-bound) producing `DEFENSIVE_COUNSEL`, `COMMERCIAL_BALANCED`, and `FAST_CLOSE_MINIMUM_FLOOR` counter-offer packages with bilingual EN/BM (`Act 388 s. 63`) clauses, optional `.docx` export, and minimal Z3 `unsat_core()` statute blocker extraction when locked counterparty demands violate Malaysian law.
+- **LHDN MyInvois UBL 2.1 Validator & 3-Way Cross-Artifact `Decimal` Reconciler (`src/lexgraph_lah/myinvois/`):** Zero-token XXE-safe UBL 2.1 JSON/XML parser (`lxml`) enforcing phased `Act 53 s. 82C` cutovers (`2024-08-01`–`2026-08-30`), `> RM10,000.00` consolidated (`004`) prohibition, same-day artificial split detection, foreign/gig (`Act 872`) self-billed rules, `72h` MYT UIN cancellation windows, exact `Decimal` tax totals, and 3-way Contract ↔ `.xlsx` ↔ UBL reconciliation with `s. 120(1)(d)` fine exposure.
+- **RFC 6962 Cryptographic Merkle Audit Proofs & `SignedTreeHead` (`src/lexgraph_lah/attestation/merkle*.py`):** Domain-separated (`0x00`/`0x01`) SHA-256 Merkle trees, $O(\log N)$ inclusion proofs, append-only consistency proofs, and Ed25519-signed `SignedTreeHead` embedded in `.lexpack.zip` (backward-compatible with v1/v2 bundles) and verified offline via `verify_cli.py` without disclosing sibling tenant manifests.
+- **LSP 3.17 Power Surface, Zero-Build VS Code Extension & Full v2.1 Wiring:** Added `codeLens`, intra-document `definition`, `editors/vscode-lexgraph-lah/` extension, REST routes (`/api/v1/negotiation/pareto-frontier`, `/api/v1/myinvois/reconcile`, `/api/v1/attestation/tree-head`, `/api/v1/attestation/{manifest_id}/merkle-proof`), CLI commands (`pareto`, `myinvois-audit`), expanded MCP to **`28` tools**, and added interactive Pareto/MyInvois + Merkle badge UI panels in Workbench.
+- **165-Scenario 7-Way Ablation Benchmark & Expanded Verification:** Expanded golden benchmark to `165` scenarios x `5` trials = `825` runs with 7th ablation variant `no_cross_artifact_reconciler` (`-12.12%` delta), expanded `scripts/mutation_gate.py` (`377/390` killed = **`96.67%`**), added `CX-18`..`CX-23` regressions, and hardened `.github/workflows/ci.yml`.
+
+### Fixed
+- **Obligation Automaton:** Late `EVIDENCE_ATTESTED` now transitions to `BREACHED_LATE_ATTESTED` (`late_by_seconds > 0`) instead of `SATISFIED`; added `DuplicateObligationEventError` (`409`), `NonMonotonicClockError` (`422`), deterministic `updated_at = occurred_myt.astimezone(UTC)`, and `GAZETTE_APPLIED` preservation.
+- **Exposure Solver:** Replaced colon `graph_state_hash` with length-prefixed canonical hashing; added `normalize_and_scan_unicode` + PII scrubbing before cap parsing, `territorial_scope` (Labuan Act 704 / East Malaysia), `is_uncapped_liability`, and `UNCAPPED_CONTRACTUAL_EXPOSURE` witness.
+- **LSP 3.17 Lifecycle:** Enforced `-32600` rejection after `shutdown`, added `initializationOptions`, `workspace/didChangeConfiguration`, `$/cancelRequest`, `self.exposures.get(uri)` guard, and `scrub_malaysian_pii` on emitted diagnostics/hovers.
+- **Packaging & Hygiene:** Added explicit `cryptography>=44.0.0`, `[project.optional-dependencies]` (`postgres`, `neo4j`, `redis`, `enterprise`), `Dockerfile` `ARG INSTALL_EXTRAS=""`, `verify_prod_config.py` extras check, and removed orphaned `docs/ui-preview/08-counter-redline-retrieval-explain.png`.
+
+### Performance
+- Pareto `z3.Real` totally-unimodular LP optimization cut 1-call latency from **`492 ms` -> `10 ms` (48x)** and the 30-scenario v2.1 suite from **`43.80 s` -> `0.40 s` (109.5x)**.
+- Hot-path `p50` improvements vs `v2.0.1` baseline: `temporal_store_pit` `0.109 -> 0.050 ms`, `hybrid_retrieval` `1.620 -> 0.646 ms`, `symbolic_audit` `8.135 -> 3.839 ms`, `portfolio_20` `157.374 -> 99.153 ms`, `ooxml_firewalls` `27.671 -> 14.667 ms`, `deal_room_5doc` `36.901 -> 18.209 ms`, `pii_vault_roundtrip` `1.441 -> 0.720 ms`.
+
 ## [2.0.1] - 2026-12-21
 
 ### Added
