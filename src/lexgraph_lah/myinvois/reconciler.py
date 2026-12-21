@@ -9,11 +9,11 @@ from decimal import Decimal
 
 from lexgraph_lah.exposure.fx import quantize_myr
 from lexgraph_lah.myinvois.models import (
-    CrossArtifactDiscrepancy,
     MyInvoisReconciliationReport,
     MyInvoisReconciliationRequest,
 )
 from lexgraph_lah.myinvois.statutory_rules import (
+    _mk,
     evaluate_myinvois_statutory_rules,
 )
 from lexgraph_lah.myinvois.ubl_parser import parse_myinvois_ubl
@@ -107,20 +107,16 @@ def reconcile_myinvois_artifacts(
         act: Decimal | None = None,
     ) -> None:
         discs.append(
-            CrossArtifactDiscrepancy(
-                discrepancy_id=f"MYI-{len(discs) + 1:03d}",
-                code=code,  # type: ignore[arg-type]
-                severity=sev,
-                invoice_id=inv_id,
-                expected_myr=exp,
-                actual_myr=act,
-                delta_myr=quantize_myr(act - exp)
-                if (exp is not None and act is not None)
-                else None,
-                summary_en=en,
-                summary_bm=bm,
-                statutory_citation="Income Tax Act 1967 [Act 53] s. 82C & s. 120(1)(d)",
-                span_ids=["SPAN-ACT-53-SEC-120-1D-V1"],
+            _mk(
+                len(discs) + 1,
+                code,
+                sev,
+                inv_id,
+                en,
+                bm,
+                exp=exp,
+                act=act,
+                cite="Income Tax Act 1967 [Act 53] s. 82C & s. 120(1)(d)",
             )
         )
 

@@ -124,11 +124,13 @@ def _probe(task: tuple[str, str, int, str, str]) -> tuple[str, str, str]:
 
 def _get_targets(suite: str) -> list[tuple[str, str, str]]:
     specs = list(_SPECS) if suite in {"v2", "all"} else []
-    if suite in {"archeology", "all"}:
-        sys.path.insert(0, str(ROOT))
-        from tests.property.archeology_mutants import ARCHEOLOGY_SPECS
-
-        specs.extend(ARCHEOLOGY_SPECS)
+    for k, mod_n, attr in (
+        ("archeology", "tests.property.archeology_mutants", "ARCHEOLOGY_SPECS"),
+        ("v21", "tests.property.v21_mutants", "V21_SPECS"),
+    ):
+        if suite in {k, "all"}:
+            sys.path.insert(0, str(ROOT))
+            specs.extend(getattr(__import__(mod_n, fromlist=[attr]), attr))
     return [
         (
             f"lexgraph_lah.{m}",
@@ -143,25 +145,26 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="mutation_gate")
     ap.add_argument("--child", nargs=4, default=None)
     ap.add_argument("--threshold", type=float, default=92.0)
-    ap.add_argument("--suite", choices=("v2", "archeology", "all"), default="all")
+    ap.add_argument(
+        "--suite", choices=("v2", "v21", "archeology", "all"), default="all"
+    )
     ap.add_argument("--json-out", type=Path, default=None)
     args = ap.parse_args(argv)
     if args.child:
         return _run_child(
             args.child[0], args.child[1], int(args.child[2]), args.child[3]
         )
-
     tasks = [
-        (mod, src, idx, lbl, tst)
-        for mod, src, tst in _get_targets(args.suite)
-        for idx, (_, lbl) in enumerate(
-            _iter_fn_nodes(ast.parse((ROOT / src).read_text(encoding="utf-8")))
+        (m, s, i, lbl, t)
+        for m, s, t in _get_targets(args.suite)
+        for i, (_, lbl) in enumerate(
+            _iter_fn_nodes(ast.parse((ROOT / s).read_text("utf-8")))
         )
     ]
     killed = survived = timeout = 0
     survivors: list[str] = []
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
-        for res, src_rel, lbl in (
+        for res, s_rel, lbl in (
             f.result() for f in as_completed([pool.submit(_probe, t) for t in tasks])
         ):
             if res == "KILLED":
@@ -170,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
                 timeout += 1
             else:
                 survived += 1
-                survivors.append(f"{src_rel}:{lbl}")
+                survivors.append(f"{s_rel}:{lbl}")
     total = len(tasks)
     rate = round((killed / max(1, total)) * 100.0, 2)
     print(
@@ -180,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  SURVIVED: {s}")
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
+        out = {
             "killed": killed,
             "survived": survived,
             "timeout": timeout,
@@ -188,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
             "kill_rate_pct": rate,
             "survivors": sorted(survivors),
         }
-        args.json_out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        args.json_out.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     return 0 if rate >= args.threshold else 1
 
 

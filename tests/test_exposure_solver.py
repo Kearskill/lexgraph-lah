@@ -500,3 +500,43 @@ def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
     assert w_gap[0].shortfall_myr == Decimal("800000.00")
     assert w_gap[1].shortfall_myr == Decimal("800000.00")
     assert isinstance(lad_tcv0, LADRiskAssessment)
+
+    # Uncapped witness boundaries (tcv_myr=0 & no active fines => empty; tcv_myr>0 => GENERAL)
+    assert (
+        build_cap_illusion_witnesses(
+            ParsedLiabilityCap(clause_ref="Cl.1"),
+            [],
+            effective_cap_myr=None,
+            tcv_myr=Decimal("0.00"),
+        )
+        == []
+    )
+    w_gen = build_cap_illusion_witnesses(
+        ParsedLiabilityCap(clause_ref="Cl.1"),
+        [],
+        effective_cap_myr=None,
+        tcv_myr=Decimal("100.00"),
+    )
+    assert len(w_gen) == 1
+    assert w_gen[0].illusion_type == "UNCAPPED_CONTRACTUAL_EXPOSURE"
+    assert w_gen[0].regime_code == "GENERAL"
+
+    # Pre-2026 MOT progressive exact tier boundaries (0, 100k, 1M)
+    mot_0 = calculate_stamp_duty(
+        instrument_type="foreign_residential_transfer",
+        principal_value_myr=Decimal("0.00"),
+        as_of_date=date(2025, 12, 31),
+    )
+    assert mot_0.base_duty_myr == Decimal("0.00")
+    mot_100k = calculate_stamp_duty(
+        instrument_type="foreign_residential_transfer",
+        principal_value_myr=Decimal("100000.00"),
+        as_of_date=date(2025, 12, 31),
+    )
+    assert mot_100k.base_duty_myr == Decimal("1000.00")
+    mot_1m = calculate_stamp_duty(
+        instrument_type="foreign_residential_transfer",
+        principal_value_myr=Decimal("1000000.00"),
+        as_of_date=date(2025, 12, 31),
+    )
+    assert mot_1m.base_duty_myr == Decimal("24000.00")

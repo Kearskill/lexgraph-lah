@@ -10,6 +10,8 @@ _V2_PACKAGES: tuple[str, ...] = (
     "src/lexgraph_lah/spreadsheet",
     "src/lexgraph_lah/runtime",
     "src/lexgraph_lah/lsp",
+    "src/lexgraph_lah/pareto",
+    "src/lexgraph_lah/myinvois",
 )
 _V2_EXACT_MODULES: tuple[str, ...] = (
     "src/lexgraph_lah/api/v2_routes.py",
@@ -18,6 +20,16 @@ _V2_EXACT_MODULES: tuple[str, ...] = (
     "src/lexgraph_lah/cli/v2_exposure_cli.py",
     "src/lexgraph_lah/mcp/v2_schemas.py",
     "src/lexgraph_lah/mcp/v2_tools.py",
+    "src/lexgraph_lah/attestation/merkle.py",
+    "src/lexgraph_lah/attestation/merkle_verify.py",
+    "src/lexgraph_lah/api/v21_routes.py",
+    "src/lexgraph_lah/cli/v21_commands.py",
+    "src/lexgraph_lah/mcp/v21_schemas.py",
+    "src/lexgraph_lah/mcp/v21_tools.py",
+    "evals/scenarios_v21.py",
+    "evals/v21_checks.py",
+    "evals/v21_myinvois.py",
+    "evals/v21_runner.py",
     "scripts/mutation_gate.py",
 )
 

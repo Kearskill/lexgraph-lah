@@ -151,6 +151,15 @@ def test_myinvois_3way_reconciliation_split_foreign_gig_72h_and_xxe() -> None:
     assert rep.act_53_s120_min_fine_myr == Decimal("600.00")
     assert rep.act_53_s120_max_fine_myr == Decimal("60000.00")
     assert rep.telemetry.total_tokens == 0
+    assert [d.discrepancy_id for d in rep.discrepancies] == [
+        f"MYI-{i:03d}" for i in range(1, len(rep.discrepancies) + 1)
+    ]
+    assert all(
+        d.invoice_id != "INV-GIG"
+        for d in rep.discrepancies
+        if d.code == "CONSOLIDATED_PROHIBITED_BY_SOW"
+    )
+    assert 0.0 <= rep.telemetry.latency_ms < 60_000.0
 
     # Valid UBL 2.1 XML parses cleanly with PII masked
     xml_ok = (
@@ -178,3 +187,262 @@ def test_myinvois_3way_reconciliation_split_foreign_gig_72h_and_xxe() -> None:
     xxe = '<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><Invoice>&xxe;</Invoice>'
     with pytest.raises(ValueError, match="XXE"):
         parse_myinvois_ubl(xxe)
+
+
+def test_myinvois_statutory_boundaries_and_3way_deltas() -> None:
+    from lexgraph_lah.myinvois.statutory_rules import _mk, _required_commencement_date
+    from lexgraph_lah.schemas.domain import RiskSeverity
+
+    assert (
+        _mk(
+            1,
+            "UIN_72H_WINDOW_EXPIRED",
+            RiskSeverity.HIGH,
+            None,
+            "e",
+            "b",
+            exp=Decimal("10.00"),
+        ).delta_myr
+        is None
+    )
+
+    # Exact phased commencement thresholds
+    assert _required_commencement_date(None) == date(2024, 8, 1)
+    assert _required_commencement_date(Decimal("100000000.00")) == date(2025, 1, 1)
+    assert _required_commencement_date(Decimal("100000000.01")) == date(2024, 8, 1)
+    assert _required_commencement_date(Decimal("25000000.00")) == date(2025, 7, 1)
+    assert _required_commencement_date(Decimal("25000000.01")) == date(2025, 1, 1)
+    assert _required_commencement_date(Decimal("500000.00")) == date(2026, 1, 1)
+    assert _required_commencement_date(Decimal("500000.01")) == date(2025, 7, 1)
+
+    # Pre-2024-08-01 skips all statutory rules; exact 2024-08-01 enforces them
+    r_pre24 = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2024, 7, 31),
+            invoices_raw=[_sample_ubl_json("PRE24", "20000.00", cls_code="004")],
+        )
+    )
+    assert r_pre24.is_compliant is True
+    r_eq24 = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2024, 8, 1),
+            invoices_raw=[
+                _sample_ubl_json("EQ24", "500.00", cls_code="022", country="SGP")
+            ],
+        )
+    )
+    assert any(
+        d.code == "MISSING_SELF_BILLED_FOREIGN_VENDOR" for d in r_eq24.discrepancies
+    )
+    # Exact 2026-01-01 commencement & consolidated cutover enforces > RM10k
+    r_eq26 = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 1, 1),
+            annual_turnover_myr=Decimal("500000.00"),
+            invoices_raw=[_sample_ubl_json("EQ26", "12000.00", cls_code="004")],
+        )
+    )
+    assert r_eq26.discrepancies[0].code == "CONSOLIDATED_OVER_10K_PROHIBITED"
+    assert r_eq26.discrepancies[0].discrepancy_id == "MYI-001"
+    # Compliant non-zero-tax invoice verifies tax_exclusive + tax_total == payable
+    r_tax_ok = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 9, 15),
+            invoices_raw=[_sample_ubl_json("TXOK", "100.00", "6.00", cls_code="022")],
+        )
+    )
+    assert r_tax_ok.is_compliant is True
+
+    # Before taxpayer's phased commencement date skips >10k rule
+    r_not_comm = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2025, 12, 31),
+            annual_turnover_myr=Decimal("500000.00"),
+            invoices_raw=[_sample_ubl_json("NC", "20000.00", cls_code="004")],
+        )
+    )
+    assert r_not_comm.is_compliant is True
+
+    # Exact MSME 3M cutover date & exact RM 3M turnover with related company
+    r_msme_pre = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 8, 29),
+            annual_turnover_myr=Decimal("3000000.00"),
+            is_related_company=True,
+            invoices_raw=[_sample_ubl_json("MS0", "100.00", cls_code="022")],
+        )
+    )
+    assert r_msme_pre.is_compliant is True
+    r_msme_exact = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 8, 30),
+            annual_turnover_myr=Decimal("3000000.00"),
+            is_related_company=True,
+            invoices_raw=[_sample_ubl_json("MS1", "100.00", cls_code="022")],
+        )
+    )
+    assert r_msme_exact.discrepancies[0].discrepancy_id == "MYI-001"
+    assert r_msme_exact.discrepancies[0].code == "RELATED_COMPANY_EXEMPTION_CARVEOUT"
+    assert r_msme_exact.discrepancies[0].delta_myr == Decimal("0.00")
+    assert r_msme_exact.non_compliant_invoice_count == 1
+    assert r_msme_exact.act_53_s120_min_fine_myr == Decimal("200.00")
+    # Over RM 3M related company does NOT fire MSME carve-out
+    r_msme_over = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 8, 30),
+            annual_turnover_myr=Decimal("3000000.01"),
+            is_related_company=True,
+            invoices_raw=[_sample_ubl_json("MS2", "100.00", cls_code="022")],
+        )
+    )
+    assert r_msme_over.is_compliant is True
+
+    # TAX_TOTAL_ARITHMETIC_MISMATCH on each disjunct (line ext, tax total, payable)
+    for idx, bad_field in enumerate(
+        ("line_extension_amount", "tax_amount", "payable_amount"), start=1
+    ):
+        obj = json.loads(
+            _sample_ubl_json(f"TM-{idx}", "100.00", "6.00", cls_code="022")
+        )
+        if bad_field == "payable_amount":
+            obj["payable_amount"] = "107.00"
+        else:
+            obj["line_items"][0][bad_field] = "99.00"
+        rep_t = reconcile_myinvois_artifacts(
+            MyInvoisReconciliationRequest(
+                as_of_date=date(2026, 9, 15), invoices_raw=[json.dumps(obj)]
+            )
+        )
+        disc_t = rep_t.discrepancies[0]
+        assert disc_t.code == "TAX_TOTAL_ARITHMETIC_MISMATCH"
+        assert disc_t.expected_myr is not None and disc_t.actual_myr is not None
+        assert disc_t.delta_myr == disc_t.actual_myr - disc_t.expected_myr
+        assert disc_t.discrepancy_id == "MYI-001"
+        if bad_field == "payable_amount":
+            assert disc_t.expected_myr == Decimal("106.00")
+            assert "106.00" in disc_t.summary_en
+            assert "106.00" in disc_t.summary_bm
+
+    # Exact 72h UIN cancellation window is allowed; 72h + 1s triggers expiry
+    r_72_ok = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 9, 15),
+            invoices_raw=[
+                _sample_ubl_json(
+                    "U72-OK",
+                    "100.00",
+                    cls_code="022",
+                    val_ts="2026-09-01T09:00:00+08:00",
+                    can_ts="2026-09-04T09:00:00+08:00",
+                )
+            ],
+        )
+    )
+    assert r_72_ok.is_compliant is True
+    # Only validation_timestamp_myt set (no cancellation) must not raise/flag
+    r_val_only = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 9, 15),
+            invoices_raw=[
+                _sample_ubl_json(
+                    "U72-ONLY",
+                    "100.00",
+                    cls_code="022",
+                    val_ts="2026-09-01T09:00:00+08:00",
+                )
+            ],
+        )
+    )
+    assert r_val_only.is_compliant is True
+
+    # Two same-day 004 invoices summing EXACTLY RM 10,000.00 are allowed
+    r_split_eq = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 9, 15),
+            invoices_raw=[
+                _sample_ubl_json("SP-1", "5000.00", cls_code="004"),
+                _sample_ubl_json("SP-2", "5000.00", cls_code="004"),
+            ],
+        )
+    )
+    assert not any(
+        d.code == "ARTIFICIAL_SPLIT_INVOICING" for d in r_split_eq.discrepancies
+    )
+    # Single 004 invoice < 10k is allowed
+    r_single = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 9, 15),
+            invoices_raw=[_sample_ubl_json("SG-1", "6000.00", cls_code="004")],
+        )
+    )
+    assert r_single.is_compliant is True
+
+    # Currency FX mismatch, retention sum tax-point, schedule-only drift, exact delta signs
+    xlsx_b = assemble_xlsx_bytes(
+        [("P", [["K", "V"], ["A", 500], ["B", 500], ["T", ("=SUM(B2:B3)", "1000")]])]
+    )
+    r_misc = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 9, 15),
+            contract_raw_text="Total Contract Value: RM 1,200.00.",
+            schedule_xlsx_base64=base64.b64encode(xlsx_b).decode("ascii"),
+            contract_currency="MYR",
+            has_retention_sum=True,
+            invoices_raw=[
+                _sample_ubl_json(
+                    "FX-1", "100.00", "6.00", cls_code="022", currency="USD"
+                )
+            ],
+        )
+    )
+    by_code = {d.code: d for d in r_misc.discrepancies}
+    assert "CURRENCY_FX_MISMATCH" in by_code
+    assert "RETENTION_SUM_TAX_POINT_ERROR" in by_code
+    assert [d.discrepancy_id for d in r_misc.discrepancies] == [
+        f"MYI-{i:03d}" for i in range(1, len(r_misc.discrepancies) + 1)
+    ]
+    drifts = [d for d in r_misc.discrepancies if d.code == "CONSIDERATION_DRIFT"]
+    assert any(d.delta_myr == Decimal("-200.00") for d in drifts)
+
+    # No retention error when tax == 0.00, no currency mismatch when matching, schedule-only ref
+    xlsx_plain = assemble_xlsx_bytes([("P", [["K", "V"], ["A", 700], ["B", 300]])])
+    r_plain = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 9, 15),
+            schedule_xlsx_base64=base64.b64encode(xlsx_plain).decode("ascii"),
+            has_retention_sum=True,
+            invoices_raw=[_sample_ubl_json("PL-1", "1000.00", "0.00", cls_code="022")],
+        )
+    )
+    assert r_plain.is_compliant is True
+    assert r_plain.schedule_total_myr == Decimal("1000.00")
+    assert r_plain.non_compliant_invoice_count == 0
+    assert r_plain.act_53_s120_max_fine_myr == Decimal("0.00")
+
+    # Schedule-only drift with exact expected/actual/delta
+    r_sdrift = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 9, 15),
+            schedule_xlsx_base64=base64.b64encode(xlsx_b).decode("ascii"),
+            invoices_raw=[_sample_ubl_json("SD-1", "900.00", "0.00", cls_code="022")],
+        )
+    )
+    assert r_sdrift.discrepancies[0].delta_myr == Decimal("-100.00")
+
+    # Empty invoice list => compliant even with retention flag
+    r_empty = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 9, 15), has_retention_sum=True
+        )
+    )
+    assert r_empty.is_compliant is True
+    assert r_empty.non_compliant_invoice_count == 0
+    # XLSX with only a zero numeric value yields schedule_total_myr=None
+    xlsx_zero = assemble_xlsx_bytes([("P", [["K", "V"], ["A", 0]])])
+    r_zero = reconcile_myinvois_artifacts(
+        MyInvoisReconciliationRequest(
+            as_of_date=date(2026, 9, 15),
+            schedule_xlsx_base64=base64.b64encode(xlsx_zero).decode("ascii"),
+        )
+    )
+    assert r_zero.schedule_total_myr is None

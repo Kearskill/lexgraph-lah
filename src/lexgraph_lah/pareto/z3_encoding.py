@@ -1,4 +1,4 @@
-"""Z3 LIA variable builders, scaled L1 distance & constraint helpers for Pareto solving."""
+"""Z3 variable builders, scaled L1 distance & LP helpers for Pareto solving."""
 
 from __future__ import annotations
 
@@ -20,26 +20,44 @@ LOCK_MAP = {
     "audit_notice_days": "audit",
     "data_retention_post_termination_days": "ret",
 }
+_WEIGHTS: dict[str, int] = {
+    "cap": 1,
+    "mult": 100000,
+    "notice": 100000,
+    "lad_bps": 200000,
+    "lad_pct": 100000,
+    "audit": 500000,
+    "ret": 100000,
+}
+_VAR_NAMES = (
+    ("cap", "liability_cap_cents"),
+    ("mult", "supercap_mult_x100"),
+    ("notice", "vendor_notice_min"),
+    ("lad_bps", "lad_daily_bps"),
+    ("lad_pct", "lad_cap_bpct"),
+    ("audit", "audit_notice_days"),
+    ("ret", "retention_days"),
+)
 
 
-def make_vars() -> dict[str, Any]:
-    return {
-        "cap": z3.Int("liability_cap_cents"),
-        "mult": z3.Int("supercap_mult_x100"),
-        "notice": z3.Int("vendor_notice_min"),
-        "lad_bps": z3.Int("lad_daily_bps"),
-        "lad_pct": z3.Int("lad_cap_bpct"),
-        "audit": z3.Int("audit_notice_days"),
-        "ret": z3.Int("retention_days"),
-    }
+def make_vars(*, use_real: bool = False) -> dict[str, Any]:
+    ctor = z3.Real if use_real else z3.Int
+    return {k: ctor(name) for k, name in _VAR_NAMES}
+
+
+def _as_int(ref: Any) -> int:
+    if hasattr(ref, "as_long"):
+        return int(ref.as_long())
+    frac = ref.as_fraction()
+    if frac.denominator != 1:
+        msg = f"Expected exact integer LP optimum, got {frac}"
+        raise RuntimeError(msg)
+    return int(frac.numerator)
 
 
 def floor_constraints(
     v: dict[str, Any], f: StatutoryFloorSpec
 ) -> list[tuple[str, Any]]:
-    # Linearized super-cap lower bound (pure LIA => sub-millisecond Z3 Optimize):
-    # At max allowed multiplier 5.00x, cap must be >= ceil(min_supercap / 5);
-    # and cap * 100 + (mult - 100) * ... exact nonlinear check enforced in Solver.
     return [
         ("FLOOR_SUPERCAP_MYR", v["cap"] * 5 >= f.min_supercap_cents),
         ("FLOOR_INCIDENT_NOTICE_MIN", v["notice"] <= f.max_notice_minutes),
@@ -52,22 +70,19 @@ def floor_constraints(
 
 def bound_constraints(v: dict[str, Any], cp_cap: int, ideal_cap: int) -> list[Any]:
     hi_cap = max(cp_cap, ideal_cap, 1_000_000_000)
-    return [
-        v["cap"] >= 0,
-        v["cap"] <= hi_cap,
-        v["mult"] >= 100,
-        v["mult"] <= 500,
-        v["notice"] >= 1,
-        v["notice"] <= 43200,
-        v["lad_bps"] >= 0,
-        v["lad_bps"] <= 1000,
-        v["lad_pct"] >= 0,
-        v["lad_pct"] <= 10000,
-        v["audit"] >= 1,
-        v["audit"] <= 365,
-        v["ret"] >= 1,
-        v["ret"] <= 3650,
-    ]
+    bounds = (
+        ("cap", 0, hi_cap),
+        ("mult", 100, 500),
+        ("notice", 1, 43200),
+        ("lad_bps", 0, 1000),
+        ("lad_pct", 0, 10000),
+        ("audit", 1, 365),
+        ("ret", 1, 3650),
+    )
+    out: list[Any] = []
+    for k, lo, hi in bounds:
+        out.extend((v[k] >= lo, v[k] <= hi))
+    return out
 
 
 def to_scaled(b: NegotiationIssueBounds) -> dict[str, int]:
@@ -87,15 +102,7 @@ def abs_diff(x: Any, target: int) -> Any:
 
 
 def l1_expr(v: dict[str, Any], tgt: dict[str, int]) -> Any:
-    return (
-        abs_diff(v["cap"], tgt["cap"])
-        + abs_diff(v["mult"], tgt["mult"]) * 100000
-        + abs_diff(v["notice"], tgt["notice"]) * 100000
-        + abs_diff(v["lad_bps"], tgt["lad_bps"]) * 200000
-        + abs_diff(v["lad_pct"], tgt["lad_pct"]) * 100000
-        + abs_diff(v["audit"], tgt["audit"]) * 500000
-        + abs_diff(v["ret"], tgt["ret"]) * 100000
-    )
+    return z3.Sum([abs_diff(v[k], tgt[k]) * w for k, w in _WEIGHTS.items()])
 
 
 def l1_decimal(a: NegotiationIssueBounds, b: NegotiationIssueBounds) -> Decimal:
@@ -134,19 +141,13 @@ def playbook_floor_myr(tenant_id: str, enabled: bool) -> Decimal:
     return hi
 
 
-def l1_lin_expr(opt: z3.Optimize, v: dict[str, Any], tgt: dict[str, int]) -> Any:
-    weights = {
-        "cap": 1,
-        "mult": 100000,
-        "notice": 100000,
-        "lad_bps": 200000,
-        "lad_pct": 100000,
-        "audit": 500000,
-        "ret": 100000,
-    }
+def l1_lin_expr(
+    opt: z3.Optimize, v: dict[str, Any], tgt: dict[str, int], *, use_real: bool = False
+) -> Any:
+    ctor = z3.Real if use_real else z3.Int
     terms: list[Any] = []
-    for k, w in weights.items():
-        dk = z3.Int(f"d_{k}")
+    for k, w in _WEIGHTS.items():
+        dk = ctor(f"d_{k}")
         opt.add(dk >= 0, dk >= v[k] - tgt[k], dk >= tgt[k] - v[k])
         terms.append(dk * w)
     return z3.Sum(terms)
@@ -160,9 +161,8 @@ def solve_mult_candidate(
     ids: dict[str, int],
     locked_vals: dict[str, int],
 ) -> tuple[int, dict[str, int]] | None:
-    """Solves one pure-LIA Z3 Optimize subproblem for a fixed multiplier `mc`."""
-    v = make_vars()
-    opt = z3.Optimize()
+    """Solves one totally-unimodular L1 LP subproblem via Z3 Optimize over Reals."""
+    v, opt = make_vars(use_real=True), z3.Optimize()
     opt.add(*bound_constraints(v, cps["cap"], ids["cap"]))
     min_cap_mc = (floors.min_supercap_cents * 100 + mc - 1) // mc
     opt.add(v["mult"] == mc, v["cap"] >= min_cap_mc)
@@ -183,16 +183,16 @@ def solve_mult_candidate(
         h = opt.maximize(obj)
         if opt.check() != z3.sat:
             return None
-        score = -int(h.value().as_long())
+        score = -_as_int(h.value())
     else:
         tgt = (
             {k: (cps[k] + ids[k]) // 2 for k in cps}
             if profile == "COMMERCIAL_BALANCED"
             else cps
         )
-        h = opt.minimize(l1_lin_expr(opt, v, tgt))
+        h = opt.minimize(l1_lin_expr(opt, v, tgt, use_real=True))
         if opt.check() != z3.sat:
             return None
-        score = int(h.value().as_long())
+        score = _as_int(h.value())
     m = opt.model()
-    return score, {k: int(m[v[k]].as_long()) for k in v}
+    return score, {k: _as_int(m[v[k]]) for k in v}

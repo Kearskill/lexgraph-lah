@@ -1,11 +1,11 @@
-_Auto-generated on `2026-12-20T16:11:30.132368+00:00` via:_  
+_Auto-generated on `2026-12-21T15:17:33.323227+00:00` via:_  
 `uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --ablation`
 
 # `lexgraph-lah` Determinism & FinOps Benchmark Report
 
 - **Execution Mode:** `mock`
-- **Golden Dataset Size:** `135` Malaysian regulatory compliance scenarios
-- **Trials per Scenario:** `5` (`675` total LangGraph audit runs)
+- **Golden Dataset Size:** `165` Malaysian regulatory compliance scenarios
+- **Trials per Scenario:** `5` (`825` total LangGraph audit runs)
 - **FX Rate (`USD -> MYR`, `fallback`):** `1 USD = RM 4.4000 MYR`
 
 ## 1. Aggregate SLA & FinOps Summary
@@ -21,9 +21,9 @@ _Auto-generated on `2026-12-20T16:11:30.132368+00:00` via:_
 | **Abstention Precision (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Context Recall (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Contamination Rate (%)** | `0.00%` | `0.00%` | PASS |
-| **Latency (p50 / p95 ms)** | `0.42 ms / 17.20 ms` | `< 5000.00 ms` | PASS |
-| **Mean Tokens per Audit** | `127.3 tokens` | `< 15000 tokens` | PASS |
-| **Mean Cost per Audit (USD & MYR)** | `$0.000032 USD / RM 0.000141 MYR` | `< $0.005000 USD` | PASS |
+| **Latency (p50 / p95 ms)** | `1.32 ms / 94.51 ms` | `< 5000.00 ms` | PASS |
+| **Mean Tokens per Audit** | `104.2 tokens` | `< 15000 tokens` | PASS |
+| **Mean Cost per Audit (USD & MYR)** | `$0.000026 USD / RM 0.000115 MYR` | `< $0.005000 USD` | PASS |
 | **Cumulative Benchmark Spend (USD & MYR)** | `$0.021600 USD / RM 0.095070 MYR` | `< $0.150000 USD` | PASS |
 
 ## 2. Per-Scenario Breakdown (Trial 1 Representative)
@@ -165,6 +165,36 @@ _Auto-generated on `2026-12-20T16:11:30.132368+00:00` via:_
 | `BENCH-133-LSP-FRAMING-UTF16-EMOJI` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-134-LSP-HOVER-ACT388-MYR` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-135-LSP-QUICKFIX-ACT53-100K-CLEAN` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-136-PARETO-BNM-45M` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-137-PARETO-ACT854-270M` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-138-PARETO-ACT709-3240M` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-139-PARETO-LAD-FLOOR` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-140-PARETO-UNSAT-SLA` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-141-PARETO-UNSAT-CAP` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-142-PARETO-LABUAN-SCOPE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-143-PARETO-BILINGUAL-BM` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-144-PARETO-L1-OPTIMAL` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-145-PARETO-DOCX-COMPILE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-146-MYINVOIS-OVER-10K` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-147-MYINVOIS-EXACT-10K` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-148-MYINVOIS-PRE2026-10K` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-149-MYINVOIS-SPLIT-INV` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-150-MYINVOIS-FOREIGN-SB` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-151-MYINVOIS-GIG-SB` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-152-MYINVOIS-72H-UIN` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-153-MYINVOIS-RELATED-3M` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-154-MYINVOIS-3WAY-DRIFT` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-155-MYINVOIS-XXE-BLOCK` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-156-AUTO-LATE-ATTEST` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-157-AUTO-REPLAY-GUARD` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-158-AUTO-MONO-CLOCK` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-159-AUTO-DET-UPDATED-AT` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-160-AUTO-GAZ-PRESERVE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-161-MERKLE-DOMAIN-SEP` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-162-MERKLE-INC-TAMPER` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-163-MERKLE-CONSISTENCY` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-164-LSP-CODELENS-DEF` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-165-LSP-SHUTDOWN-32600` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 
 ## 3. Oblique Stress Retrieval & Probabilistic Calibration Report
 
@@ -220,19 +250,20 @@ _Auto-generated on `2026-12-20T16:11:30.132368+00:00` via:_
 | `OBL-17-OOD-SINGAPORE-EMPLOYMENT` | `near_threshold_ambiguity` | `False/False` | `0.0118` | `EA-1955-SEC-60A-V1-BM` | `N/A` |
 | `OBL-18-OOD-EU-AI-ACT-VENDOR` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-872-SEC-12-V1` | `N/A` |
 
-## 4. 6-Way Architectural Ablation Matrix
+## 4. 7-Way Architectural Ablation Matrix
 
-- **Corpus Scope:** `135` scenarios x `5` trials (`675` runs/variant) + `18` oblique calibration samples
+- **Corpus Scope:** `165` scenarios x `5` trials (`825` runs/variant) + `18` oblique calibration samples
 - **Mode:** `mock` (`Δ` relative to `full_system`)
 
 | Variant | Verdict Acc (%) | Temporal Contam (%) | Abstention ECE | Brier Score | Recall@5 | MRR | p50 / p95 (ms) | Mean Tokens | Mean Cost (MYR) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `full_system` | `100.00%` | `0.00%` | `0.0071` | `0.0001` | `1.0000` | `1.0000` | `0.42 / 17.20` | `127.3` | `RM 0.000141` |
-| `no_temporal_filter` | `63.70%` (`-36.30`) | `51.11%` (`+51.11`) | `0.0072` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) | `0.54 / 11.89` | `127.3` | `RM 0.000141` |
-| `lexical_only_no_rrf` | `94.07%` (`-5.93`) | `0.00%` (`+0.00`) | `0.3911` (`+0.3840`) | `0.1732` (`+0.1731`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.16 / 9.66` | `127.3` | `RM 0.000141` |
-| `no_deontic_lattice` | `94.07%` (`-5.93`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.13 / 9.09` | `127.3` | `RM 0.000141` |
-| `no_precedence_dag` | `91.85%` (`-8.15`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.10 / 9.14` | `127.3` | `RM 0.000141` |
-| `no_exposure_cap_solver` | `91.11%` (`-8.89`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.08 / 9.59` | `127.3` | `RM 0.000141` |
+| `full_system` | `100.00%` | `0.00%` | `0.0071` | `0.0001` | `1.0000` | `1.0000` | `1.32 / 94.51` | `104.2` | `RM 0.000115` |
+| `no_temporal_filter` | `70.30%` (`-29.70`) | `41.82%` (`+41.82`) | `0.0072` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) | `1.66 / 110.36` | `104.2` | `RM 0.000115` |
+| `lexical_only_no_rrf` | `95.15%` (`-4.85`) | `0.00%` (`+0.00`) | `0.3911` (`+0.3840`) | `0.1732` (`+0.1731`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.60 / 105.00` | `104.2` | `RM 0.000115` |
+| `no_deontic_lattice` | `95.15%` (`-4.85`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.56 / 106.26` | `104.2` | `RM 0.000115` |
+| `no_precedence_dag` | `93.33%` (`-6.67`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.41 / 101.37` | `104.2` | `RM 0.000115` |
+| `no_exposure_cap_solver` | `92.73%` (`-7.27`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.43 / 105.22` | `104.2` | `RM 0.000115` |
+| `no_cross_artifact_reconciler` | `87.88%` (`-12.12`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.47 / 24.22` | `104.2` | `RM 0.000115` |
 
 ### Variant Descriptions
 
@@ -242,3 +273,4 @@ _Auto-generated on `2026-12-20T16:11:30.132368+00:00` via:_
 - **`no_deontic_lattice`:** Single-regime first-match fallback (disabled multi-regime intersection & modality separation)
 - **`no_precedence_dag`:** Independent per-document Deal-Room audit (disabled cross-doc DAG, flow-down, drift & split SOW)
 - **`no_exposure_cap_solver`:** Disabled symbolic MYR liability-cap / Act 378 / Act 873 / Act 53 quantitative exposure & schedule checks
+- **`no_cross_artifact_reconciler`:** Disabled Z3 Pareto statutory-floor synthesis & LHDN MyInvois UBL 2.1 3-way cross-artifact reconciler

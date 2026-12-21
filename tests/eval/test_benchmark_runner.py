@@ -17,12 +17,12 @@ async def test_benchmark_runner_mock_mode_and_markdown_table():
     report with p50/p95 latency and USD/MYR cost metrics.
     """
     dataset = get_benchmark_dataset()
-    assert len(dataset) == 135
+    assert len(dataset) == 165
 
     summary = await run_benchmark_async(mode="mock", trials=2)
     assert summary.total_cases == len(dataset)
     assert summary.trials_per_case == 2
-    assert summary.total_runs == 270
+    assert summary.total_runs == 330
     assert summary.determinism_consistency_pct == 100.0
     assert summary.verdict_accuracy_pct == 100.0
     assert summary.verbatim_grounding_pct == 100.0
@@ -76,17 +76,18 @@ async def test_benchmark_runner_mock_mode_and_markdown_table():
     assert "BENCH-123-XLSX-FIREWALL-ADVERSARIAL" in report
     assert "BENCH-128-RUNTIME-JOHOR-VS-KL-ACT388" in report
     assert "BENCH-135-LSP-QUICKFIX-ACT53-100K-CLEAN" in report
+    assert "BENCH-165-LSP-SHUTDOWN-32600" in report
 
 
 @pytest.mark.asyncio
 async def test_5way_ablation_matrix_proves_full_system_dominance():
     """
-    Verifies the 6-way architectural ablation matrix executes genuinely across all 135
+    Verifies the 7-way architectural ablation matrix executes genuinely across all 165
     scenarios + 18 oblique samples and proves `full_system` dominates every ablated variant.
     """
     assert run_6way_ablation is run_5way_ablation
     report = await run_6way_ablation(mode="mock", trials=1)
-    assert len(report.variants) == 6
+    assert len(report.variants) == 7
     by_name = {v.variant_name: v for v in report.variants}
     assert set(by_name.keys()) == {
         "full_system",
@@ -95,6 +96,7 @@ async def test_5way_ablation_matrix_proves_full_system_dominance():
         "no_deontic_lattice",
         "no_precedence_dag",
         "no_exposure_cap_solver",
+        "no_cross_artifact_reconciler",
     }
 
     full_v = by_name["full_system"]
@@ -118,6 +120,9 @@ async def test_5way_ablation_matrix_proves_full_system_dominance():
 
     no_exposure = by_name["no_exposure_cap_solver"]
     assert no_exposure.verdict_accuracy_pct < full_v.verdict_accuracy_pct
+
+    no_reconciler = by_name["no_cross_artifact_reconciler"]
+    assert no_reconciler.verdict_accuracy_pct < full_v.verdict_accuracy_pct
 
 
 def test_finops_myr_usd_deterministic_rounding():

@@ -117,3 +117,84 @@ def test_rfc6962_lexpack_roundtrip_and_legacy_compat() -> None:
     empty_sth = sign_tree_head([], signer)
     assert empty_sth.root_hash_sha256 == EMPTY_TREE_HASH.hex()
     assert verify_signed_tree_head(empty_sth, signer.public_key_pem()) is True
+
+
+def test_rfc6962_boundary_and_malformed_proof_rejections() -> None:
+    from lexgraph_lah.attestation.merkle_verify import verify_merkle_proof_bundle
+
+    leaves = [b"leaf-0", b"leaf-1", b"leaf-2"]
+    root_hex = compute_merkle_root(leaves).hex()
+    proof = generate_inclusion_proof(1, leaves)
+
+    # generate_inclusion_proof / generate_consistency_proof bounds
+    with pytest.raises(IndexError):
+        generate_inclusion_proof(-1, leaves)
+    with pytest.raises(IndexError):
+        generate_inclusion_proof(3, leaves)
+    assert generate_consistency_proof(0, 2, leaves) == []
+    assert generate_consistency_proof(2, 2, leaves) == []
+    with pytest.raises(ValueError):
+        generate_consistency_proof(-1, 2, leaves)
+
+    # verify_inclusion_proof bounds, bad hex, wrong length, extra path node
+    assert verify_inclusion_proof(b"x", 0, 0, [], EMPTY_TREE_HASH.hex()) is False
+    assert verify_inclusion_proof(leaves[0], -1, 3, proof, root_hex) is False
+    assert verify_inclusion_proof(leaves[0], 3, 3, proof, root_hex) is False
+    assert (
+        verify_inclusion_proof(leaves[0], 1, 1, [], merkle_leaf_hash(leaves[0]).hex())
+        is False
+    )
+    assert verify_inclusion_proof(leaves[0], 0, 1, ["00" * 32], root_hex) is False
+    assert verify_inclusion_proof(leaves[1], 1, 3, ["not-hex"], root_hex) is False
+    assert verify_inclusion_proof(leaves[1], 1, 3, ["aa" * 16], root_hex) is False
+
+    # verify_consistency_proof bounds & edge cases
+    assert verify_consistency_proof(-1, 2, root_hex, root_hex, []) is False
+    assert verify_consistency_proof(3, 2, root_hex, root_hex, []) is False
+    assert verify_consistency_proof(0, -1, EMPTY_TREE_HASH.hex(), root_hex, []) is False
+    assert verify_consistency_proof(0, 2, EMPTY_TREE_HASH.hex(), root_hex, []) is True
+    assert verify_consistency_proof(0, 2, root_hex, root_hex, []) is False
+    assert (
+        verify_consistency_proof(0, 2, EMPTY_TREE_HASH.hex(), root_hex, ["00" * 32])
+        is False
+    )
+    assert verify_consistency_proof(2, 2, root_hex, root_hex, []) is True
+    assert verify_consistency_proof(2, 2, root_hex, "00" * 32, []) is False
+    assert verify_consistency_proof(2, 2, root_hex, root_hex, ["00" * 32]) is False
+    assert verify_consistency_proof(1, 3, root_hex, root_hex, []) is False
+    assert verify_consistency_proof(1, 3, "zz", root_hex, ["00" * 32]) is False
+    assert verify_consistency_proof(1, 3, "00" * 16, root_hex, ["00" * 32]) is False
+    short_root = b"\x00" * 16
+    h2 = merkle_leaf_hash(b"leaf-1")
+    forged_new = merkle_node_hash(short_root, h2).hex()
+    assert (
+        verify_consistency_proof(1, 2, short_root.hex(), forged_new, [h2.hex()])
+        is False
+    )
+    assert verify_consistency_proof(1, 3, root_hex, root_hex, ["00" * 16]) is False
+
+    # verify_merkle_proof_bundle edge checks (tree_size mismatch, leaf_hash mismatch, bad payload)
+    signer = Ed25519AttestationSigner(seed="merkle-edge-seed")
+    sth = sign_tree_head(leaves, signer)
+    payload = {
+        "signed_tree_head": sth.model_dump(mode="json"),
+        "leaf_index": 1,
+        "tree_size": 3,
+        "leaf_hash_sha256": merkle_leaf_hash(leaves[1]).hex(),
+        "audit_path": proof,
+    }
+    ok, reasons = verify_merkle_proof_bundle(
+        payload, signer.public_key_pem(), leaves[1]
+    )
+    assert ok is True and reasons == []
+    bad_leaf = {**payload, "leaf_hash_sha256": "00" * 32}
+    ok2, r2 = verify_merkle_proof_bundle(bad_leaf, signer.public_key_pem(), leaves[1])
+    assert ok2 is False and any("leaf_hash" in x for x in r2)
+    no_leaf = {k: v for k, v in payload.items() if k != "leaf_hash_sha256"}
+    ok3, _ = verify_merkle_proof_bundle(no_leaf, signer.public_key_pem(), leaves[1])
+    assert ok3 is True
+    bad_sz = {**payload, "tree_size": 2}
+    ok4, r4 = verify_merkle_proof_bundle(bad_sz, signer.public_key_pem(), leaves[1])
+    assert ok4 is False and any("tree_size" in x for x in r4)
+    ok5, r5 = verify_merkle_proof_bundle({}, signer.public_key_pem(), leaves[1])
+    assert ok5 is False and any("Malformed" in x for x in r5)

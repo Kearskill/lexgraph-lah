@@ -424,3 +424,33 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
         compute_statutory_deadline(
             datetime(2026, 9, 15, 9, 0, tzinfo=MYT_TZ), amount=-1, unit="days"
         )
+
+    from lexgraph_lah.runtime import NonMonotonicClockError
+
+    eq_tick, _ = apply_obligation_event(
+        gaz,
+        ObligationEvent(
+            event_id="EV-EQ-TS",
+            event_type="CLOCK_TICK",
+            occurred_at=datetime(2026, 8, 25, 10, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    assert eq_tick.version == gaz.version + 1
+    with pytest.raises(NonMonotonicClockError):
+        apply_obligation_event(
+            eq_tick,
+            ObligationEvent(
+                event_id="EV-BACK-TS",
+                event_type="CLOCK_TICK",
+                occurred_at=datetime(2026, 8, 25, 9, 59, tzinfo=MYT_TZ),
+            ),
+        )
+    re_inc, r_re_inc = apply_obligation_event(
+        eq_tick,
+        ObligationEvent(
+            event_id="EV-RE-INC",
+            event_type="INCIDENT_DECLARED",
+            occurred_at=datetime(2026, 8, 25, 11, 0, tzinfo=MYT_TZ),
+        ),
+    )
+    assert r_re_inc.deltas == [] and re_inc.version == eq_tick.version + 1

@@ -158,3 +158,107 @@ def test_pareto_deterministic_across_repeated_runs() -> None:
     assert [p.terms.model_dump(mode="json") for p in r1.packages] == [
         p.terms.model_dump(mode="json") for p in r2.packages
     ]
+
+
+def test_pareto_notice_units_playbook_lad_and_audit_floors() -> None:
+    from lexgraph_lah.pareto.constraints import (
+        _extract_notice_minutes,
+        infer_counterparty_proposal,
+    )
+
+    assert _extract_notice_minutes("Notify within 30 minutes.") == 30
+    assert _extract_notice_minutes("Report within 2 hours.") == 120
+    assert _extract_notice_minutes("Maklumkan dalam 3 hari.") == 4320
+    assert _extract_notice_minutes("No deadline text.") is None
+    assert _extract_notice_minutes("") is None
+
+    # ACT_709 only (no BNM_RMIT/ACT_694/ACT_854) => 30d audit, 90d retention
+    f_709 = derive_statutory_floors(
+        regimes=["ACT_709"],
+        as_of_date=date(2026, 9, 15),
+        territorial_scope=TerritorialScope.ALL_MALAYSIA,
+        total_contract_value_myr=Decimal("500000.00"),
+        playbook_min_cap_myr=Decimal("2500000.00"),
+    )
+    assert f_709.max_audit_days == 30
+    assert f_709.max_retention_days == 90
+    assert f_709.min_supercap_cents == 250_000_000
+    assert f_709.node_map["FLOOR_AUDIT_NOTICE_DAYS"] == ["PDPA-2010-SEC-9-V2"]
+
+    # Non-PDPA BNM_RMIT => 14d audit, 180d retention, BNM node map
+    f_bnm = derive_statutory_floors(
+        regimes=["BNM_RMIT"],
+        as_of_date=date(2026, 9, 15),
+        territorial_scope=TerritorialScope.ALL_MALAYSIA,
+        total_contract_value_myr=Decimal("500000.00"),
+    )
+    assert f_bnm.max_audit_days == 14
+    assert f_bnm.max_retention_days == 180
+    assert f_bnm.node_map["FLOOR_AUDIT_NOTICE_DAYS"] == ["BNM-OUTSOURCING-2019-V1"]
+
+    # Voluntary-only regime (MOSTI_AIGE) => fallback ACT-709 node map & default 72h
+    f_vol = derive_statutory_floors(
+        regimes=["MOSTI_AIGE"],
+        as_of_date=date(2026, 9, 15),
+        territorial_scope=TerritorialScope.ALL_MALAYSIA,
+        total_contract_value_myr=Decimal("100000.00"),
+    )
+    assert f_vol.node_map["FLOOR_SUPERCAP_MYR"] == ["ACT-709-SEC-9-V2"]
+    assert f_vol.max_notice_minutes == 3240
+
+    # infer_counterparty_proposal: LAD rate > 0.5% TCV => 100 bps, <= 0.5% => 30 bps
+    cp_hi = infer_counterparty_proposal(
+        "Cap RM 100,000. LAD RM 10,000 per day capped at 10%.",
+        Decimal("500000.00"),
+    )
+    assert cp_hi.lad_daily_rate_bps == 100
+    cp_lo = infer_counterparty_proposal(
+        "Cap RM 100,000. LAD RM 1,000 per day.",
+        Decimal("500000.00"),
+    )
+    assert cp_lo.lad_daily_rate_bps == 30
+    cp_z = infer_counterparty_proposal("No cap. LAD RM 500 per day.", Decimal("0.00"))
+    assert cp_z.liability_cap_myr == Decimal("50000.00")
+    assert cp_z.lad_daily_rate_bps == 30
+    cp_eq = infer_counterparty_proposal(
+        "Cap RM 100,000. LAD RM 2,500 per day.", Decimal("500000.00")
+    )
+    assert cp_eq.lad_daily_rate_bps == 30
+
+    # Mixed active/zero-ceiling/pre-commencement/voluntary regimes isolate active >0 floors
+    f_mix = derive_statutory_floors(
+        regimes=["ACT_709", "ACT_53", "ACT_882", "MOSTI_AIGE"],
+        as_of_date=date(2026, 9, 15),
+        territorial_scope=TerritorialScope.ALL_MALAYSIA,
+        total_contract_value_myr=Decimal("500000.00"),
+    )
+    assert f_mix.min_supercap_cents == 100_000_000
+    assert f_mix.node_map["FLOOR_SUPERCAP_MYR"] == ["ACT_709"]
+    assert all("882" not in c and "MOSTI" not in c for c in f_mix.citations)
+    assert any("709" in c or "Personal Data" in c for c in f_mix.citations)
+
+    # Zero-value incident_notice_max_hours falls back to default 72h (3240 min w/ 25% slack)
+    import pytest
+
+    from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
+
+    orig_resolve = DeonticEnvelopeResolver.resolve
+
+    def _zero_notice(self, regimes, as_of_date, territorial_scope):  # type: ignore[no-untyped-def]
+        env = orig_resolve(self, regimes, as_of_date, territorial_scope)
+        nb = env.resolved_bounds.get("incident_notice_max_hours")
+        if nb is not None:
+            env.resolved_bounds["incident_notice_max_hours"] = nb.model_copy(
+                update={"strictest_value": 0}
+            )
+        return env
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(DeonticEnvelopeResolver, "resolve", _zero_notice)
+        f_zn = derive_statutory_floors(
+            regimes=["ACT_709", "BNM_RMIT"],
+            as_of_date=date(2026, 9, 15),
+            territorial_scope=TerritorialScope.ALL_MALAYSIA,
+            total_contract_value_myr=Decimal("500000.00"),
+        )
+        assert f_zn.max_notice_minutes == 3240

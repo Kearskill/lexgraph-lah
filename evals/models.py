@@ -58,6 +58,10 @@ class BenchmarkCase(BaseModel):
         "v2_xlsx_engine",
         "v2_obligation_runtime",
         "v2_lsp_server",
+        "v21_pareto",
+        "v21_myinvois",
+        "v21_automaton",
+        "v21_merkle_lsp",
     ] = "langgraph"
     contract_text: str
     expected_overall_risk: RiskSeverity

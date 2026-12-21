@@ -29,7 +29,9 @@ from evals.round_diff_runner import evaluate_v13_round_diff_case
 from evals.scenarios_v1 import get_v1_expansion_scenarios
 from evals.scenarios_v13 import get_v13_expansion_scenarios
 from evals.scenarios_v20 import get_v20_expansion_scenarios
+from evals.scenarios_v21 import get_v21_expansion_scenarios
 from evals.v20_runner import evaluate_v20_case
+from evals.v21_runner import evaluate_v21_case
 from lexgraph_lah.agents.graph import build_compliance_graph
 from lexgraph_lah.attestation.bundle import (
     build_lexpack_bundle,
@@ -1428,6 +1430,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
         + get_v1_expansion_scenarios()
         + get_v13_expansion_scenarios()
         + get_v20_expansion_scenarios()
+        + get_v21_expansion_scenarios()
     )
 
 
@@ -1458,7 +1461,19 @@ async def _run_single_trial(
     ablate_deontic_lattice: bool = False,
     ablate_precedence_dag: bool = False,
     ablate_exposure_cap_solver: bool = False,
+    ablate_v21_solvers: bool = False,
 ) -> CaseTrialResult:
+    if case.check_kind in {
+        "v21_pareto",
+        "v21_myinvois",
+        "v21_automaton",
+        "v21_merkle_lsp",
+    }:
+        return evaluate_v21_case(
+            case,
+            trial_index=trial_index,
+            ablate_v21_solvers=ablate_v21_solvers,
+        )
     if case.check_kind == "deal_room_round_diff":
         return evaluate_v13_round_diff_case(
             case,
@@ -1976,7 +1991,7 @@ async def _run_single_trial(
             == "lexgraph-lah"
             and isinstance(ping_res, dict)
             and ping_res.get("result") == {}
-            and len(tools_payload) == 24
+            and len(tools_payload) == 28
             and rpc_sec.get("passed") is False
             and sec_rep.telemetry.total_tokens == 0
         )
@@ -4246,6 +4261,7 @@ async def run_benchmark_async(
     ablate_deontic_lattice: bool = False,
     ablate_precedence_dag: bool = False,
     ablate_exposure_cap_solver: bool = False,
+    ablate_v21_solvers: bool = False,
     run_ablation: bool = False,
 ) -> BenchmarkSummary:
     store_token = _STORE_CTX.set(store_override) if store_override is not None else None
@@ -4263,6 +4279,7 @@ async def run_benchmark_async(
             ablate_deontic_lattice=ablate_deontic_lattice,
             ablate_precedence_dag=ablate_precedence_dag,
             ablate_exposure_cap_solver=ablate_exposure_cap_solver,
+            ablate_v21_solvers=ablate_v21_solvers,
             run_ablation=run_ablation,
         )
     finally:
@@ -4284,6 +4301,7 @@ async def _run_benchmark_async_impl(
     ablate_deontic_lattice: bool = False,
     ablate_precedence_dag: bool = False,
     ablate_exposure_cap_solver: bool = False,
+    ablate_v21_solvers: bool = False,
     run_ablation: bool = False,
 ) -> BenchmarkSummary:
     if suite == "oblique_stress":
@@ -4362,6 +4380,7 @@ async def _run_benchmark_async_impl(
                 ablate_deontic_lattice=ablate_deontic_lattice,
                 ablate_precedence_dag=ablate_precedence_dag,
                 ablate_exposure_cap_solver=ablate_exposure_cap_solver,
+                ablate_v21_solvers=ablate_v21_solvers,
             )
             case_trials.append(res)
             all_results.append(res)

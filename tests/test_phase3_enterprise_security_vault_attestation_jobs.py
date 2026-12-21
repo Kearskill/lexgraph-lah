@@ -557,8 +557,16 @@ async def test_ed25519_signed_attestation_public_key_and_postgres_backend(
             return self._cur.description
 
         def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
-            translated = sql.replace("DOUBLE PRECISION", "REAL").replace("%s", "?")
-            self._cur.execute(translated, params)
+            translated = (
+                sql.replace("DOUBLE PRECISION", "REAL")
+                .replace("ADD COLUMN IF NOT EXISTS ", "ADD COLUMN ")
+                .replace("%s", "?")
+            )
+            try:
+                self._cur.execute(translated, params)
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
 
         def fetchone(self) -> Any:
             return self._cur.fetchone()

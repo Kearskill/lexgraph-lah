@@ -274,6 +274,23 @@ async def run_5way_ablation(
             "ablate_deontic_lattice": False,
             "ablate_precedence_dag": False,
             "ablate_exposure_cap_solver": True,
+            "ablate_v21_solvers": False,
+            "retriever": _AblatedHybridRetriever(
+                store=shared_store,
+                enable_temporal_filter=True,
+                enable_rrf_dense=True,
+            ),
+        },
+        {
+            "name": "no_cross_artifact_reconciler",
+            "desc": "Disabled Z3 Pareto statutory-floor synthesis & LHDN MyInvois UBL 2.1 3-way cross-artifact reconciler",
+            "store_override": shared_store,
+            "ablate_temporal": False,
+            "ablate_lexical_only": False,
+            "ablate_deontic_lattice": False,
+            "ablate_precedence_dag": False,
+            "ablate_exposure_cap_solver": False,
+            "ablate_v21_solvers": True,
             "retriever": _AblatedHybridRetriever(
                 store=shared_store,
                 enable_temporal_filter=True,
@@ -301,6 +318,7 @@ async def run_5way_ablation(
                 ablate_exposure_cap_solver=bool(
                     cfg.get("ablate_exposure_cap_solver", False)
                 ),
+                ablate_v21_solvers=bool(cfg.get("ablate_v21_solvers", False)),
             )
         cal = evaluate_oblique_stress_suite(retriever=cfg["retriever"])
         raw_rows.append((cfg, summary, cal))
@@ -351,7 +369,7 @@ async def run_5way_ablation(
 def format_ablation_markdown(report: AblationMatrixReport) -> str:
     """Formats the 6-way architectural ablation matrix into Markdown tables."""
     lines = [
-        "## 4. 6-Way Architectural Ablation Matrix",
+        "## 4. 7-Way Architectural Ablation Matrix",
         "",
         f"- **Corpus Scope:** `{report.total_scenarios}` scenarios x `{report.trials_per_scenario}` trials (`{report.total_runs_per_variant}` runs/variant) + `{report.oblique_samples}` oblique calibration samples",
         "- **Mode:** `" + report.mode + "` (`Δ` relative to `full_system`)",
@@ -422,3 +440,4 @@ def write_benchmark_report_md(
 
 
 run_6way_ablation = run_5way_ablation
+run_7way_ablation = run_5way_ablation

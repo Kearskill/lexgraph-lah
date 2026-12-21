@@ -17,7 +17,7 @@ from lexgraph_lah.pareto.constraints import derive_statutory_floors
 from lexgraph_lah.schemas.domain import TerritorialScope
 
 
-@settings(max_examples=4, deadline=None)
+@settings(max_examples=12, deadline=None)
 @given(
     tcv=st.integers(min_value=50_000, max_value=2_000_000),
     cp_cap=st.integers(min_value=10_000, max_value=500_000),
