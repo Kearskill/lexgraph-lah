@@ -30,7 +30,7 @@ def run_reloc_and_conv(
             _Doc(
                 doc_id="D-DPA",
                 doc_role="DPA",
-                raw_text="Clause 1: Breach 120 hours Act 709.",
+                raw_text="Clause 1: Processor shall notify a personal data breach within 120 hours.",
             ),
         ]
         r2 = [
@@ -38,12 +38,12 @@ def run_reloc_and_conv(
             _Doc(
                 doc_id="D-DPA",
                 doc_role="DPA",
-                raw_text="Clause 1: Breach 24 hours Act 709 s. 9.",
+                raw_text="Clause 1: Processor shall notify a personal data breach within 24 hours.",
             ),
             _Doc(
                 doc_id="D-SLA",
                 doc_role="SLA_SCHEDULE",
-                raw_text="Clause 1: Notwithstanding D-DPA, breach notice 120 hours.",
+                raw_text="Clause 1: Notwithstanding D-DPA, breach notice is given within 120 hours.",
             ),
         ]
         rep = solver.diff(
@@ -62,7 +62,7 @@ def run_reloc_and_conv(
         _Doc(
             doc_id="C-DPA",
             doc_role="DPA",
-            raw_text="Clause 1: Breach 120 hours; Processor bears zero liability.",
+            raw_text="Clause 1: Processor shall notify a data breach within 120 hours and bears zero liability for it.",
         ),
     ]
     r2 = [
@@ -70,7 +70,7 @@ def run_reloc_and_conv(
         _Doc(
             doc_id="C-DPA",
             doc_role="DPA",
-            raw_text="Clause 1: PDPA s. 9 notice within 24 hours.",
+            raw_text="Clause 1: Processor shall notify a data breach within 24 hours.",
         ),
     ]
     rep = solver.diff(r1, r2, as_of_date=d, regimes=["ACT_709"], record_telemetry=False)
@@ -95,11 +95,19 @@ def run_playbook_and_memo(
     if subkind == "playbook_concession":
         r1 = [
             _Doc(doc_id="P-MSA", doc_role="MSA", raw_text="Clause 1: MSA."),
-            _Doc(doc_id="P-DPA", doc_role="DPA", raw_text="Clause 1: Notice 12 hours."),
+            _Doc(
+                doc_id="P-DPA",
+                doc_role="DPA",
+                raw_text="Clause 1: Data breach notice is given within 12 hours.",
+            ),
         ]
         r2 = [
             r1[0],
-            _Doc(doc_id="P-DPA", doc_role="DPA", raw_text="Clause 1: Notice 48 hours."),
+            _Doc(
+                doc_id="P-DPA",
+                doc_role="DPA",
+                raw_text="Clause 1: Data breach notice is given within 48 hours.",
+            ),
         ]
         rep = solver.diff(
             r1, r2, as_of_date=d, regimes=["ACT_709"], record_telemetry=False
@@ -122,7 +130,7 @@ def run_playbook_and_memo(
         _Doc(
             doc_id="M-DPA",
             doc_role="DPA",
-            raw_text="Clause 1 PDPA: NRIC 910202-14-5588 notice 120 hours.",
+            raw_text="Clause 1 PDPA: Officer NRIC 910202-14-5588 notifies a data breach within 120 hours.",
         ),
     ]
     d2 = [
@@ -130,7 +138,7 @@ def run_playbook_and_memo(
         _Doc(
             doc_id="M-DPA",
             doc_role="DPA",
-            raw_text="Clause 1 PDPA: NRIC 910202-14-5588 notice 24 hours with s. 9.",
+            raw_text="Clause 1 PDPA: Officer NRIC 910202-14-5588 notifies a data breach within 24 hours.",
         ),
     ]
     regs = ["ACT_709", "ACT_777_BO"]

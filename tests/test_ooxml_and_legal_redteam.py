@@ -402,7 +402,8 @@ def test_sla_parser_negative_controls_for_compliant_statute_citations() -> None:
         record_telemetry=False,
     )
     assert fin3_rep.cascade_breach_detected is False
-    assert fin3_rep.extracted_vendor_notice_hours == 0.5
+    # The slowest period in the clause counts: sub-processors have 45 minutes.
+    assert fin3_rep.extracted_vendor_notice_hours == 0.75
 
     uin_clause = (
         "Vendor shall issue individual validated LHDN MyInvois e-invoices with 72-hour UIN "

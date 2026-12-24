@@ -7,6 +7,7 @@ import copy
 import hashlib
 import io
 import re
+import textwrap
 import uuid
 import zipfile
 from datetime import UTC, date, datetime
@@ -26,7 +27,6 @@ from lexgraph_lah.hitl.precedent_playbook import (
     PrecedentPlaybookStore,
     default_precedent_playbook_store,
 )
-from lexgraph_lah.ingestion.contract_ast import extract_numeric_sla_from_text
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     default_pii_session_store,
@@ -48,11 +48,6 @@ from lexgraph_lah.telemetry.tracer import measure_latency_ms
 
 _W = f"{{{_ox.W_URI}}}"
 _WS_RE = re.compile(r"\s+")
-_TIER_FIELD = {
-    "TIER_1_PREFERRED": "tier_1_preferred",
-    "TIER_2_FALLBACK": "tier_2_fallback",
-    "TIER_3_STATUTORY_FLOOR": "tier_3_statutory_floor",
-}
 
 
 def _norm_key(text: str) -> str:
@@ -79,28 +74,15 @@ def _prefix_cid(cid: str, text: str) -> str:
     )
 
 
-def _resolve_bilingual_remediation(
-    *,
-    delta: _d.ClauseRedlineDelta,
-    store: TemporalGraphStore,
-    envelope: _d.CompositeDeonticEnvelope | None = None,
-) -> tuple[str, list[str]]:
-    en = (delta.recommended_counter_redline or delta.baseline_text or "").strip()
+def _resolve_remediation(
+    delta: _d.ClauseRedlineDelta, store: TemporalGraphStore
+) -> tuple[str, list[str], str | None]:
+    """Returns the wording to put in the contract, the provisions behind it, and the
+    first of them in Malay, for the margin comment."""
+    text = (delta.recommended_counter_redline or delta.baseline_text or "").strip()
     if delta.classification in {"DEONTIC_REGRESSION", "COMMENT_CONFLICT"}:
-        en = _prefix_cid(delta.clause_id, en)
-    cits, bm_snips = list[str](), list[str]()
-    nb = envelope.resolved_bounds.get("incident_notice_max_hours") if envelope else None
-    rb = envelope.resolved_bounds.get("full_report_max_days") if envelope else None
-    lh = (
-        float(nb.strictest_value)
-        if nb and isinstance(nb.strictest_value, (int, float))
-        else None
-    )
-    ld = (
-        float(rb.strictest_value)
-        if rb and isinstance(rb.strictest_value, (int, float))
-        else None
-    )
+        text = _prefix_cid(delta.clause_id, text)
+    cits, in_malay = list[str](), list[str]()
     for sid in delta.violated_statute_ids:
         if (nd := store.nodes.get(sid)) is None:
             cits.append(sid)
@@ -110,32 +92,13 @@ def _resolve_bilingual_remediation(
             + (f" [{nd.gazette_ref}]" if nd.gazette_ref else "")
         )
         if nd.translation_node_id and (bn := store.nodes.get(nd.translation_node_id)):
-            bf = bn.text.strip()
-            bh, bd = extract_numeric_sla_from_text(bf)
-            if (
-                (lh is not None and bh is not None and bh > lh)
-                or (ld is not None and bd is not None and bd > ld)
-            ) and lh is not None:
-                hs = f"{int(lh)}" if lh.is_integer() else f"{lh:g}"
-                bf = f"Notis insiden siber dan data peribadi wajib dikemukakan dalam tempoh {hs} jam serta mengekalkan liabiliti berkanun penuh dan hak audit."
-            elif len(bf) > 180:
-                bf = bf[:177].rstrip() + "..."
-            bm_snips.append(f"{bn.act_number} {bn.section_code}: {bf}")
+            in_malay.append(
+                f"{bn.act_number} {bn.section_code}: "
+                + textwrap.shorten(bn.text, 300, placeholder=" …")
+            )
     if not cits and delta.breached_bounds:
         cits.extend(delta.breached_bounds[:3])
-    composed = (
-        f"{en} | BM: {bm_snips[0]}"
-        if bm_snips and "BM:" not in en and "Bahasa Melayu" not in en
-        else en
-    )
-    return composed, cits
-
-
-def _select_playbook_text(
-    rule: _d.PrecedentPlaybookRule, preferred: _d.PlaybookTier
-) -> tuple[str, _d.PlaybookTier]:
-    val = getattr(rule, _TIER_FIELD.get(preferred, "tier_2_fallback"))
-    return (val, preferred) if val else (rule.tier_1_preferred, "TIER_1_PREFERRED")
+    return text, cits, in_malay[0] if in_malay else None
 
 
 def _format_margin_comment(
@@ -147,6 +110,7 @@ def _format_margin_comment(
     envelope: _d.CompositeDeonticEnvelope | None,
     pb_rule: _d.PrecedentPlaybookRule | None,
     pb_tier: _d.PlaybookTier | None,
+    in_malay: str | None = None,
     custom_comment: str | None = None,
 ) -> str:
     parts = [
@@ -161,6 +125,8 @@ def _format_margin_comment(
                 else ", ".join(delta.violated_statute_ids)
             )
         )
+    if in_malay:
+        parts.append(f"BM: {in_malay}")
     if envelope is not None and envelope.resolved_bounds:
         bn = [
             f"{b.dominating_citation} ({b.dominating_regime}): {mk} {b.operator} {b.strictest_value}"
@@ -353,9 +319,7 @@ def compile_counter_redline_docx(
             )  # type: ignore[assignment]
             tc = ov.playbook_tier if ov else preferred_playbook_tier
             mpb, pbt = None, None
-            stat_rem, cits = _resolve_bilingual_remediation(
-                delta=delta, store=gs, envelope=env
-            )
+            stat_rem, cits, in_malay = _resolve_remediation(delta, gs)
             old_raw, ctr_raw = (
                 (delta.proposed_text or delta.baseline_text or "").strip(),
                 stat_rem,
@@ -375,18 +339,20 @@ def compile_counter_redline_docx(
                 if ov and ov.custom_text and ov.custom_text.strip():
                     ctr_raw, src = ov.custom_text.strip(), "COUNSEL_OVERRIDE"
                 else:
-                    if use_tenant_playbook:
-                        mpb = pbs.match_clause(
+                    house = (
+                        pbs.position_for(
                             tenant_id=tenant_id,
                             clause_text=delta.proposed_text or delta.baseline_text,
-                            regimes=eff_r,
-                            territorial_scope=eff_s.value,
+                            envelope=env,
                             preferred_tier=tc,
                         )
-                    if mpb is not None:
-                        sel, pbt = _select_playbook_text(mpb, tc)
+                        if use_tenant_playbook
+                        else None
+                    )
+                    if house is not None:
+                        mpb, pbt = house.rule, house.tier
                         ctr_raw, src = (
-                            _prefix_cid(delta.clause_id, sel),
+                            _prefix_cid(delta.clause_id, house.text),
                             "TENANT_PLAYBOOK",
                         )
                     else:
@@ -410,6 +376,7 @@ def compile_counter_redline_docx(
                         envelope=env,
                         pb_rule=mpb,
                         pb_tier=pbt,
+                        in_malay=in_malay,
                         custom_comment=ov.custom_comment if ov else None,
                     ),
                     pii_map,

@@ -19,17 +19,18 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from lexgraph_lah.compliance.sla_cascade import _extract_vendor_windows
+from lexgraph_lah.compliance.sla_cascade import vendor_windows
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.deal_room.models import AnalyzedDealDoc
 from lexgraph_lah.deal_room.precedence_dag import is_statutory_remediation_addendum
+from lexgraph_lah.ingestion.clause_facts import read_incident_notice
 from lexgraph_lah.ingestion.contract_ast import (
-    _DEFER_FLOOR_RE,
     _extract_rm_amounts,
     build_contract_ast,
     extract_contract_paragraphs,
 )
+from lexgraph_lah.ingestion.deadlines import DEFER_FLOOR_RE
 from lexgraph_lah.ingestion.text_canonicalizer import canonicalize_legal_text
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
@@ -458,7 +459,6 @@ def ingest_deal_room_packet(
         )
         canon_scrubbed = canonicalize_legal_text(scrubbed_text)
         role = classify_deal_room_role(raw_doc, canonicalize_legal_text(combined_safe))
-        notice_h, _, _ = _extract_vendor_windows(canon_scrubbed)
         doc_obj = AnalyzedDealDoc(
             doc_id=raw_doc.doc_id,
             title=raw_doc.title or raw_doc.doc_id,
@@ -466,7 +466,7 @@ def ingest_deal_room_packet(
             sanitized_text=combined_safe,
             scrubbed_text=scrubbed_text,
             ast_graph=ast_graph,
-            notice_hours=notice_h,
+            notice_hours=vendor_windows(ast_graph.clauses).notice_hours,
             territorial_hints=[
                 label
                 for label, pat in TERRITORIAL_HINT_PATTERNS
@@ -480,29 +480,16 @@ def ingest_deal_room_packet(
             pii_scrub=doc_scrub,
             security_findings=list(sec_report.findings),
         )
-        if is_statutory_remediation_addendum(doc_obj) and not _DEFER_FLOOR_RE.search(
+        if is_statutory_remediation_addendum(doc_obj) and not DEFER_FLOOR_RE.search(
             canon_scrubbed.lower()
         ):
-            inc_kws = (
-                "incident",
-                "breach",
-                "notify",
-                "escalat",
-                "notis",
-                "insiden",
-                "pemberitahuan",
-                "sla",
-                "alert",
-            )
-            hits = [
-                sh
+            hours = [
+                float(fact.value)
                 for seg in re.split(r"[;\n]+", canon_scrubbed)
-                if any(kw in seg.lower() for kw in inc_kws)
-                and (sh := _extract_vendor_windows(seg)[0]) is not None
-                and sh > 0.0
+                if (fact := read_incident_notice(seg).get("incident_notice_max_hours"))
             ]
-            if hits:
-                doc_obj.notice_hours = min(hits)
+            if hours:
+                doc_obj.notice_hours = min(hours)
         analyzed.append(doc_obj)
 
     if packet_vault.token_map:

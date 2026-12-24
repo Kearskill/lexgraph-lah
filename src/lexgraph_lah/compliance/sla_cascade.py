@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
-from lexgraph_lah.ingestion.contract_ast import (
-    build_contract_ast,
-    extract_numeric_sla_from_text,
-)
-from lexgraph_lah.ingestion.text_canonicalizer import canonicalize_legal_text
+from lexgraph_lah.ingestion.clause_facts import read_clause, read_incident_notice
+from lexgraph_lah.ingestion.clause_patterns import TELLS_REGULATOR_ONLY_RE
+from lexgraph_lah.ingestion.contract_ast import build_contract_ast
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 from lexgraph_lah.schemas import domain as _d
 from lexgraph_lah.security.attestation_ledger import (
@@ -38,25 +38,14 @@ PARTY_ROLE_DEFAULT_REGIMES: dict[_d.PartyRole, list[str]] = {
     "BNM_FINANCIAL_INSTITUTION": ["BNM_RMIT", "ACT_854", "ACT_709"],
     "PUBLIC_SECTOR_AGENCY_ACT_864": ["ACT_864", "ACT_854", "ACT_709"],
 }
-_RX = dict(
-    _rl.compile_regex_dsl(r"""
-min|\b(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|minit)\b
-biz|\b(\d+(?:\.\d+)?)\s*(?:business\s+days?|working\s+days?|hari\s+bekerja)\b
-excl|\b(?:endeavou?r|target|goal|aim|prefer|best\s+efforts?|not\s+(?:be\s+)?required|need\s+not|no\s+(?:duty|obligation)|sasaran|tidak\s+(?:perlu|wajib))\b
-""")
+_BUSINESS_DAYS_RE = re.compile(
+    r"\b(?:business|working)\s+days?\b|\bhari\s+bekerja\b", re.IGNORECASE
 )
-_INC_KWS = (
-    "breach",
-    "incident",
-    "notify",
-    "notification",
-    "report",
-    "kebocoran",
-    "insiden",
-    "notis",
-    "pemberitahuan",
-    "sla",
-)
+# Deadlines in the same table that have nothing to do with incidents.
+_NOT_INCIDENT_NOTICES = {
+    "stamp_duty_payment_max_days",
+    "myinvois_cancellation_rejection_max_hours",
+}
 _HR_UNITS = {"hour", "hours", "jam"}
 _DAY_UNITS = {"day", "days", "hari"}
 
@@ -77,19 +66,45 @@ def _parse_discovery_timestamp(raw_ts: str) -> tuple[datetime, datetime]:
     return myt.astimezone(UTC), myt
 
 
-def _extract_vendor_windows(text: str) -> tuple[float | None, float | None, bool]:
-    """Extracts `(vendor_notice_hours, vendor_report_days, is_business_days)` from contract text."""
-    canon = canonicalize_legal_text(text)
-    low = canon.lower()
-    nh, rd = extract_numeric_sla_from_text(canon)
-    mins = [
-        float(m.group(1)) / 60.0
-        for m in _RX["min"].finditer(low)
-        if not _RX["excl"].search(low[max(0, m.start() - 95) : m.start()])
-    ]
-    if mins and (nh is None or nh <= 1.0):
-        nh = min(mins) if nh is None else min(nh, min(mins))
-    return nh, rd, bool(_RX["biz"].search(low))
+class VendorWindows(NamedTuple):
+    """How long a contract gives the vendor to report an incident."""
+
+    notice_hours: float | None = None  # the slowest of its clauses
+    report_days: float | None = None
+    business_days: bool = False
+    refused: bool = False  # a clause lets the vendor stay silent, or sets no deadline
+    clause_id: str = ""
+    quote: str = ""
+
+
+def vendor_windows(clauses: Iterable[_d.ContractClauseNode]) -> VendorWindows:
+    """Reads the incident-notice terms of a contract from its clauses."""
+    clauses = list(clauses)
+    # A single clause was handed in for this check; a whole contract has many others.
+    read = read_incident_notice if len(clauses) == 1 else read_clause
+    found = VendorWindows()
+    for clause in clauses:
+        facts = read(clause.text)
+        if refusal := facts.get("incident_notice_refused"):
+            found = found._replace(
+                refused=True,
+                clause_id=found.clause_id or clause.clause_id,
+                quote=found.quote or refusal.quote,
+            )
+        notice = facts.get("incident_notice_max_hours")
+        if notice and not TELLS_REGULATOR_ONLY_RE.search(notice.quote):
+            hours = float(notice.value)
+            if found.notice_hours is None or hours > found.notice_hours:
+                found = found._replace(
+                    notice_hours=hours,
+                    business_days=bool(_BUSINESS_DAYS_RE.search(notice.quote)),
+                    clause_id=clause.clause_id,
+                    quote=notice.quote,
+                )
+        if report := facts.get("full_report_max_days"):
+            days = max(float(report.value), found.report_days or 0.0)
+            found = found._replace(report_days=days)
+    return found
 
 
 def _fmt_h(h: float, bm: bool = False) -> str:
@@ -115,6 +130,40 @@ def _ob_hours(ob: _d.RecipientNoticeObligation) -> float | None:
         return None
     v, u = float(ob.threshold_value), ob.unit.strip().lower()
     return v if u in _HR_UNITS else (v * 24.0 if u in _DAY_UNITS else None)
+
+
+def _missing_deadline_redlines(
+    envelope: _d.CompositeDeonticEnvelope, *, refused: bool
+) -> tuple[str, str]:
+    """What to add to a contract that sets no deadline for reporting incidents."""
+    strictest = min(
+        (
+            (h, ob)
+            for ob in envelope.recipient_obligations.values()
+            if ob.metric_key not in _NOT_INCIDENT_NOTICES
+            and (h := _ob_hours(ob)) is not None
+        ),
+        key=lambda i: i[0],
+        default=None,
+    )
+    if strictest is None:
+        return "", ""
+    hours, ob = strictest
+    within = round((0.5 if hours <= 2.0 else 0.75) * hours, 2)
+    return (
+        (
+            "The contract lets the vendor stay silent about incidents"
+            if refused
+            else "The contract sets no deadline for reporting incidents"
+        )
+        + f", but {ob.recipient} must be told within {_fmt_h(hours)} ({ob.citation}). Add: Sub-Processor shall notify Client of any suspected or confirmed security, personal data, or cyber incident within {_fmt_h(within)} of detection.",
+        (
+            "Kontrak membenarkan vendor berdiam diri tentang insiden"
+            if refused
+            else "Kontrak tidak menetapkan had masa untuk melaporkan insiden"
+        )
+        + f", tetapi {ob.recipient} mesti dimaklumkan dalam tempoh {_fmt_h(hours, True)} ({ob.citation}). Tambah: Sub-Pemproses hendaklah memaklumkan Pelanggan mengenai sebarang insiden keselamatan siber atau pelanggaran data peribadi dalam tempoh {_fmt_h(within, True)} selepas pengesanan.",
+    )
 
 
 def _bilingual_redlines(
@@ -186,24 +235,8 @@ def verify_sla_cascade(
         env = DeonticEnvelopeResolver(gs).resolve(
             regimes=eff_r, as_of_date=eff_d, territorial_scope=sc
         )
-        eh: float | None = None
-        ed: float | None = None
-        biz, cid, exc = False, "SEC-1.0", stxt[:240]
-        for cn in ast_g.clauses:
-            lc = canonicalize_legal_text(cn.text).lower()
-            if not _rl.has_any(lc, _INC_KWS) or (
-                "incident_notice_max_hours" not in cn.extracted_metrics
-                and "full_report_max_days" not in cn.extracted_metrics
-                and not _RX["min"].search(lc)
-            ):
-                continue
-            ch, cd, cb = _extract_vendor_windows(cn.text)
-            if ch is not None and (eh is None or ch > eh):
-                eh, biz, cid, exc = ch, biz or cb, cn.clause_id, cn.text[:240]
-            if cd is not None and (ed is None or cd > ed):
-                ed = cd
-        if eh is None and stxt.strip():
-            eh, ed, biz = _extract_vendor_windows(stxt)
+        vendor = vendor_windows(ast_g.clauses) if stxt.strip() else VendorWindows()
+        eh, ed = vendor.notice_hours, vendor.report_days
         checks: list[_d.SLACascadeCheckItem] = []
         if eh is not None:
             for ob in sorted(
@@ -211,10 +244,7 @@ def verify_sla_cascade(
                 key=lambda i: (_ob_hours(i) or 1e9, i.recipient),
             ):
                 rh = _ob_hours(ob)
-                if rh is None or ob.metric_key in {
-                    "stamp_duty_payment_max_days",
-                    "myinvois_cancellation_rejection_max_hours",
-                }:
+                if rh is None or ob.metric_key in _NOT_INCIDENT_NOTICES:
                     continue
                 vh = (
                     ed * 24.0
@@ -259,17 +289,23 @@ def verify_sla_cascade(
                         status=st,  # type: ignore[arg-type]
                         breach_reason=rsn,  # type: ignore[arg-type]
                         severity=sev,
-                        clause_id=cid,
-                        clause_excerpt=exc,
+                        clause_id=vendor.clause_id,
+                        clause_excerpt=vendor.quote[:240],
                     )
                 )
         breach = any(c.status == "SLA_CASCADE_BREACH" for c in checks)
-        risk = (
-            max(checks, key=lambda c: _rl.SEVERITY_RANK[c.severity]).severity
-            if checks
-            else _d.RiskSeverity.LOW
-        )
-        ren, rbm = _bilingual_redlines(checks, party_role)
+        if vendor.refused or (stxt.strip() and eh is None):
+            # Without a deadline, the client cannot count on meeting its own.
+            breach = breach or vendor.refused
+            risk = _d.RiskSeverity.HIGH if breach else _d.RiskSeverity.MEDIUM
+            ren, rbm = _missing_deadline_redlines(env, refused=vendor.refused)
+        else:
+            risk = (
+                max(checks, key=lambda c: _rl.SEVERITY_RANK[c.severity]).severity
+                if checks
+                else _d.RiskSeverity.LOW
+            )
+            ren, rbm = _bilingual_redlines(checks, party_role)
     tid = f"sla-{uuid.uuid4().hex[:8]}"
     tel = compute_telemetry_summary(0, 0, el[0], 0, True, trace_id=tid)
     if record_telemetry:
@@ -294,7 +330,7 @@ def verify_sla_cascade(
         territorial_scope=sc,
         regimes=eff_r,
         extracted_vendor_notice_hours=eh,
-        is_business_days_window=biz,
+        is_business_days_window=vendor.business_days,
         cascade_breach_detected=breach,
         overall_risk=risk,
         checks=checks,

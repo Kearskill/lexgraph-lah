@@ -112,7 +112,7 @@ def extract_bo_metrics(
 
     for m in _PCT_RE.finditer(canon):
         win = canon[max(0, m.start() - 40) : min(len(canon), m.end() + 40)].lower()
-        if any(k in win for k in ("share", "voting", "equity", "beneficial", "saham")):
+        if _rl.has_any(win, ("share", "voting", "equity", "beneficial", "saham")):
             max_pct = max(max_pct, float(m.group(1)))
     if max_pct > 0.0:
         metrics["bo_shareholding_max_pct"] = max_pct
@@ -132,7 +132,9 @@ def extract_bo_metrics(
         metrics["bo_disclosure_warranty_present"] = True
     if _BO_EXCLUDED_RE.search(canon):
         metrics["bo_disclosure_excluded"] = True
-    if _BO_EXEMPT_CLAIM_RE.search(canon) and "minister" not in canon.lower():
+    if _BO_EXEMPT_CLAIM_RE.search(canon) and not _rl.has_any(
+        canon.lower(), ("minister", "ministerial", "menteri")
+    ):
         metrics["bo_unilateral_exemption_claim"] = True
     if _BO_CTX_RE.search(canon):
         metrics["bo_relevant_instrument"] = True

@@ -17,6 +17,7 @@ from lexgraph_lah.cli.sarif import (
     filter_baseline_findings,
     load_baseline_fingerprints,
 )
+from lexgraph_lah.compliance.clause_checks import clause_issues
 from lexgraph_lah.compliance.deal_room_verifier import verify_deal_room_coherence
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.graph.deontic_solver import (
@@ -38,6 +39,14 @@ from lexgraph_lah.security.doc_firewall import scan_document_security
 
 _SUPPORTED_EXTS = frozenset({".docx", ".pdf", ".txt"})
 _TYPES: dict[str, Any] = {"path": Path, "float": float, "int": int, "str": str}
+_PROHIBITED_BY_METRIC = frozenset(
+    {
+        "processor_direct_liability",
+        "personal_data_disclosed_without_consent",
+        "personal_data_kept_indefinitely",
+        "personal_data_sent_abroad_unprotected",
+    }
+)
 
 
 def add_args_dsl(
@@ -216,58 +225,27 @@ def _scan_single_file(
             active_statute_ids=set(env.active_node_ids),
         )
     )
-    nb = env.resolved_bounds.get("incident_notice_max_hours")
-    lb = env.resolved_bounds.get("processor_direct_liability")
-    for cn in ast_g.clauses:
-        m, nh, sl = (
-            cn.extracted_metrics,
-            cn.extracted_metrics.get("incident_notice_max_hours"),
-            _estimate_start_line(scr.masked_text, cn.text),
+    findings.extend(
+        CLIAuditFinding(
+            rule_id=_make_rule_id(issue.node_ids, issue.metric)
+            # Section 9 is behind two rules, and a baseline must tell them apart.
+            + ("-ENCRYPTION" if issue.metric == "personal_data_unencrypted" else ""),
+            category=issue.category,
+            severity=issue.severity,
+            artifact_uri=artifact_uri,
+            clause_id=cn.clause_id,
+            start_line=_estimate_start_line(scr.masked_text, cn.text),
+            deontic_modality="PROHIBITION"
+            if issue.metric in _PROHIBITED_BY_METRIC
+            else "OBLIGATION",
+            statutory_node_ids=issue.node_ids,
+            message=f"{cn.clause_id}: {issue.texts[0]}",
+            recommended_redline=issue.redline_for(cn.text),
+            persona_summary=f"[Plain Language] {issue.texts[1]}",
         )
-        if (
-            nb
-            and isinstance(nh, (int, float))
-            and not isinstance(nh, bool)
-            and float(nh) > (th := float(nb.strictest_value))
-        ):
-            dnid, dcit = nb.dominating_node_id, nb.dominating_citation
-            findings.append(
-                CLIAuditFinding(
-                    rule_id=_make_rule_id([dnid], "INCIDENT-NOTICE-SLA"),
-                    category="Mandatory Incident Notification Window Breach",
-                    severity=_d.RiskSeverity.HIGH,
-                    artifact_uri=artifact_uri,
-                    clause_id=cn.clause_id,
-                    start_line=sl,
-                    deontic_modality="OBLIGATION",
-                    statutory_node_ids=[dnid],
-                    message=f"{cn.clause_id} permits {float(nh):g}h incident notification, violating strictest Malaysian statutory envelope <= {th:g}h ({dcit}).",
-                    recommended_redline=f"Notify Client and relevant regulators strictly within <= {th:g} hours of incident discovery pursuant to {dcit}.",
-                )
-            )
-        if (
-            lb
-            and m.get("processor_direct_liability") == "zero_statutory_liability_waiver"
-        ):
-            # The PDPA duty binds every data processor, so it leads the citations.
-            breached = sorted(
-                lb.provenance_chain, key=lambda c: c.regime_id != "ACT_709"
-            )
-            cites = ", ".join(f"{c.act_number} {c.section_code}" for c in breached)
-            findings.append(
-                CLIAuditFinding(
-                    rule_id=_make_rule_id([breached[0].node_id], "LIABILITY-WAIVER"),
-                    category="Unlawful Data Processor Statutory Liability Exclusion",
-                    severity=_d.RiskSeverity.CRITICAL,
-                    artifact_uri=artifact_uri,
-                    clause_id=cn.clause_id,
-                    start_line=sl,
-                    deontic_modality="PROHIBITION",
-                    statutory_node_ids=[c.node_id for c in breached],
-                    message=f"{cn.clause_id} excludes direct Data Processor statutory liability contrary to {cites}.",
-                    recommended_redline=f"Data Processor shall comply directly with its security duties under {cites} and bear direct statutory accountability.",
-                )
-            )
+        for cn in ast_g.clauses
+        for issue in clause_issues(cn.extracted_metrics, env, as_of_date, store)
+    )
     return findings, scr.masked_text
 
 
@@ -389,9 +367,14 @@ def run_cli_audit(
             store=gs,
         )
         all_f.extend(_dr_conflict_to_finding(c, uris) for c in dr.conflicts)
-    if persona.strip().upper() == "RAKYAT":
-        for f in all_f:
-            f.persona_summary = f"[Plain Language] {f.category}: {f.recommended_redline[:180] or f.message}"
+    plain = persona.strip().upper() == "RAKYAT"
+    for f in all_f:
+        f.persona_summary = (
+            f.persona_summary
+            or f"[Plain Language] {f.category}: {f.recommended_redline[:180] or f.message}"
+            if plain
+            else None
+        )
     if horizon_until is not None and horizon_until > as_of_date:
         from lexgraph_lah.graph.horizon_sweep import sweep_contract_horizon
 

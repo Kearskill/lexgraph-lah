@@ -9,6 +9,7 @@ from typing import Any, BinaryIO
 
 from lexgraph_lah.exposure.models import QuantitativeExposureReport
 from lexgraph_lah.lsp.actions import build_code_actions, build_hover_response
+from lexgraph_lah.lsp.clauses import notice_limit_hours, relevant_regimes
 from lexgraph_lah.lsp.codelens import build_code_lenses, parse_lsp_scope
 from lexgraph_lah.lsp.definition import resolve_definition
 from lexgraph_lah.lsp.diagnostics import analyze_document
@@ -74,6 +75,17 @@ class ContractLSPServer:
             "method": "textDocument/publishDiagnostics",
             "params": {"uri": uri, "diagnostics": d},
         }
+
+    def _code_lenses(self, uri: str) -> list[dict[str, Any]]:
+        if (exposure := self.exposures.get(uri)) is None:
+            return []
+        text = self.docs.get(uri, "")
+        limit = notice_limit_hours(
+            self.regimes or relevant_regimes(text), self.as_of_date, self.territory
+        )
+        return build_code_lenses(
+            uri, text, self.diags.get(uri, []), exposure, notice_limit_hours=limit
+        )
 
     def handle_message(self, msg: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
         """Handles one JSON-RPC message; returns `(outbound_messages, should_exit)`."""
@@ -153,15 +165,9 @@ class ContractLSPServer:
                 {"jsonrpc": "2.0", "id": req_id, "result": self.symbols.get(uri, [])}
             )
         elif method == "textDocument/codeLens":
-            exp = self.exposures.get(uri)
-            ls = (
-                build_code_lenses(
-                    uri, self.docs.get(uri, ""), self.diags.get(uri, []), exp
-                )
-                if exp is not None
-                else []
+            out.append(
+                {"jsonrpc": "2.0", "id": req_id, "result": self._code_lenses(uri)}
             )
-            out.append({"jsonrpc": "2.0", "id": req_id, "result": ls})
         elif method == "textDocument/definition":
             loc = (
                 resolve_definition(uri, self.docs[uri], pos)

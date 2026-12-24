@@ -103,6 +103,33 @@ def test_role_classification_supports_all_7_roles() -> None:
         assert classify_deal_room_role(inp, txt) == expected
 
 
+def test_only_incident_notices_count_as_a_document_s_notice_window() -> None:
+    documents = [
+        DealRoomDocumentInput(
+            doc_id="MSA",
+            title="Master Services Agreement",
+            doc_role="MSA",
+            raw_text="Clause 3: Invoices are payable within 30 days. "
+            "Clause 4: Provider notifies Client of any security incident within 24 hours. "
+            "Clause 9: Either party may terminate by giving 90 days' notice.",
+        ),
+        DealRoomDocumentInput(
+            doc_id="SUB",
+            title="Sub-processor schedule",
+            doc_role="SUBPROCESSOR_FLOWDOWN",
+            raw_text="Clause 2: Either party may terminate this schedule on 60 days' notice.",
+        ),
+    ]
+    report = verify_deal_room_coherence(
+        DealRoomVerifyRequest(
+            packet_id="P", as_of_date=date(2026, 3, 15), documents=documents
+        ),
+        record_telemetry=False,
+    )
+    windows = {d.doc_id: d.extracted_notice_hours for d in report.documents}
+    assert windows == {"MSA": 24.0, "SUB": None}
+
+
 def test_shared_aes256_vault_identical_tokens_across_15_doc_packet() -> None:
     pii_store = EncryptedPIISessionStore(backend="memory")
     ledger = AttestationLedger(":memory:")

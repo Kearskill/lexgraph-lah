@@ -9,6 +9,16 @@ All notable changes to `lexgraph-lah` are documented in this file using [Keep a 
 - **72-hour limit:** Now attributed to PDPD Guideline No. 02/2025. Section 12B itself says "as soon as practicable".
 - **Removed authorities that could not be traced to any official source:** three court decisions (`CASE-HC-2021-004`, `CASE-COA-2024-002`, `CASE-FC-2025-001`), `P.U. (A) 342/2024` and `P.U. (B) 512/2024`.
 - **Offline contract check:** Clauses are judged by what they say, not by their number. An ordinary clause numbered 8.1, 8.2, 4.2 or 4.3 is no longer reported as a violation, and a harmful clause is reported once, under its own number.
+- **One reader for every engine:** The contract check, `audit`, the PDPA scanner, the negotiation critic, the counter-draft, the editor, the SLA cascade, deal rooms, the Word verifier and the house playbook now read clauses through one sentence-by-sentence reader (EN and BM) and one judge, so they agree. They used to match fixed phrases: most harmful clauses in other words were missed, and the editor and the playbook flagged about half of all ordinary ones, such as "payment within 30 days".
+- **New findings:** Refusing to report an incident, keeping data for ever, disclosure without consent, unencrypted storage, transfers abroad without a safeguard, refusing a data protection officer, and late or no notice to the people affected.
+- **Periods in words:** "twenty-one (21) days" was read as 1 day. Compound number words now read correctly in English and Malay.
+- **PDPA scanner:** Declines to score a document that says nothing about personal data, reports omissions only for privacy notices, and no longer cites s. 130 for a company that sells its own customers' data (ss. 6 and 8 apply).
+- **Editor:** Fixes change only the words at fault, in the language of the clause. Sector limits (BNM RMiT, Act 854) apply where the contract names the sector, a contract without a liability cap is no longer reported as a "cap illusion", and clauses without findings read "no issues found", not "compliant".
+- **SLA cascade:** No longer reassures when a contract gives no deadline, and reports a vendor that refuses to give notice.
+- **House playbook:** A saved position is used only for clauses of its own kind and only while the law in force allows it, and it goes into the draft without the `[Tenant Playbook ...]` tag.
+- **Counter-drafts:** Written in the language of the clause. Statutory text now goes into the margin comment.
+- **Keyword checks:** Match whole words. "On becoming aware of a delay" is no longer read as an insolvency clause (`COMI`), nor "permitted" as BNM RMiT.
+- **Speed:** An offline contract check takes about 15 ms instead of 250 ms: it no longer builds a Gemini client it does not use.
 - **Production installs:** `httpx` and `z3-solver` are now runtime dependencies, `docker-compose.prod.yml` installs the database drivers it needs, and requests no longer wait for an unreachable trace collector.
 - **CLI:** `pareto`, `myinvois-audit`, `--help` and mistyped commands no longer start the web server. An audit that finds nothing to scan exits with `2` instead of passing.
 - **GitHub Action:** Works from any repository, accepts several paths, and fails when the audit cannot run.
@@ -16,6 +26,9 @@ All notable changes to `lexgraph-lah` are documented in this file using [Keep a 
 - **Embedding service outages:** When the configured embedding service fails, search ranks with the built-in offline embedder for a minute instead of returning an error.
 - **Bilingual lexicon:** Terms match whole words, so "permit" is no longer read as BNM RMiT, nor "jaminan" (guarantee) as hours.
 - **Regime labels:** The Penal Code, the Federal Constitution and *Cubic Electronics* are no longer labelled as PDPA provisions.
+
+### Changed
+- **Finding names:** The `audit` command reports "Data Breach Notification" and "Statutory Liability Exclusion", as the contract check does. The editor has new codes such as `LEX-PDPA-CONSENT` and `LEX-PDPA-RETENTION`, and the PDPA scanner reports transfers abroad as `ACT709-SEC129-TRANSFER`.
 
 ## [2.1.0] - 2026-12-21
 

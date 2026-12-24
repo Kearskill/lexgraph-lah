@@ -128,66 +128,85 @@ def is_consolidated_einvoice_prohibited(text: str) -> bool:
     return has_prohibition and not has_positive
 
 
-SLA_WORD_NUMBERS: dict[str, float] = {
-    "one hundred and twenty": 120.0,
-    "one hundred twenty": 120.0,
-    "hundred and twenty": 120.0,
-    "seratus dua puluh": 120.0,
-    "ninety six": 96.0,
-    "sembilan puluh enam": 96.0,
-    "ninety": 90.0,
-    "sembilan puluh": 90.0,
-    "seventy two": 72.0,
-    "tujuh puluh dua": 72.0,
-    "sixty": 60.0,
-    "enam puluh": 60.0,
-    "forty eight": 48.0,
-    "empat puluh lapan": 48.0,
-    "thirty six": 36.0,
-    "tiga puluh enam": 36.0,
-    "thirty": 30.0,
-    "tiga puluh": 30.0,
-    "twenty four": 24.0,
-    "dua puluh empat": 24.0,
-    "twenty": 20.0,
-    "dua puluh": 20.0,
-    "eighteen": 18.0,
-    "lapan belas": 18.0,
-    "fifteen": 15.0,
-    "lima belas": 15.0,
-    "fourteen": 14.0,
-    "empat belas": 14.0,
-    "twelve": 12.0,
-    "dua belas": 12.0,
-    "eleven": 11.0,
-    "sebelas": 11.0,
-    "ten": 10.0,
-    "sepuluh": 10.0,
-    "nine": 9.0,
-    "sembilan": 9.0,
-    "eight": 8.0,
-    "lapan": 8.0,
-    "seven": 7.0,
-    "tujuh": 7.0,
-    "six": 6.0,
-    "enam": 6.0,
-    "five": 5.0,
-    "lima": 5.0,
-    "four": 4.0,
-    "empat": 4.0,
-    "three": 3.0,
-    "tiga": 3.0,
-    "two": 2.0,
-    "dua": 2.0,
-    "one": 1.0,
-    "satu": 1.0,
-}
+_EN_ONES = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+_EN_TEENS = [
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+]
+_EN_TENS = [
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+]
+_BM_ONES = [
+    "satu",
+    "dua",
+    "tiga",
+    "empat",
+    "lima",
+    "enam",
+    "tujuh",
+    "lapan",
+    "sembilan",
+]
 
-# Longest-first regex alternation allowing spaces or hyphens between multi-word number tokens.
-SLA_WORD_NUM_REGEX_ALT: str = "|".join(
-    re.escape(k).replace(r"\ ", r"[-\s]+")
-    for k in sorted(SLA_WORD_NUMBERS.keys(), key=len, reverse=True)
-)
+
+def _spelled_numbers() -> dict[str, float]:
+    """Spells out 1 to 999 in English and Malay, with the usual ways to say hundreds."""
+    en = dict(enumerate([*_EN_ONES, *_EN_TEENS], 1))
+    bm = {**dict(enumerate(_BM_ONES, 1)), 10: "sepuluh", 11: "sebelas"}
+    for unit in range(2, 10):
+        bm[10 + unit] = f"{bm[unit]} belas"
+    for ten in range(2, 10):
+        en[ten * 10], bm[ten * 10] = _EN_TENS[ten - 2], f"{bm[ten]} puluh"
+        for unit in range(1, 10):
+            en[ten * 10 + unit] = f"{en[ten * 10]} {en[unit]}"
+            bm[ten * 10 + unit] = f"{bm[ten * 10]} {bm[unit]}"
+    out = {w: float(n) for words in (en, bm) for n, w in words.items()}
+    for hundred in range(1, 10):
+        heads = [f"{en[hundred]} hundred"]
+        heads += ["a hundred", "hundred"] if hundred == 1 else []
+        bm_head = "seratus" if hundred == 1 else f"{bm[hundred]} ratus"
+        out |= dict.fromkeys([*heads, bm_head], hundred * 100.0)
+        for rest in range(1, 100):
+            n = hundred * 100.0 + rest
+            out |= {f"{h} {en[rest]}": n for h in heads}
+            out |= {f"{h} and {en[rest]}": n for h in heads}
+            out[f"{bm_head} {bm[rest]}"] = n
+    return out
+
+
+SLA_WORD_NUMBERS: dict[str, float] = _spelled_numbers()
+
+
+def _spelled_number_pattern() -> str:
+    """Matches what `_spelled_numbers` spells, always taking the whole number."""
+    gap = r"[-\s]+"
+    en1, teen, tens, bm1 = map("|".join, (_EN_ONES, _EN_TEENS, _EN_TENS, _BM_ONES))
+    en99 = rf"(?:(?:{tens})(?:{gap}(?:{en1})\b)?|{teen}|{en1})"
+    bm99 = (
+        rf"(?:(?:{bm1}){gap}(?:puluh(?:{gap}(?:{bm1})\b)?|belas)|sepuluh|sebelas|{bm1})"
+    )
+    return (
+        rf"(?:(?:(?:a|{en1}){gap})?hundred(?:{gap}(?:and{gap})?{en99}\b)?|{en99}"
+        rf"|(?:seratus|(?:{bm1}){gap}ratus)(?:{gap}{bm99}\b)?|{bm99})"
+    )
+
+
+SLA_WORD_NUM_REGEX_ALT: str = _spelled_number_pattern()
 
 
 def parse_word_or_numeric_token(raw: str) -> float | None:
@@ -201,10 +220,37 @@ def parse_word_or_numeric_token(raw: str) -> float | None:
         return None
 
 
+_MALAY_WORDS_RE = re.compile(
+    r"\b(?:yang|dan|hendaklah|dalam|tempoh|tidak|kepada|bagi|akan|oleh|untuk|daripada|dengan"
+    r"|boleh|pihak|atau|ini|itu|adalah|mana-mana|wajib|perlu|tiada|jika|selepas|di|ke"
+    r"|klausa|seksyen|perjanjian|syarikat|pelanggan|pembekal|pemproses|pengawal|pengguna|pekerja|peribadi"
+    r"|maklumat|insiden|kebocoran|undang-undang|sebarang|setiap|semua|sahaja|serta|seperti|sebagai|telah"
+    r"|kami|anda|mereka)\b"
+)
+_ENGLISH_WORDS_RE = re.compile(
+    r"\b(?:the|and|shall|of|to|in|within|not|any|by|for|with|or|is|are|be|if|after|may|must"
+    r"|will|no|from|its|this|that)\b"
+)
+
+
+def is_malay(text: str) -> bool:
+    """True when a clause is written in Malay, even if it borrows English terms."""
+    low = text.lower()
+    return len(_MALAY_WORDS_RE.findall(low)) > len(_ENGLISH_WORDS_RE.findall(low))
+
+
+def in_language_of(clause_text: str, wording: str) -> str:
+    """Picks one language from wording given as "<English> | BM: <Malay>"."""
+    english, _, malay = wording.partition(" | BM: ")
+    return malay if malay and is_malay(clause_text) else english
+
+
 __all__ = [
     "SLA_WORD_NUMBERS",
     "SLA_WORD_NUM_REGEX_ALT",
     "canonicalize_legal_text",
+    "in_language_of",
     "is_consolidated_einvoice_prohibited",
+    "is_malay",
     "parse_word_or_numeric_token",
 ]

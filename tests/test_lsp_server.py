@@ -31,14 +31,17 @@ from lexgraph_lah.lsp import (
 from lexgraph_lah.lsp.actions import (
     _pos_in_range,
     _ranges_overlap,
+    build_code_actions,
     build_hover_response,
 )
+from lexgraph_lah.lsp.codelens import build_code_lenses
 from lexgraph_lah.lsp.protocol import (
     position_to_char_offset,
     utf8_col_to_utf16,
     utf16_col_to_utf8,
 )
 from lexgraph_lah.schemas.domain import TelemetrySummary
+from tests.clause_examples import ORDINARY
 
 
 def _frame(payload: dict[str, Any]) -> bytes:
@@ -209,6 +212,52 @@ def test_lsp_stdio_roundtrip_incremental_utf16_hover_quickfix_and_symbols() -> N
     sym_names = [s["name"] for s in syms]
     assert any("Clause 1" in n for n in sym_names)
     assert any('Term "Vendor"' == n for n in sym_names)
+
+
+def test_an_ordinary_contract_is_clean_in_the_editor() -> None:
+    text = "\n".join(f"Clause {i}: {c}" for i, c in enumerate(ORDINARY, 1))
+    diagnostics, _, exposure = analyze_document(
+        "u", text, as_of_date=date(2026, 3, 15), regimes=["ACT_709"]
+    )
+    assert diagnostics == []  # not even for having no liability cap
+    first, *clauses = build_code_lenses(
+        "u", text, diagnostics, exposure, notice_limit_hours=72.0
+    )
+    assert "Incident notice limit: 72h | Issues: 0" in first["command"]["title"]
+    assert {c["command"]["title"] for c in clauses} == {"lexgraph-lah: no issues found"}
+
+
+@pytest.mark.parametrize(
+    "clause, fixed",
+    [
+        (
+            "The Processor shall report a data breach to the Controller within fourteen (14) days, in writing.",
+            "The Processor shall report a data breach to the Controller within 24 hours, in writing.",
+        ),
+        (
+            "Pemproses hendaklah memaklumkan Pengawal tentang kebocoran data dalam tempoh 14 hari secara bertulis.",
+            "Pemproses hendaklah memaklumkan Pengawal tentang kebocoran data dalam tempoh 24 jam secara bertulis.",
+        ),
+    ],
+)
+def test_the_quick_fix_changes_only_the_period(clause: str, fixed: str) -> None:
+    diagnostics, *_ = analyze_document("u", clause, as_of_date=date(2026, 3, 15))
+    everywhere = {
+        "start": {"line": 0, "character": 0},
+        "end": {"line": 0, "character": len(clause)},
+    }
+    (action,) = build_code_actions("u", everywhere, diagnostics)
+    assert _apply_workspace_edit(clause, action["edit"]) == fixed
+
+
+def test_a_sector_limit_applies_only_where_the_contract_names_the_sector() -> None:
+    clause = "The Vendor shall notify the Client of any cyber incident within 24 hours"
+    assert analyze_document("u", f"{clause}.", as_of_date=date(2026, 3, 15))[0] == []
+    (finding,), *_ = analyze_document(
+        "u", f"{clause}, as BNM RMiT requires.", as_of_date=date(2026, 3, 15)
+    )
+    assert finding["code"] == "LEX-SLA-CASCADE"
+    assert "limit in force is 1 hour" in finding["message"]
 
 
 def test_lsp_utf16_emoji_offsets_latency_and_error_handling() -> None:

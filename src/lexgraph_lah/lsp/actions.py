@@ -7,6 +7,8 @@ from typing import Any
 from lexgraph_lah.exposure.models import QuantitativeExposureReport
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 
+_SHORT_FIX_CHARS = 20
+
 
 def _pos_in_range(pos: dict[str, int], rng: dict[str, dict[str, int]]) -> bool:
     ln = int(pos.get("line", 0))
@@ -34,10 +36,9 @@ def build_hover_response(
     exposure: QuantitativeExposureReport,
 ) -> dict[str, Any] | None:
     """Builds Markdown hover card with EN/BM statutory span, Act 388 s. 63 & MYR exposure."""
-    hits = [d for d in diagnostics if _pos_in_range(position, d["range"])]
-    if not hits and not text.strip():
+    if not text.strip():
         return None
-    target = hits[0] if hits else (diagnostics[0] if diagnostics else None)
+    target = next((d for d in diagnostics if _pos_in_range(position, d["range"])), None)
     stamp = exposure.stamp_duty_assessment
     lines = [
         f"### `lexgraph-lah` Symbolic Audit (`{exposure.as_of_date.isoformat()}` | `$0.00 USD`)",
@@ -51,7 +52,7 @@ def build_hover_response(
                 f"- **Diagnostic (`{target['code']}`):** {target['message']}",
                 f"- **Statutes / Spans:** `{', '.join(data.get('statute_ids') or ['Statutory Lattice'])}` (`{', '.join(data.get('span_ids') or ['SPAN-ACT-388-SEC-63-V1'])}`)",
                 f"- **Prevalence:** {data.get('prevalence_note', 'Act 388 s. 63: Authoritative BM text prevails.')}",
-                f"- **EN / BM Safe Harbor:** {data.get('replacement_en_bm', '')}",
+                f"- **Suggested wording (EN | BM):** {data.get('replacement_en_bm', '')}",
             ]
         )
     else:
@@ -67,30 +68,24 @@ def build_code_actions(
     range_obj: dict[str, Any],
     diagnostics: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Generates Quick-Fix `WorkspaceEdit` code actions replacing breaching spans cleanly."""
+    """Offers the edit that each finding in the range comes with, as a Quick-Fix."""
     actions: list[dict[str, Any]] = []
     for diag in diagnostics:
-        if not _ranges_overlap(range_obj, diag["range"]):
+        fix = diag.get("data", {}).get("fix")
+        if not fix or not _ranges_overlap(range_obj, diag["range"]):
             continue
-        rep_txt = str(diag.get("data", {}).get("replacement_en_bm") or "").strip()
-        if not rep_txt:
-            continue
+        what = (
+            f'change to "{fix["newText"]}"'
+            if len(fix["newText"]) <= _SHORT_FIX_CHARS
+            else "use compliant wording"
+        )
         actions.append(
             {
-                "title": f"LexGraph Quick-Fix ({diag['code']}): Replace with Bilingual Safe Harbor",
+                "title": f"LexGraph: {what} ({diag['code']})",
                 "kind": "quickfix",
                 "diagnostics": [diag],
                 "isPreferred": True,
-                "edit": {
-                    "changes": {
-                        uri: [
-                            {
-                                "range": diag["range"],
-                                "newText": rep_txt,
-                            }
-                        ]
-                    }
-                },
+                "edit": {"changes": {uri: [fix]}},
             }
         )
     return actions

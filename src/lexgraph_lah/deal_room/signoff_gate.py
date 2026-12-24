@@ -104,7 +104,7 @@ class SignOffMatrixResolver:
             cb = " ".join(cf.statutory_node_ids + [cf.description]).upper()
             if "709" in cb or "PDPA" in cb or "DEFINED_TERM" in cf.conflict_type:
                 _add("DPO_ACT_709", cf.description, cf.statutory_node_ids)
-            if "BNM" in cb or "RMIT" in cb:
+            if re.search(r"\b(?:BNM|RMIT)\b", cb):
                 _add("BNM_RMIT_RISK", cf.description, cf.statutory_node_ids)
         for m in concession_margins:
             if m.status == "BREACHED_FLOOR":

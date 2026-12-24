@@ -9,24 +9,31 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 from xml.etree import ElementTree as ET
 
+from lexgraph_lah.compliance.clause_checks import clause_issues
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.core.rules import (
     compute_envelope_state_hash,
-    parse_dsl_rows,
+    has_any,
     record_zero_token_attestation,
     span_ids_for,
 )
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
-from lexgraph_lah.ingestion.contract_ast import (
-    build_contract_ast,
-    extract_numeric_sla_from_text,
+from lexgraph_lah.ingestion.clause_facts import (
+    clause_metrics,
+    mentions_personal_data,
+    overrides_and_weakens,
 )
-from lexgraph_lah.ingestion.text_canonicalizer import canonicalize_legal_text
+from lexgraph_lah.ingestion.contract_ast import build_contract_ast
+from lexgraph_lah.ingestion.deadlines import extract_numeric_sla_from_text
+from lexgraph_lah.ingestion.text_canonicalizer import (
+    canonicalize_legal_text,
+    in_language_of,
+)
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     ReversiblePIIVault,
@@ -63,10 +70,7 @@ _SEV_RANK = {
     _d.RiskSeverity.HIGH: 3,
     _d.RiskSeverity.CRITICAL: 4,
 }
-_INC_RAW = "breach incident notify notification notice report reporting sla kebocoran insiden notis pemberitahuan"
-_INCIDENT_KWS = tuple(_INC_RAW.split())
 _COMMENT_EXEMPT_KWS = (
-    "does not apply",
     "exempt from pdpa",
     "exempt from act 709",
     "exempt from act 854",
@@ -79,16 +83,9 @@ _COMMENT_EXEMPT_KWS = (
     "need not notify",
     "tidak perlu melaporkan",
     "kecualikan liabiliti berkanun",
+    "mengecualikan liabiliti berkanun",
     "tolak hak audit",
-)
-_SHADOW_OVERRIDE_RAW = (
-    "limit cap waive exclude sole discretion had liabiliti pengecualian mengatasi"
-)
-_SHADOW_OVERRIDE_KWS = (
-    *_SHADOW_OVERRIDE_RAW.split(),
-    "no liability",
-    "zero liability",
-    "maximum aggregate",
+    "menolak hak audit",
 )
 _ACCEPT_RAW = "bnm nacsa dpo audit encrypt myinvois stamp"
 _ACCEPT_KWS = (
@@ -100,21 +97,27 @@ _ACCEPT_KWS = (
     "1 hour",
     "72 hours",
 )
-_KEYWORD_BREACH_DSL = """
-zero statutory liability;bear no statutory liability;waives all statutory;capped at rm 1;excludes statutory liability;tiada liabiliti berkanun;mengecualikan liabiliti berkanun|processor_direct_liability (liability waiver/cap)|processor_direct_liability|PDPA-2010-SEC-9-V2|assume full direct statutory obligations without liability caps
-waives all rights to inspect;waives regulatory audit;no audit;prohibits regulatory audit;menolak hak audit|regulator_audit_access (audit right removed)|regulator_audit_access||preserve unrestricted regulator (BNM/NACSA/JPDP) audit rights
-no dpo;without a dpo;not appoint a dpo;waive dpo|mandatory_dpo_appointment (s. 12A)||PDPA-2010-SEC-12A-V1|appoint and register a Data Protection Officer (DPO)
-need not notify affected data subjects;no notice to affected data subjects;waives data subject breach notification|data_subject_breach_notice_max_days (7d)||PDPD-DBN-2025-02|notify affected data subjects within 7 days
-"""
-_KEYWORD_BREACH_RULES = tuple(
-    (tuple(kws.split(";")), lbl, bk or None, fb, red)
-    for kws, lbl, bk, fb, red in parse_dsl_rows(_KEYWORD_BREACH_DSL, 5)
+# How a counterparty delta names each kind of problem.
+_ISSUE_LABELS = {
+    "incident_notice_refused": "incident_notice_max_hours (no notice given)",
+    "processor_direct_liability": "processor_direct_liability (liability waiver/cap)",
+    "regulator_audit_access": "regulator_audit_access (audit right removed)",
+    "dpo_refused": "mandatory_dpo_appointment (s. 12A)",
+    "subject_notice_refused": "data_subject_breach_notice_max_days (no notice given)",
+    "personal_data_unencrypted": "personal_data_unencrypted (s. 9)",
+    "personal_data_disclosed_without_consent": "personal_data_disclosed_without_consent (ss. 6 and 8)",
+    "personal_data_kept_indefinitely": "personal_data_kept_indefinitely (s. 10)",
+    "personal_data_sent_abroad_unprotected": "personal_data_sent_abroad_unprotected (s. 129)",
+}
+_DEADLINES = (
+    ("incident_notice_max_hours", "incident_notice_max_hours", "h"),
+    ("full_report_max_days", "full_report_max_days", "d"),
+    ("subject_notice_max_days", "data_subject_breach_notice_max_days", "d"),
 )
 _CLAUSE_HINT_RE = re.compile(
     r"\b(?:SEC-|Clause\s+|Section\s+|Klausa\s+|Seksyen\s+)(\d+[A-Za-z]?(?:\.\d+[A-Za-z]?)*)\b",
     re.IGNORECASE,
 )
-_NOTWITHSTANDING_RE = re.compile(r"\b(?:notwithstanding|walau\s+apa\s+pun)\b")
 _RM300_RE = re.compile(r"\brm\s*300\b")
 _WS2_RE = re.compile(r"\s{2,}")
 
@@ -375,25 +378,48 @@ def _parse_docx_revisions(
     return paras, coms, replies
 
 
+def _bound(envelope: _d.CompositeDeonticEnvelope, metric: str) -> float | None:
+    bound = envelope.resolved_bounds.get(metric)
+    return float(bound.strictest_value) if bound else None
+
+
 def _detect_comment_conflict(
-    *, comment_text: str, envelope: _d.CompositeDeonticEnvelope, as_of_date: date
+    *,
+    comment_text: str,
+    envelope: _d.CompositeDeonticEnvelope,
+    as_of_date: date,
+    clause_text: str = "",
 ) -> str | None:
+    """Says what is wrong with a counterparty comment on `clause_text`, if anything."""
     low = canonicalize_legal_text(comment_text).lower()
-    if any(kw in low for kw in _COMMENT_EXEMPT_KWS):
+    if has_any(low, _COMMENT_EXEMPT_KWS) or (
+        "does not apply" in low and mentions_personal_data(low)
+    ):
         return "Counterparty comment proposes non-compliant exclusion or statutory exemption conflicting with active Malaysian regulatory bounds."
-    ch, cd = extract_numeric_sla_from_text(comment_text)
-    if (
-        ch is not None
-        and (bh := envelope.resolved_bounds.get("incident_notice_max_hours"))
-        and ch > (lim := float(bh.strictest_value))
+    said = clause_metrics(comment_text)
+    on_deadline = clause_metrics(clause_text).keys() & {m for m, _, _ in _DEADLINES}
+    if on_deadline and not said:
+        # "Make it 30 days" on a breach-notice clause is about that notice.
+        hours, days = extract_numeric_sla_from_text(comment_text)
+        said = {
+            m: v
+            for m, v in (
+                ("incident_notice_max_hours", hours),
+                ("full_report_max_days", days),
+            )
+            if v is not None
+        }
+    for metric, noun, unit in (
+        ("incident_notice_max_hours", "incident notice", "h"),
+        ("full_report_max_days", "report window", "d"),
     ):
-        return f"Counterparty comment proposes {ch:g}h incident notice, violating strictest envelope <= {lim:g}h ({bh.dominating_regime} {bh.dominating_citation})."
-    if (
-        cd is not None
-        and (bd := envelope.resolved_bounds.get("full_report_max_days"))
-        and cd > (lim_d := float(bd.strictest_value))
-    ):
-        return f"Counterparty comment proposes {cd:g}d report window, violating <= {lim_d:g}d ({bd.dominating_citation})."
+        bound, value = envelope.resolved_bounds.get(metric), said.get(metric)
+        if (
+            bound
+            and isinstance(value, float)
+            and value > (limit := float(bound.strictest_value))
+        ):
+            return f"Counterparty comment proposes {value:g}{unit} {noun}, violating strictest envelope <= {limit:g}{unit} ({bound.dominating_regime} {bound.dominating_citation})."
     if (
         "ACT_53" in envelope.regimes_evaluated
         and as_of_date >= date(2026, 1, 1)
@@ -422,10 +448,23 @@ def _detect_comment_conflict(
         "ACT_378" in envelope.regimes_evaluated
         and as_of_date >= date(2026, 1, 1)
         and _RM300_RE.search(low)
-        and any(kw in low for kw in ("stamp", "exempt", "setem", "employment"))
+        and has_any(low, ("stamp", "exempt", "setem", "disetemkan", "employment"))
     ):
         return "Counterparty comment cites legacy RM 300 employment stamp duty exemption; effective 2026-01-01 threshold is RM 3,000/month under Stamp Act 1949 [Act 378]."
     return None
+
+
+class _TextFindings(NamedTuple):
+    """What is wrong with one version of a clause."""
+
+    labels: list[str]
+    node_ids: list[str]
+    span_ids: list[str]
+    counter_text: str
+    severity: _d.RiskSeverity
+
+
+_NOTHING_WRONG = _TextFindings([], [], [], "", _d.RiskSeverity.LOW)
 
 
 def _evaluate_text_deontic_breaches(
@@ -437,72 +476,76 @@ def _evaluate_text_deontic_breaches(
     as_of_date: date,
     store: TemporalGraphStore,
     context_hint: str = "",
-) -> tuple[list[str], list[str], list[str], str]:
-    canon = canonicalize_legal_text(text)
-    low = f"{canon} {canonicalize_legal_text(context_hint)}".lower()
-    br, vn, sug = list[str](), list[str](), list[str]()
-    nh, rd = extract_numeric_sla_from_text(canon)
-    if (
-        nh is not None
-        and (bh := envelope.resolved_bounds.get("incident_notice_max_hours"))
-        and any(k in low for k in _INCIDENT_KWS)
-        and nh > (lh := float(bh.strictest_value))
-    ):
-        br.append(f"incident_notice_max_hours ({nh:g}h > <= {lh:g}h)")
-        vn.append(bh.dominating_node_id)
-        sug.append(
-            f"notify Client and relevant regulators of any personal data or cyber incident within {int(lh) if lh.is_integer() else lh:g} hours"
+) -> _TextFindings:
+    labels, node_ids, counter = list[str](), list[str](), list[str]()
+    severities = [_d.RiskSeverity.LOW]
+
+    def _add(
+        label: str, nodes: list[str], sentence: str, severity: _d.RiskSeverity
+    ) -> None:
+        labels.append(label)
+        node_ids.extend(nodes)
+        counter.append(sentence)
+        severities.append(severity)
+
+    # In a table the other cells of the row say what this cell is about.
+    metrics = clause_metrics(f"{context_hint}: {text}" if context_hint else text)
+    for issue in clause_issues(metrics, envelope, as_of_date, store):
+        label = _ISSUE_LABELS.get(issue.metric)
+        for metric, bound_key, unit in _DEADLINES:
+            if issue.metric == metric:
+                limit = _bound(envelope, bound_key)
+                label = f"{bound_key} ({metrics[metric]:g}{unit}" + (
+                    f" > <= {limit:g}{unit})" if limit else ", no statutory limit yet)"
+                )
+        _add(
+            label or issue.metric,
+            issue.node_ids,
+            issue.redline_for(text),
+            issue.severity,
         )
-    if (
-        rd is not None
-        and (bd := envelope.resolved_bounds.get("full_report_max_days"))
-        and rd > (ld := float(bd.strictest_value))
-    ):
-        br.append(f"full_report_max_days ({rd:g}d > <= {ld:g}d)")
-        vn.append(bd.dominating_node_id)
-        sug.append(f"deliver full post-incident report within {int(ld)} days")
-    for kws, lbl, bk, fb, red in _KEYWORD_BREACH_RULES:
-        bound = envelope.resolved_bounds.get(bk) if bk else None
-        nids = [c.node_id for c in bound.provenance_chain] if bound else [fb]
-        # A rule applies only if a provision behind it is in force and in scope.
-        nids = [n for n in nids if n in envelope.active_node_ids]
-        if nids and any(kw in low for kw in kws):
-            vn.extend(nids)
-            br.append(lbl)
-            sug.append(red)
-    dom_nids = (
+
+    duty = (
         [envelope.resolved_bounds["incident_notice_max_hours"].dominating_node_id]
         if "incident_notice_max_hours" in envelope.resolved_bounds
         else store.in_force(["PDPA-2010-SEC-9-V2"], as_of_date)
     )
-    if _NOTWITHSTANDING_RE.search(low) and any(
-        kw in low for kw in _SHADOW_OVERRIDE_KWS
-    ):
-        br.append(
-            "shadow_override_trap ('Notwithstanding' carve-out overriding compliance duties)"
-        )
-        vn.extend(dom_nids)
-        sug.append(
-            "expressly preserve mandatory statutory compliance duties notwithstanding any limitation or cap"
+    keep_duties = in_language_of(
+        text,
+        "Nothing in this clause limits or overrides the parties' statutory duties, including incident notification, data security and regulator audit access."
+        " | BM: Tiada apa-apa dalam klausa ini mengehadkan atau mengatasi kewajipan berkanun pihak-pihak, termasuk pemberitahuan insiden, keselamatan data dan akses audit pengawal selia.",
+    )
+    if overrides_and_weakens(text):
+        _add(
+            "shadow_override_trap ('Notwithstanding' carve-out overriding compliance duties)",
+            duty,
+            keep_duties,
+            _d.RiskSeverity.CRITICAL,
         )
     for st in ast_graph.shadow_override_traps:
         if st.overriding_clause_id == clause_id or (
             st.overriding_quote and st.overriding_quote in text
         ):
-            br.append(
-                f"shadow_override_trap ({st.trigger_phrase} -> {st.target_clause_id})"
-            )
-            vn.extend(dom_nids)
-            sug.append(
-                "remove overriding 'Notwithstanding' carve-out over statutory compliance clauses"
+            _add(
+                f"shadow_override_trap ({st.trigger_phrase} -> {st.target_clause_id})",
+                duty,
+                keep_duties,
+                _d.RiskSeverity.CRITICAL,
             )
     for nt in ast_graph.narrow_definition_traps:
         if nt.definition_clause_id == clause_id or (
             nt.contract_definition and nt.contract_definition in text
         ):
-            br.append(f"narrow_definition_trap ('{nt.term_name}')")
-            vn.extend(store.in_force(["PDPA-2010-SEC-12B-V1"], as_of_date))
-            sug.append(f"align '{nt.term_name}' definition with statutory scope")
+            _add(
+                f"narrow_definition_trap ('{nt.term_name}')",
+                store.in_force(["PDPA-2010-SEC-12B-V1"], as_of_date),
+                in_language_of(
+                    text,
+                    f'"{nt.term_name}" has the full meaning that Malaysian law gives it.'
+                    f' | BM: "{nt.term_name}" membawa maksud sepenuhnya seperti yang ditetapkan oleh undang-undang Malaysia.',
+                ),
+                _d.RiskSeverity.HIGH,
+            )
     for ff in evaluate_fiscal_aige_clauses(
         ast_graph=ast_graph,
         envelope=envelope,
@@ -510,15 +553,20 @@ def _evaluate_text_deontic_breaches(
         store=store,
         active_statute_ids=set(envelope.active_node_ids),
     ):
-        br.append(ff.category)
-        vn.extend(ff.violated_statute_ids)
-        sug.append(ff.recommended_redline)
-    dn = list(dict.fromkeys(n for n in vn if n))
-    return (
-        list(dict.fromkeys(br)),
-        dn,
-        span_ids_for(store, dn),
-        "; ".join(dict.fromkeys(sug)) if sug else "",
+        serious = "crypto" in ff.category.lower() or "liability" in ff.category.lower()
+        _add(
+            ff.category,
+            ff.violated_statute_ids,
+            in_language_of(text, ff.recommended_redline),
+            _d.RiskSeverity.CRITICAL if serious else _d.RiskSeverity.HIGH,
+        )
+    nodes = list(dict.fromkeys(n for n in node_ids if n))
+    return _TextFindings(
+        list(dict.fromkeys(labels)),
+        nodes,
+        span_ids_for(store, nodes),
+        " ".join(dict.fromkeys(counter)),
+        max(severities, key=lambda s: _SEV_RANK[s]),
     )
 
 
@@ -682,11 +730,14 @@ def analyze_counterparty_docx_redlines(
         )
 
         def _eval_com(
-            ca: _d.CommentAnnotation,
+            ca: _d.CommentAnnotation, clause_text: str = ""
         ) -> tuple[_d.CommentAnnotation, str | None]:
             ct = vault.scrub(ca.text)[0]
             rsn = _detect_comment_conflict(
-                comment_text=ct, envelope=env, as_of_date=eff_d
+                comment_text=ct,
+                envelope=env,
+                as_of_date=eff_d,
+                clause_text=clause_text,
             )
             return ca.model_copy(
                 update={
@@ -715,11 +766,11 @@ def analyze_counterparty_docx_redlines(
                         if it.comment_id not in seen_c:
                             seen_c.add(it.comment_id)
                             attached.add(it.comment_id)
-                            ao, rsn = _eval_com(it)
+                            ao, rsn = _eval_com(it, f"{bs}\n{ps}")
                             ev_coms.append(ao)
                             if rsn:
                                 c_confs.append(rsn)
-            b_br = (
+            before = (
                 _evaluate_text_deontic_breaches(
                     clause_id=p.clause_hint,
                     text=bs,
@@ -732,11 +783,11 @@ def analyze_counterparty_docx_redlines(
                     as_of_date=eff_d,
                     store=gs,
                     context_hint=p.context_hint,
-                )[0]
+                )
                 if bs
-                else []
+                else _NOTHING_WRONG
             )
-            p_br, p_st, p_sp, p_red = (
+            after = (
                 _evaluate_text_deontic_breaches(
                     clause_id=p.clause_hint,
                     text=ps,
@@ -751,21 +802,9 @@ def analyze_counterparty_docx_redlines(
                     context_hint=p.context_hint,
                 )
                 if ps
-                else ([], [], [], "")
+                else _NOTHING_WRONG
             )
-            bh, bd = extract_numeric_sla_from_text(bs)
-            ph, pd_ = extract_numeric_sla_from_text(ps)
-            sla_wk = any(
-                bv is not None
-                and pv is not None
-                and pv > bv
-                and (bnd := env.resolved_bounds.get(mk)) is not None
-                and pv > float(bnd.strictest_value)
-                for bv, pv, mk in (
-                    (bh, ph, "incident_notice_max_hours"),
-                    (bd, pd_, "full_report_max_days"),
-                )
-            )
+            b_br, p_br, severity = before.labels, after.labels, after.severity
             for st in p_ast.shadow_override_traps:
                 if (
                     st.overriding_clause_id == p.clause_hint
@@ -775,26 +814,15 @@ def analyze_counterparty_docx_redlines(
                     := f"shadow_override_trap ({st.trigger_phrase} -> {st.target_clause_id})"
                 ) not in p_br:
                     p_br.append(msg)
+                    severity = _d.RiskSeverity.CRITICAL
             mut = bs.strip() != ps.strip()
             cls: _d.RedlineClassification
-            if (
-                (set(p_br) - set(b_br))
-                or (sla_wk and p_br)
-                or (p_br and mut and len(p_br) >= len(b_br))
-            ):
+            if (set(p_br) - set(b_br)) or (p_br and mut and len(p_br) >= len(b_br)):
                 cls = "DEONTIC_REGRESSION"
-                sev = (
-                    _d.RiskSeverity.CRITICAL
-                    if any(
-                        k in br.lower()
-                        for br in p_br
-                        for k in ("liability", "shadow_override", "crypto")
-                    )
-                    else _d.RiskSeverity.HIGH
-                )
+                sev = severity
                 rat, cred = (
                     f"Counterparty revision in {p.clause_hint} introduces/retains statutory regression(s): {'; '.join(p_br)}.",
-                    p_red
+                    after.counter_text
                     or bs
                     or "Restore baseline compliance clause satisfying strictest Malaysian statutory envelope.",
                 )
@@ -805,11 +833,7 @@ def analyze_counterparty_docx_redlines(
                     " | ".join(c_confs),
                     f"Reject counterparty comment position and confirm adherence to active Malaysian statutory bounds as of {eff_d.isoformat()}.",
                 )
-            elif (
-                mut
-                and not p_br
-                and (b_br or any(kw in ps.lower() for kw in _ACCEPT_KWS))
-            ):
+            elif mut and not p_br and (b_br or has_any(ps.lower(), _ACCEPT_KWS)):
                 cls, sev, rat, cred = (
                     "COMPLIANT_ACCEPT",
                     _d.RiskSeverity.LOW,
@@ -833,8 +857,8 @@ def analyze_counterparty_docx_redlines(
                     revisions=revs_s,
                     comments=ev_coms,
                     breached_bounds=p_br,
-                    violated_statute_ids=p_st,
-                    source_span_ids=p_sp,
+                    violated_statute_ids=after.node_ids,
+                    source_span_ids=after.span_ids,
                     rationale=rat,
                     recommended_counter_redline=cred,
                 )

@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from lexgraph_lah.exposure.models import QuantitativeExposureReport
+from lexgraph_lah.ingestion.clause_split import split_clauses
 from lexgraph_lah.lsp.protocol import char_span_to_lsp_range
 from lexgraph_lah.schemas.domain import TerritorialScope
-
-_CLAUSE_RE = re.compile(
-    r"^(?:(?:Clause|Section|Klausa|Seksyen)\s+\d+(?:\.\d+)*|Schedule\s+[A-Za-z0-9]+|Jadual\s+[A-Za-z0-9]+)[^\n]*",
-    re.MULTILINE | re.IGNORECASE,
-)
 
 
 def parse_lsp_scope(raw: Any) -> TerritorialScope:
@@ -28,48 +23,40 @@ def build_code_lenses(
     text: str,
     diagnostics: list[dict[str, Any]],
     exposure: QuantitativeExposureReport,
+    *,
+    notice_limit_hours: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Builds document-top and per-clause summary CodeLens items ($0.00 USD)."""
+    """Builds a summary for the whole document and one for each clause ($0.00 USD).
+
+    `notice_limit_hours` is the strictest legal limit for reporting an incident.
+    """
     _ = uri
     stamp = exposure.stamp_duty_assessment
-    breaches = sum(1 for d in diagnostics if int(d.get("severity", 4)) <= 2)
-    strictest = (
-        "45m"
-        if any("BNM" in r.regime_code for r in exposure.regime_penalties)
-        else (
-            "6h"
-            if any(r.regime_code == "ACT_854" for r in exposure.regime_penalties)
-            else "72h"
-        )
-    )
+    limit = f"{notice_limit_hours:g}h" if notice_limit_hours else "none in force"
+    issues = sum(1 for d in diagnostics if int(d.get("severity", 4)) <= 2)
     top_title = (
-        f"Act 378 Stamp Duty: RM {stamp.total_payable_myr} | "
+        f"Act 378 Stamp Duty: RM {stamp.total_payable_myr} on RM {stamp.principal_value_myr} | "
         f"Statutory Ceiling: RM {exposure.statutory_fine_ceiling_myr} | "
-        f"Strictest SLA: {strictest} | Breaches: {breaches}"
+        f"Incident notice limit: {limit} | Issues: {issues}"
     )
+    top = {"line": 0, "character": 0}
     lenses: list[dict[str, Any]] = [
         {
-            "range": {
-                "start": {"line": 0, "character": 0},
-                "end": {"line": 0, "character": 0},
-            },
+            "range": {"start": top, "end": top},
             "command": {"title": top_title, "command": ""},
         }
     ]
-    for m in _CLAUSE_RE.finditer(text):
-        rng = char_span_to_lsp_range(text, m.start(), m.end())
-        ln = int(rng["start"]["line"])
-        if ln == 0:
-            continue
-        local = [
-            d
-            for d in diagnostics
-            if int(d["range"]["start"]["line"]) <= ln <= int(d["range"]["end"]["line"])
-        ]
-        label = (
-            f"lexgraph-lah: {len(local)} finding(s)"
-            if local
-            else "lexgraph-lah: compliant"
+    for clause in split_clauses(text):
+        rng = char_span_to_lsp_range(text, clause.start, clause.end)
+        first, last = rng["start"]["line"], rng["end"]["line"]
+        found = sum(
+            1 for d in diagnostics if first <= int(d["range"]["start"]["line"]) <= last
         )
-        lenses.append({"range": rng, "command": {"title": label, "command": ""}})
+        title = f"{found} finding(s)" if found else "no issues found"
+        lenses.append(
+            {
+                "range": {"start": rng["start"], "end": rng["start"]},
+                "command": {"title": f"lexgraph-lah: {title}", "command": ""},
+            }
+        )
     return lenses

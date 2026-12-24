@@ -2,8 +2,9 @@ import asyncio
 import json
 import re
 import uuid
+import weakref
 from datetime import date
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal
 
 import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -11,6 +12,11 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.graph import END, StateGraph
 from pydantic import ValidationError
 
+from lexgraph_lah.compliance.clause_checks import (
+    clause_issues,
+    notice_target,
+    phrase_to_review,
+)
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
@@ -24,6 +30,7 @@ from lexgraph_lah.graph.temporal_store import (
     get_default_temporal_store,
 )
 from lexgraph_lah.hitl.precedent_playbook import default_precedent_playbook_store
+from lexgraph_lah.ingestion.clause_facts import read_clause
 from lexgraph_lah.ingestion.contract_ast import (
     build_contract_ast,
     extract_numeric_sla_from_text,
@@ -98,42 +105,6 @@ _FISCAL_RAW = (
     "Financial Services Act 2013|Consumer Protection Act 1999"
 )
 _FISCAL_CAT_PFX = tuple(_FISCAL_RAW.split("|"))
-_DS_NOTICE_RE = re.compile(
-    r"(?:data\s+subject|affected\s+individuals?|subjek\s+data)[^.;\n]{0,80}?(?:[89]|\d{2,})\s*(?:days?|hari)"
-)
-_RISKY_KWS = (
-    "unlimited",
-    "waive",
-    "sole discretion",
-    "without notice",
-    "exclude",
-    "without consent",
-)
-_PERSONAL_DATA_KWS = ("personal data", "data peribadi")
-_TRANSFER_ABROAD_KWS = (
-    "cross-border",
-    "offshore",
-    "overseas",
-    "outside malaysia",
-    "outside of malaysia",
-    "rentas sempadan",
-    "luar negara",
-    "luar malaysia",
-)
-_TRANSFER_SAFEGUARD_KWS = (
-    "consent",
-    "adequa",
-    "safeguard",
-    "binding corporate",
-    "contractual clauses",
-    "section 129",
-    "s. 129",
-    "shall not",
-    "persetujuan",
-    "perlindungan setara",
-    "seksyen 129",
-    "tidak boleh",
-)
 _NEUT_KWS = (
     "notwithstanding",
     "supersedes",
@@ -157,209 +128,6 @@ _TRANSIENT_TOKS = (
     "service unavailable",
     "timeout",
 )
-
-
-class _NoticeTarget(NamedTuple):
-    """The incident-notice terms to recommend, and the law behind them."""
-
-    hours: float
-    report_days: float | None
-    node_id: str
-    limit_hours: float | None  # None when no statutory limit is in force
-
-
-class _Issue(NamedTuple):
-    """One problem in a clause, worded for practitioners and laypeople in EN and BM."""
-
-    category: str
-    severity: _d.RiskSeverity
-    node_ids: list[str]
-    texts: tuple[str, str, str, str]
-    redline: str
-
-
-def _resolve_notice_sla_target(
-    envelope: _d.CompositeDeonticEnvelope | None, active_ids: set[str]
-) -> _NoticeTarget:
-    hours, report_days, limit = 24.0, None, None
-    node_id = (
-        "PDPA-2010-SEC-9-V2"
-        if "PDPA-2010-SEC-9-V2" in active_ids
-        else "PDPA-2010-SEC-9-V1"
-    )
-    if envelope and (b := envelope.resolved_bounds.get("incident_notice_max_hours")):
-        node_id, limit = b.dominating_node_id, float(b.strictest_value)
-        hours = 1.0 if limit <= 1.0 else (4.0 if limit <= 6.0 else min(24.0, limit))
-    if envelope and (rb := envelope.resolved_bounds.get("full_report_max_days")):
-        report_days = float(rb.strictest_value)
-    return _NoticeTarget(hours, report_days, node_id, limit)
-
-
-def _clause_issues(
-    clause: _d.ContractClauseNode,
-    bounds: dict[str, _d.ResolvedMetricBound],
-    active_ids: set[str],
-    notice: _NoticeTarget,
-    trap: _d.ShadowOverrideTrap | None,
-    as_of_date: date,
-) -> list[_Issue]:
-    """Finds what a clause says that conflicts with the law in force on `as_of_date`."""
-    issues: list[_Issue] = []
-    metrics, low = clause.extracted_metrics, clause.text.lower()
-
-    def in_force(*node_ids: str) -> list[str]:
-        found = _DEFAULT_TEMPORAL_STORE.in_force(node_ids, as_of_date)
-        return [n for n in found if n in active_ids]
-
-    def sources(metric: str) -> list[str]:
-        """Active provisions that set the bound on `metric`."""
-        return in_force(*(c.node_id for c in bounds[metric].provenance_chain))
-
-    pdpa = in_force("PDPA-2010-SEC-9-V2")
-
-    if metrics.get("processor_direct_liability") is not None:
-        if "processor_direct_liability" in bounds:
-            nodes = sources("processor_direct_liability")
-            fine = "PDPA-2010-SEC-9-V2" in nodes
-            issues.append(
-                _Issue(
-                    "Statutory Liability Exclusion",
-                    _d.RiskSeverity.CRITICAL,
-                    nodes,
-                    (
-                        f"Directly contravenes {', '.join(nodes)}: data processors bear these security duties themselves{', with penalties up to RM 1,000,000 under Act 709' if fine else ''}.",
-                        "A vendor cannot avoid legal responsibility if your personal data is leaked.",
-                        f"Bercanggah secara langsung dengan {', '.join(nodes)}: pemproses data sendiri menanggung kewajipan keselamatan ini{', dengan penalti sehingga RM 1,000,000 di bawah Akta 709' if fine else ''}.",
-                        "Vendor tidak boleh melepaskan tanggungjawab undang-undang jika data peribadi anda bocor.",
-                    ),
-                    "The Data Processor shall comply with all direct statutory obligations under Section 9 of the Personal Data Protection Act 2010 (as amended) and no contractual liability cap shall limit statutory duties.",
-                )
-            )
-        elif pdpa:
-            issues.append(
-                _Issue(
-                    "Statutory Liability Exclusion",
-                    _d.RiskSeverity.MEDIUM,
-                    pdpa,
-                    (
-                        f"Undermines the security guarantees that {pdpa[0]} requires a data user to obtain from its processor. Data processors were not yet directly liable on this date.",
-                        "The company that collected your data stays legally responsible for it, even if its vendor leaks it.",
-                        f"Melemahkan jaminan keselamatan yang perlu diperoleh pengguna data daripada pemprosesnya di bawah {pdpa[0]}. Pemproses data belum bertanggungan secara langsung pada tarikh ini.",
-                        "Syarikat yang mengumpul data anda kekal bertanggungjawab di sisi undang-undang walaupun vendornya yang membocorkannya.",
-                    ),
-                    "The Data Processor shall provide the security guarantees required by Section 9 of the Personal Data Protection Act 2010 and no contractual liability cap shall limit statutory duties.",
-                )
-            )
-
-    hours, limit = metrics.get("incident_notice_max_hours"), notice.limit_hours
-    if isinstance(hours, float) and hours > (limit or 72.0):
-        nodes = sources("incident_notice_max_hours") if limit else pdpa
-        report = (
-            f" and deliver a comprehensive report within {notice.report_days:g} days"
-            if notice.report_days
-            else ""
-        )
-        if nodes:
-            issues.append(
-                _Issue(
-                    "Data Breach Notification",
-                    _d.RiskSeverity.HIGH if limit else _d.RiskSeverity.MEDIUM,
-                    nodes,
-                    (
-                        f"Allows {hours:g} hours, but the strictest statutory notification limit in force is {limit:g} hours ({notice.node_id}). A {notice.hours:g}-hour contractual limit is recommended.",
-                        f"The law sets a {limit:g}-hour limit for reporting data leaks, so the vendor must raise the alarm within {notice.hours:g} hours, not {hours:g} hours later.",
-                        f"Membenarkan {hours:g} jam, tetapi had pemberitahuan berkanun paling ketat yang berkuat kuasa ialah {limit:g} jam ({notice.node_id}). Had kontrak {notice.hours:g} jam disyorkan.",
-                        f"Undang-undang menetapkan had {limit:g} jam untuk melaporkan kebocoran data, jadi vendor mesti memaklumkannya dalam tempoh {notice.hours:g} jam, bukan {hours:g} jam.",
-                    )
-                    if limit
-                    else (
-                        f"No statutory breach-notification deadline was in force on this date, but a {hours:g}-hour delay weakens the practical security steps required by {nodes[0]}.",
-                        "No law set a deadline for data leak alerts on this date, but a long delay leaves your personal data at risk.",
-                        f"Tiada had masa pemberitahuan berkanun berkuat kuasa pada tarikh ini, tetapi kelewatan {hours:g} jam melemahkan langkah keselamatan praktikal yang dikehendaki oleh {nodes[0]}.",
-                        "Tiada undang-undang menetapkan had masa notis kebocoran data pada tarikh ini, tetapi kelewatan mendedahkan data peribadi anda kepada risiko.",
-                    ),
-                    f"Notification of a personal data or cyber security incident shall be provided within {notice.hours:g} hours{report}{' to satisfy all statutory deadlines' if limit else ''}, notwithstanding any conflicting limitation clause.",
-                )
-            )
-
-    days, max_days = metrics.get("full_report_max_days"), notice.report_days
-    if isinstance(days, float) and max_days and days > max_days:
-        issues.append(
-            _Issue(
-                "Incident Full Report Deadline",
-                _d.RiskSeverity.HIGH,
-                sources("full_report_max_days"),
-                (
-                    f"Allows {days:g} days for the full incident report, but the statutory limit is {max_days:g} days.",
-                    f"The full report on an incident could arrive after the legal {max_days:g}-day limit.",
-                    f"Membenarkan {days:g} hari untuk laporan penuh insiden, tetapi had berkanun ialah {max_days:g} hari.",
-                    f"Laporan penuh insiden mungkin melepasi had undang-undang {max_days:g} hari.",
-                ),
-                f"Vendor shall submit a full incident report within {max_days:g} days.",
-            )
-        )
-
-    if (
-        metrics.get("regulator_audit_access") is False
-        and "regulator_audit_access" in bounds
-    ):
-        nodes = sources("regulator_audit_access")
-        issues.append(
-            _Issue(
-                "Regulator Audit Access",
-                _d.RiskSeverity.HIGH,
-                nodes,
-                (
-                    f"Removes the regulator audit access required by {', '.join(nodes)}.",
-                    "Regulators could be blocked from checking how your data is protected.",
-                    f"Menghapuskan akses audit pengawal selia yang dikehendaki oleh {', '.join(nodes)}.",
-                    "Pengawal selia mungkin dihalang daripada memeriksa cara data anda dilindungi.",
-                ),
-                "Vendor shall grant regulators, including BNM and NACSA, unrestricted audit access.",
-            )
-        )
-
-    if (
-        _rl.has_any(low, _PERSONAL_DATA_KWS)
-        and _rl.has_any(low, _TRANSFER_ABROAD_KWS)
-        and not (
-            _rl.has_any(low, _TRANSFER_SAFEGUARD_KWS)
-            and not _rl.has_any(low, ("without", "tanpa"))
-        )
-        and (nodes := in_force("PDPA-2010-SEC-129-V2"))
-    ):
-        issues.append(
-            _Issue(
-                "Cross-Border Data Transfer",
-                _d.RiskSeverity.MEDIUM,
-                nodes,
-                (
-                    f"Lets personal data leave Malaysia without the safeguards or consent that {nodes[0]} requires.",
-                    "Your personal data could be sent abroad without protection or your consent.",
-                    f"Membenarkan data peribadi dihantar ke luar Malaysia tanpa perlindungan atau persetujuan yang dikehendaki oleh {nodes[0]}.",
-                    "Data peribadi anda mungkin dihantar ke luar negara tanpa perlindungan atau persetujuan anda.",
-                ),
-                "Personal data may only be transferred outside Malaysia with prior written consent of the Data User and equivalent statutory protection safeguards.",
-            )
-        )
-
-    if trap:
-        by, phrase = trap.overriding_clause_id, trap.trigger_phrase
-        issues.append(
-            _Issue(
-                "Overridden Protection",
-                _d.RiskSeverity.CRITICAL,
-                in_force(notice.node_id) or pdpa,
-                (
-                    f"{by} ('{phrase}') cancels the protections in this clause.",
-                    f"Another clause ({by}) cancels the protection that this clause gives you.",
-                    f"{by} ('{phrase}') membatalkan perlindungan dalam klausa ini.",
-                    f"Klausa lain ({by}) membatalkan perlindungan yang diberikan oleh klausa ini.",
-                ),
-                f"This clause prevails over {by} notwithstanding any limitation or cap.",
-            )
-        )
-    return issues
 
 
 def _format_rationale(
@@ -415,12 +183,14 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
     pdpa = (
         "PDPA-2010-SEC-9-V2" if "PDPA-2010-SEC-9-V2" in aids else "PDPA-2010-SEC-9-V1"
     )
-    notice = _resolve_notice_sla_target(env, aids)
+    notice = notice_target(env, aids)
     ph, pd, dom = notice.hours, notice.report_days, notice.node_id
     eff_d = (
         date.fromisoformat(r) if (r := state.get("reference_date")) else date.today()
     )
     clauses, cov = list[_d.ClauseAudit](), set[str]()
+    # The problems behind each finding (clause and category), with what settles them.
+    parts: dict[tuple[str, str], list[tuple[str, str]]] = {}
     sh_tgt: dict[str, _d.ShadowOverrideTrap] = {}
     for tr in ast_g.shadow_override_traps if ast_g else ():
         sh_tgt.setdefault(tr.target_clause_id, tr)
@@ -520,20 +290,35 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
             if cn.clause_id in cov:
                 continue
             trap = sh_tgt.get(cn.clause_id)
-            if issues := _clause_issues(cn, rb, aids, notice, trap, eff_d):
+            issues = (
+                clause_issues(
+                    cn.extracted_metrics,
+                    env,
+                    eff_d,
+                    _DEFAULT_TEMPORAL_STORE,
+                    active_ids=aids,
+                    trap=trap,
+                )
+                if env
+                else []
+            )
+            if issues:
                 worst = max(issues, key=lambda i: _rl.SEVERITY_RANK[i.severity])
                 kinds = {i.category for i in issues}
                 late = "Data Breach Notification" in kinds
+                told_late = "Dual-Recipient Data Breach Notification" in kinds
+                fixes = [(i.metric, i.redline_for(cn.text)) for i in issues]
+                parts[cn.clause_id, worst.category] = fixes
                 _emit(
                     cn.clause_id,
                     worst.category,
                     cn.text,
                     worst.severity,
                     _fmt(*(" ".join(t) for t in zip(*(i.texts for i in issues)))),
-                    " ".join(i.redline for i in issues),
+                    " ".join(redline for _, redline in fixes),
                     list(dict.fromkeys(n for i in issues for n in i.node_ids)),
                     trap=trap,
-                    p_h=ph if late else None,
+                    p_h=ph if late else min(ph, 72.0) if told_late else None,
                     p_d=pd
                     if late or "Incident Full Report Deadline" in kinds
                     else None,
@@ -545,28 +330,13 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                         (cat, sev, rat, red, [rb[mk].dominating_node_id])
                         for mk, k1, k2, cat, sev, rat, red in _EXTRA_ENV_SPECS
                         if mk in rb
-                        and any(k in lc for k in k1)
-                        and (k2 is None or any(k in lc for k in k2))
+                        and _rl.has_any(lc, k1)
+                        and (k2 is None or _rl.has_any(lc, k2))
                     ),
                     None,
                 )
                 if hs:
                     _emit(cn.clause_id, hs[0], cn.text, hs[1], hs[2], hs[3], hs[4])
-                elif "data_subject_breach_notice_max_days" in rb and (
-                    "need not notify affected data subjects" in lc
-                    or "no notice to affected data subjects" in lc
-                    or bool(_DS_NOTICE_RE.search(lc))
-                ):
-                    _emit(
-                        cn.clause_id,
-                        "Dual-Recipient Data Breach Notification",
-                        cn.text,
-                        _d.RiskSeverity.HIGH,
-                        "PDPA Phase 3 (2025-06-01) mandates notifying the Commissioner within 72 hours AND notifying affected data subjects within 7 days where significant harm occurs.",
-                        "Data User shall notify the Commissioner within 72 hours and notify affected data subjects within 7 days of initial Commissioner notice, keeping a breach register for 2 years.",
-                        [rb["data_subject_breach_notice_max_days"].dominating_node_id],
-                        p_h=min(ph, 72.0),
-                    )
         for fg in evaluate_fiscal_aige_clauses(
             ast_graph=ast_g,
             envelope=env,
@@ -576,6 +346,9 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
         ):
             if fg.clause_id not in cov or fg.category.startswith(_FISCAL_CAT_PFX):
                 clauses.append(fg)
+                parts[fg.clause_id, fg.category] = [
+                    (fg.category, fg.recommended_redline)
+                ]
                 cov.add(fg.clause_id)
 
     if not clauses:
@@ -583,10 +356,9 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
         checked = checked or [("SEC-1.0", safe_text.strip())]
         unclear = next(
             (
-                (cid, text, kw)
+                (cid, text, phrase)
                 for cid, text in checked
-                for kw in _RISKY_KWS
-                if kw in text.lower()
+                if (phrase := phrase_to_review(text))
             ),
             None,
         )
@@ -614,33 +386,23 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                 ss=[pdpa],
             )
 
-    if tid := str(state.get("tenant_id") or "").strip():
-        er = list(env.regimes_evaluated) if env else list(state.get("regimes") or [])
-        es = (
-            env.territorial_scope.value
-            if env
-            else str(
-                state.get("territorial_scope") or _d.TerritorialScope.ALL_MALAYSIA.value
-            )
-        )
+    if env and (tid := str(state.get("tenant_id") or "").strip()):
         for cl in clauses:
-            if mr := default_precedent_playbook_store.match_clause(
-                tenant_id=tid,
-                clause_text=cl.exact_quote,
-                regimes=er,
-                territorial_scope=es,
-            ):
-                tu: _d.PlaybookTier = (
-                    "TIER_2_FALLBACK" if mr.tier_2_fallback else "TIER_1_PREFERRED"
+            fixes = parts.get((cl.clause_id, cl.category), [])
+            if not fixes or cl.severity == _d.RiskSeverity.LOW:
+                continue
+            house = default_precedent_playbook_store.position_for(
+                tenant_id=tid, clause_text=cl.exact_quote, envelope=env
+            )
+            if house and any(house.deals_with(problem) for problem, _ in fixes):
+                cl.recommended_redline = " ".join(
+                    dict.fromkeys(
+                        house.text if house.deals_with(problem) else redline
+                        for problem, redline in fixes
+                    )
                 )
-                pbt = mr.tier_2_fallback or mr.tier_1_preferred
-                cl.playbook_rule_id, cl.playbook_tier_applied = mr.rule_id, tu
-                if (
-                    pbt
-                    and pbt not in cl.recommended_redline
-                    and cl.severity != _d.RiskSeverity.LOW
-                ):
-                    cl.recommended_redline = f"[Tenant Playbook {tu}: {mr.rule_id}] {pbt} | {cl.recommended_redline}"
+                cl.playbook_rule_id = house.rule.rule_id
+                cl.playbook_tier_applied = house.tier
     return {
         "extracted_clauses": clauses,
         "executive_summary": _build_executive_summary(
@@ -651,12 +413,32 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
     }
 
 
-def get_llm(model_name: str | None = None):
-    return ChatGoogleGenerativeAI(
-        model=resolve_provider_model_id(model_name or settings.model_name),
-        google_api_key=settings.gemini_api_key,
-        temperature=0.0,
-    )
+_Clients = dict[tuple[str, str], ChatGoogleGenerativeAI]
+_OFFLINE_CLIENTS: _Clients = {}
+_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _Clients] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def get_llm(model_name: str | None = None) -> ChatGoogleGenerativeAI:
+    """Returns the Gemini client for a model.
+
+    Building one blocks for about 0.3 s, so clients are kept: one per event loop, because
+    open connections belong to a loop. With an offline key nothing ever connects.
+    """
+    model = resolve_provider_model_id(model_name or settings.model_name)
+    key = settings.gemini_api_key
+    clients = _OFFLINE_CLIENTS
+    if key.strip() not in _OFFLINE_KEYS:
+        try:
+            clients = _CLIENTS.setdefault(asyncio.get_running_loop(), {})
+        except RuntimeError:  # called outside a loop
+            clients = {}
+    if (model, key) not in clients:
+        clients[model, key] = ChatGoogleGenerativeAI(
+            model=model, google_api_key=key, temperature=0.0
+        )
+    return clients[model, key]
 
 
 def _is_transient_llm_error(exc: BaseException) -> bool:
@@ -786,6 +568,7 @@ def _compute_text_relevance(
         (not passed)
         and best < threshold
         and not _LEGAL_DOMAIN_ANCHOR_RE.search(safe_text)
+        and not read_clause(safe_text)
     )
     if best < threshold and active_statutes:
         from lexgraph_lah.retrieval.hybrid_retriever import default_hybrid_retriever

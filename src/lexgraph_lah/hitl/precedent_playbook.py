@@ -9,20 +9,19 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any, Protocol, TypeGuard
+from typing import Any, NamedTuple, Protocol, TypeGuard
 
+from lexgraph_lah.compliance.clause_checks import clause_issues
 from lexgraph_lah.config import settings
-from lexgraph_lah.core.rules import parse_dsl_rows
+from lexgraph_lah.core.rules import has_any, parse_dsl_rows
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.temporal_store import (
     TemporalGraphStore,
     get_default_temporal_store,
 )
 from lexgraph_lah.hitl.review_store import HITLReviewLedger, default_hitl_review_ledger
-from lexgraph_lah.ingestion.contract_ast import (
-    _extract_clause_metrics,
-    extract_numeric_sla_from_text,
-)
+from lexgraph_lah.ingestion.clause_facts import read_clause, read_incident_notice
+from lexgraph_lah.ingestion.contract_ast import _extract_clause_metrics
 from lexgraph_lah.schemas import domain as _d
 from lexgraph_lah.security.attestation_ledger import (
     AttestationLedger,
@@ -31,23 +30,49 @@ from lexgraph_lah.security.attestation_ledger import (
 )
 from lexgraph_lah.storage.sql import SQLAdapter, SQLModelBackend
 
-_DURATION_RE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*[-\s]*(hours?|hrs?|jam|days?|hari)\b", re.IGNORECASE
-)
 _WEEKLY_HOURS_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*[-\s]*(hours?|hrs?|jam)\s*(?:per\s+week|weekly|a\s+week|seminggu)",
     re.IGNORECASE,
 )
-_FORBIDDEN_BREACH_WAIVERS = (
-    "no breach notification",
-    "waives breach notification",
-    "no notice required",
-    "need not notify the commissioner",
-    "exempt from pdpa breach",
-    "without notifying nacsa",
-    "tanpa memaklumkan pesuruhjaya",
-    "tiada notis pelanggaran diperlukan",
+_UNSORTED = "general_commercial_clause"
+_NOTICE_METRICS = frozenset(
+    {
+        "incident_notice_max_hours",
+        "incident_notice_refused",
+        "full_report_max_days",
+        "subject_notice_max_days",
+        "subject_notice_refused",
+    }
 )
+# Positions on these clauses are read as incident notices even if they do not say so.
+_NOTICE_ARCHETYPES = frozenset(
+    {
+        "pdpa_breach_notification",
+        "ncii_cyber_incident_notice",
+        "bnm_rmit_incident_and_outsourcing",
+    }
+)
+# The data-protection problems that a position on each kind of clause deals with.
+_DEALS_WITH: dict[str, frozenset[str]] = {
+    "pdpa_breach_notification": _NOTICE_METRICS,
+    "ncii_cyber_incident_notice": _NOTICE_METRICS,
+    "bnm_rmit_incident_and_outsourcing": _NOTICE_METRICS | {"regulator_audit_access"},
+    "data_incident_liability": frozenset({"processor_direct_liability"}),
+    "personal_data_security": frozenset({"personal_data_unencrypted"}),
+    "personal_data_disclosure": frozenset({"personal_data_disclosed_without_consent"}),
+    "personal_data_retention": frozenset({"personal_data_kept_indefinitely"}),
+    "data_protection_officer": frozenset({"dpo_refused"}),
+    "cross_border_data_transfer": frozenset({"personal_data_sent_abroad_unprotected"}),
+}
+_DATA_METRICS = frozenset().union(*_DEALS_WITH.values())
+_BOUND_OF = {
+    "incident_notice_refused": "incident_notice_max_hours",
+    "subject_notice_refused": "data_subject_breach_notice_max_days",
+    "subject_notice_max_days": "data_subject_breach_notice_max_days",
+}
+
+
+_BLOCKING = frozenset({_d.RiskSeverity.HIGH, _d.RiskSeverity.CRITICAL})
 
 
 class StatutoryFloorViolationError(ValueError):
@@ -107,10 +132,15 @@ mosti_aige_ai_governance|MOSTI-AIGE|aige_ai_system_present|mosti;aige;ai governa
 fiscal_myinvois_and_stamp_duty|ACT-53;ACT-378|stamp_duty_excluded|myinvois;lhdn;stamp duty;sdsas;act 53;act 378
 bnm_rmit_incident_and_outsourcing|BNM-|bnm_crypto_key_owned_by_vendor;bnm_subcontractor_unrestricted;bnm_audit_right_excluded|rmit;bnm;cryptographic key;outsourcing
 ncii_cyber_incident_notice|ACT-854||ncii;nacsa;act 854;220/2024;cyber
-data_sharing_public_agency_s17|ACT-864||act 864;data sharing;perkongsian data;s. 17(1)
-cross_border_data_transfer|||cross-border;rentas sempadan;transfer outside malaysia;s. 129
+data_sharing_public_agency_s17|ACT-864||act 864;data sharing act;akta perkongsian data;s. 17(1)
+pdpa_breach_notification||incident_notice_max_hours;incident_notice_refused;full_report_max_days;subject_notice_max_days;subject_notice_refused|data breach;breach notice;breach notification;pelanggaran data;kebocoran data;insiden data;security incident;insiden keselamatan;s. 12b
+data_incident_liability||processor_direct_liability|
+personal_data_security||personal_data_unencrypted|
+personal_data_disclosure||personal_data_disclosed_without_consent|
+personal_data_retention||personal_data_kept_indefinitely|
+data_protection_officer||dpo_refused|data protection officer;pegawai perlindungan data
+cross_border_data_transfer||personal_data_sent_abroad_unprotected|cross-border transfer;cross-border data;rentas sempadan;transfer outside malaysia;s. 129
 employment_working_hours_and_overtime|||working hours;waktu kerja;overtime;act 265;cap 67;cap 76
-pdpa_breach_notification|ACT-709||breach;pelanggaran data;incident;notify;notifikasi;pdpa;commissioner;pesuruhjaya
 """
 _ARCHETYPE_RULES = tuple(
     (
@@ -173,10 +203,10 @@ def infer_clause_archetype(
             spec
             or any(sp in sblob for sp in s_pats)
             or any(metrics.get(mk) for mk in m_keys)
-            or any(kw in low for kw in kws)
+            or has_any(low, kws)
         ):
             return arch
-    return "general_commercial_clause"
+    return _UNSORTED
 
 
 def compute_clause_ast_fingerprint(
@@ -248,27 +278,6 @@ def compute_statutory_floor_text(
     )
 
 
-def _extract_candidate_breach_hours(text: str) -> float | None:
-    if (nh := extract_numeric_sla_from_text(text)[0]) is not None:
-        return nh
-    low = (text or "").lower()
-    ex = [
-        float(m.group(1))
-        * (24.0 if m.group(2).lower() in {"day", "days", "hari"} else 1.0)
-        for m in _DURATION_RE.finditer(low)
-        if not any(
-            kw in low[max(0, m.start() - 48) : min(len(low), m.end() + 24)]
-            for kw in (
-                "full report",
-                "comprehensive report",
-                "post-incident",
-                "laporan penuh",
-            )
-        )
-    ]
-    return min(ex) if ex else None
-
-
 def _viol(
     msg: str, mk: str, prop: float | str | bool | None, fv: Any, b: Any
 ) -> StatutoryFloorViolationError:
@@ -296,8 +305,45 @@ def _is_num(val: Any) -> TypeGuard[int | float]:
     return isinstance(val, (int, float)) and not isinstance(val, bool)
 
 
+def _data_protection_violation(
+    text: str,
+    *,
+    clause_archetype: str,
+    envelope: _d.CompositeDeonticEnvelope,
+    store: TemporalGraphStore,
+) -> StatutoryFloorViolationError | None:
+    """Judges a position on incidents, liability or personal data as every engine does."""
+    read = (
+        read_incident_notice if clause_archetype in _NOTICE_ARCHETYPES else read_clause
+    )
+    metrics = {str(k): fact.value for k, fact in read(text).items()}
+    for issue in clause_issues(metrics, envelope, envelope.as_of_date, store):
+        if issue.severity not in _BLOCKING:
+            continue
+        key = _BOUND_OF.get(issue.metric, issue.metric)
+        value = metrics.get(issue.metric)
+        node = store.nodes[issue.node_ids[0]]
+        bound = envelope.resolved_bounds.get(key)
+        return StatutoryFloorViolationError(
+            f"{issue.category}: {issue.texts[0]}",
+            metric_key=key,
+            proposed_value=value if _is_num(value) else "NON_COMPLIANT_CLAUSE",
+            statutory_floor_value=bound.strictest_value if bound else None,
+            dominating_regime=bound.dominating_regime if bound else node.regime_code,
+            dominating_citation=bound.dominating_citation
+            if bound
+            else f"{node.act_number} {node.section_code}",
+            dominating_node_id=bound.dominating_node_id if bound else node.node_id,
+        )
+    return None
+
+
 def validate_against_statutory_floor(
-    candidate_text: str, *, clause_archetype: str, envelope: _d.CompositeDeonticEnvelope
+    candidate_text: str,
+    *,
+    clause_archetype: str,
+    envelope: _d.CompositeDeonticEnvelope,
+    store: TemporalGraphStore | None = None,
 ) -> tuple[bool, StatutoryFloorViolationError | None]:
     """Verify candidate text against mandatory IN_FORCE bounds."""
     if not (text := (candidate_text or "").strip()):
@@ -307,26 +353,13 @@ def validate_against_statutory_floor(
         _extract_clause_metrics(text),
         envelope.resolved_bounds,
     )
-    if (nb := _mandatory_bound(bounds, "incident_notice_max_hours")) and _is_num(
-        nb.strictest_value
+    if found := _data_protection_violation(
+        text,
+        clause_archetype=clause_archetype,
+        envelope=envelope,
+        store=store or get_default_temporal_store(),
     ):
-        ch, fh = _extract_candidate_breach_hours(text), float(nb.strictest_value)
-        if ch is not None and ch > fh:
-            return False, _viol(
-                f"Proposed position specifies a {ch:g}h notification window, violating the mandatory IN_FORCE {fh:g}h statutory floor ({nb.dominating_citation} / {nb.dominating_regime}).",
-                "incident_notice_max_hours",
-                ch,
-                fh,
-                nb,
-            )
-        if any(p in low for p in _FORBIDDEN_BREACH_WAIVERS):
-            return False, _viol(
-                f"Proposed position waives mandatory breach notification, violating {nb.dominating_citation} ({nb.dominating_regime}).",
-                "incident_notice_max_hours",
-                "NO_NOTIFICATION",
-                fh,
-                nb,
-            )
+        return False, found
     if (hb := _mandatory_bound(bounds, "max_weekly_work_hours")) and _is_num(
         hb.strictest_value
     ):
@@ -373,8 +406,20 @@ def validate_against_statutory_floor(
             ab.strictest_value,
             ab,
         )
-    _ = clause_archetype
     return True, None
+
+
+class HousePosition(NamedTuple):
+    """A tenant's own wording for a clause, to use instead of the standard redline."""
+
+    rule: _d.PrecedentPlaybookRule
+    tier: _d.PlaybookTier
+    text: str
+
+    def deals_with(self, problem: str) -> bool:
+        """True when the wording settles a problem, given as a clause metric or category."""
+        settled = _DEALS_WITH.get(self.rule.clause_archetype)
+        return problem not in _DATA_METRICS if settled is None else problem in settled
 
 
 class PlaybookBackend(Protocol):
@@ -660,7 +705,7 @@ class PrecedentPlaybookStore:
                 for c in checks
                 if not (
                     res := validate_against_statutory_floor(
-                        c, clause_archetype=arch, envelope=env
+                        c, clause_archetype=arch, envelope=env, store=self._store
                     )
                 )[0]
                 and (err := res[1]) is not None
@@ -767,8 +812,8 @@ class PrecedentPlaybookStore:
         clause_text: str,
         regimes: list[str] | None = None,
         territorial_scope: str = _d.TerritorialScope.ALL_MALAYSIA.value,
-        preferred_tier: _d.PlaybookTier = "TIER_2_FALLBACK",
     ) -> _d.PrecedentPlaybookRule | None:
+        """Finds the rule saved for this very clause, or else the latest for its kind."""
         if not (rules := self._backend.list_rules(tenant_id=tenant_id)):
             return None
         arch = infer_clause_archetype(clause_text)
@@ -779,14 +824,13 @@ class PrecedentPlaybookStore:
             territorial_scope=territorial_scope,
         )
         tgt = set(normalize_regimes(regimes)) if regimes else set()
-        _ = preferred_tier
         return next(
             (r for r in reversed(rules) if r.ast_fingerprint == fp),
             next(
                 (
                     r
                     for r in reversed(rules)
-                    if r.clause_archetype == arch
+                    if r.clause_archetype == arch != _UNSORTED
                     and r.territorial_scope
                     in {territorial_scope, _d.TerritorialScope.ALL_MALAYSIA.value}
                     and (not tgt or not r.regimes or bool(tgt & set(r.regimes)))
@@ -795,10 +839,53 @@ class PrecedentPlaybookStore:
             ),
         )
 
+    def position_for(
+        self,
+        *,
+        tenant_id: str,
+        clause_text: str,
+        envelope: _d.CompositeDeonticEnvelope,
+        preferred_tier: _d.PlaybookTier = "TIER_2_FALLBACK",
+    ) -> HousePosition | None:
+        """The tenant's own wording for a clause, if the law in force allows it.
+
+        A fallback that is looser than the law gives way to the preferred wording. Wording
+        saved under a statutory risk waiver is used as it is. The statutory floor has no
+        wording of its own: the standard redline states it.
+        """
+        if preferred_tier == "TIER_3_STATUTORY_FLOOR":
+            return None
+        rule = self.match_clause(
+            tenant_id=tenant_id,
+            clause_text=clause_text,
+            regimes=list(envelope.regimes_evaluated),
+            territorial_scope=envelope.territorial_scope.value,
+        )
+        if rule is None:
+            return None
+        positions: list[tuple[_d.PlaybookTier, str | None]] = [
+            ("TIER_1_PREFERRED", rule.tier_1_preferred)
+        ]
+        if preferred_tier == "TIER_2_FALLBACK":
+            positions.insert(0, ("TIER_2_FALLBACK", rule.tier_2_fallback))
+        for tier, text in positions:
+            if text and (
+                rule.statutory_risk_waiver
+                or validate_against_statutory_floor(
+                    text,
+                    clause_archetype=rule.clause_archetype,
+                    envelope=envelope,
+                    store=self._store,
+                )[0]
+            ):
+                return HousePosition(rule, tier, text)
+        return None
+
 
 default_precedent_playbook_store = PrecedentPlaybookStore()
 
 __all__ = [
+    "HousePosition",
     "InMemoryPlaybookBackend",
     "PlaybookBackend",
     "PostgresPlaybookBackend",

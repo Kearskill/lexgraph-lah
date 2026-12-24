@@ -1,4 +1,3 @@
-import functools
 import importlib
 import io
 import os
@@ -17,8 +16,18 @@ from pydantic import BaseModel, Field
 
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.ingestion.clause_facts import (
+    clause_metrics,
+    is_protective,
+    overrides_and_weakens,
+)
+from lexgraph_lah.ingestion.clause_split import split_clauses
+from lexgraph_lah.ingestion.deadlines import (
+    DAYS_RE,
+    HOURS_RE,
+    extract_numeric_sla_from_text,
+)
 from lexgraph_lah.ingestion.text_canonicalizer import (
-    SLA_WORD_NUM_REGEX_ALT,
     canonicalize_legal_text,
     is_consolidated_einvoice_prohibited,
     parse_word_or_numeric_token,
@@ -30,25 +39,12 @@ _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MOD_RES = dict(
     _rl.compile_regex_dsl(
         r"""
-boundary|(?m)(?:^|(?<=\s)|(?<=\.\s))(?P<header>(?:SEC-\d+(?:\.\d+)*)|(?:(?:Clause|Section|Seksyen|Klausa)\s+\d+(?:\.\d+)*(?:\([a-zA-Z0-9]+\))?(?:\s+[^:\n]{0,60})?:)|(?:^(?:Schedule|Jadual|Appendix|Lampiran)\s+[A-Za-z0-9]+(?:\s+[^:\n|]{0,50})?(?::|\s*\||\s+[-—]))|(?:^\d+(?:\.\d+)+\s+[A-Z][A-Za-z0-9\s\-/&]+:))
-inline_ref|(?:\b(?:notwithstanding|subject\s+to|under|in|to|of|see|pursuant\s+to|dalam|kepada|bawah)\s+)$
 clause_ref|\b(?:SEC-|Clause\s+|Section\s+|Klausa\s+|Seksyen\s+)(\d+(?:\.\d+)*)\b
 definition|["\u201c](?P<term>[A-Za-z][A-Za-z0-9\s\-]{2,45})["\u201d]\s+(?:means|shall\s+mean|refers\s+to|bermaksud|adalah\s+ditakrifkan\s+sebagai)
 override|(?P<phrase>notwithstanding\s+anything\s+to\s+the\s+contrary(?:\s+in\s+(?:clause|section|this\s+agreement)[^.,;]*)?|notwithstanding\s+(?:clause|section|sec-|klausa|seksyen)\s+[\d.]+|walau\s+apa\s+pun\s+yang\s+terkandung\s+dalam\s+(?:klausa|seksyen|perjanjian)\s*[\d.]*|walau\s+apa\s+pun\s+peruntukan\s+lain)
 subject_to|(?P<phrase>(?:subject\s+to|tertakluk\s+kepada)\s+(?:Clause|Section|SEC-|Klausa|Seksyen)\s*(?P<num>\d+(?:\.\d+)*))
 sched_hdr|\b(?P<kind>Schedule|Appendix|Annexure|Jadual|Lampiran)\s*(?P<code>[A-Z0-9]+(?:\.\d+)?)?\b
 survives|(?P<phrase>survive(?:s)?\s+(?:any\s+|the\s+)?(?:termination|expiration|expiry)|continue\s+in\s+full\s+force\s+(?:after|following)\s+termination|kekal\s+berkuat\s+kuasa\s+(?:selepas|walaupun)\s+(?:penamatan|tamat)|terus\s+berkuat\s+kuasa\s+(?:selepas|walaupun)\s+penamatan)
-defer_fl|(?:\b(?:shall\s+not\s+be\s+(?:required|obliged|obligated)|not\s+(?:be\s+)?(?:required|obliged|obligated)\s+to\s+(?:notify|report|disclose|escalate|provide|inform)|need\s+not\s+(?:notify|report|disclose|provide|inform)|no\s+(?:duty|obligation|requirement)\s+to\s+(?:notify|report|disclose|inform)|under\s+no\s+obligation\s+to\s+(?:notify|report|disclose)|exempt(?:ed)?\s+from\s+(?:notifying|reporting)|shall\s+not\s+(?:notify|report))\b[^;\n]{0,95}(?:\b(?:earlier\s+than|before|prior\s+to|sooner\s+than|less\s+than|within|until)\b)?|\b(?:tidak\s+(?:perlu|wajib|diwajibkan|dikehendaki)|tiada\s+kewajipan(?:\s+untuk)?|dikecualikan\s+daripada)\b[^;\n]{0,95}(?:\b(?:sebelum|kurang\s+daripada|lebih\s+awal\s+daripada|dalam\s+tempoh)\b)?|\b(?:not\s+earlier\s+than|no\s+earlier\s+than|no\s+sooner\s+than|not\s+sooner\s+than|not\s+less\s+than|only\s+after|earliest\s+(?:after|at)|minimum\s+(?:waiting\s+)?(?:period|delay)\s+of|tidak\s+lebih\s+awal\s+daripada|hanya\s+selepas|sekurang-kurangnya\s+selepas))$
-asp_sla|\b(?:endeavou?r(?:s|ing)?(?:\s+to)?|strive(?:s|ing)?\s+to|aim(?:s|ing)?\s+(?:to|for)|as\s+a\s+(?:non-binding\s+)?(?:target|goal)|(?:target|goal|preference)\s+(?:of|is)|prefer(?:s|ably)?|ideally|commercially\s+reasonable\s+efforts?|best\s+(?:reasonable\s+)?efforts?|non-binding|where\s+practicable|sasaran|berusaha\s+untuk|sebaik-baiknya)\b
-abbr_dot|(?:^|[^a-z])(?:s|sec|cl|art|no|reg|para|p\.u)$
-stat_pre|(?:rmit|nacsa|pdpa|act\s*\d+|section\s*\d+|sec\.?\s*\d+|s\.\s*\d+(?:\.\d+)*|p\.u\.\s*\([ab]\)\s*[\d/]+)\s*\($
-stat_post|(?:statutory|regulatory)\s+window\b
-stat_comm|\b(?:commissioner|pesuruhjaya)\b[^.;\n]{0,25}$
-stat_under|\b(?:under\s+(?:act|pdpa|section|sec|s\.|akta)|statutory)\b
-stat_enab|\b(?:so\s+(?:data\s+user|controller|client)|to\s+enable|to\s+allow|and\s+preserve)\b
-non_sla_h|\b(?:uin|myinvois|e-?invoi(?:ce|s)|invois|cancel(?:lation)?|pembatalan|retention|backup|uptime|maintenance|cooling-?off)\b
-non_br_d|\b(?:retain|retention|stor(?:e|age)|terminat\w*|renew\w*|audit\s+notice|invoice|billing|payment|stamp|cooling-?off)\b
-br_d|\b(?:notify|notification|breach|incident|kebocoran|insiden|pemberitahuan|memaklumkan)\b
 pct|\b(\d+(?:\.\d+)?)\s*%
 non_inc_n|\b(?:terminat\w*|renew\w*|variat\w*|price|fee|cancel\w*|stamp)\s+(?:prior\s+)?(?:written\s+)?notice|\bnotice\s+of\s+(?:terminat\w*|renew\w*|variat\w*|cancel\w*)
 ai_ctx|\b(?:ai|aige|artificial\s+intelligence|machine\s+learning|generative\s+ai|ai\s+model|ai\s+system|automated\s+decision|kecerdasan\s+buatan|sistem\s+ai)\b
@@ -72,31 +68,16 @@ cpa_forf|\b(?:forfeit\s+(?:all|100%)\s+(?:of\s+)?(?:prepaid|deposits?|fees?)|non
 """
     )
 )
-_DEFER_FLOOR_RE = _MOD_RES["defer_fl"]
 _extract_rm_amounts = _rl.extract_rm_amounts
-_SLA_NUM_PAT = (
-    rf"\b(?P<num>\d+(?:\.\d+)?|{SLA_WORD_NUM_REGEX_ALT})(?:\s*\(\s*\d+(?:\.\d+)?\s*\))?"
-)
-_HOURS_RE = re.compile(
-    rf"{_SLA_NUM_PAT}(?:\s*-\s*|\s+)(?:hour|hours|hr|hrs|jam)\b", re.IGNORECASE
-)
-_DAYS_RE = re.compile(
-    rf"{_SLA_NUM_PAT}(?:\s*-\s*|\s+)(?:business\s+days?|calendar\s+days?|working\s+days?|days?|hari\s+bekerja|hari)\b",
-    re.IGNORECASE,
-)
 _KW_MAP = dict(
     _rl.parse_kw_dsl(
         """
-report|full report,comprehensive report,post-incident,forensic,root-cause,root cause,written report,laporan penuh,laporan forensik,laporan bertulis
-inc_ctx|breach,incident,notify,notification,report,reporting,kebocoran,insiden,notis,pemberitahuan,12b,sla
-waiver|zero statutory liability,bear no statutory liability,waives all statutory,tiada liabiliti berkanun,mengecualikan liabiliti berkanun
-no_audit|waives all rights to inspect,no audit,prohibits regulatory audit,menolak hak audit,waives regulatory audit
 has_audit|audit access,bnm audit,nacsa audit,hak audit
-stamp_ctx|stamp duty,duti setem,act 378,akta setem,sdsas,stamping,penyeteman
+stamp_ctx|stamp duty,duti setem,act 378,akta setem,sdsas,stamping,penyeteman,disetemkan
 stamp_ex|need not be stamped,shall not be stamped,unstamped,no stamp duty,waives stamp duty,tidak perlu disetemkan,tanpa duti setem
 bill_ctx|myinvois,e-invoice,e-invois,einvoice,jadual pembayaran,billing schedule,payment schedule,invoice,invois,act 53,82c
 consol|consolidated e-invoice,consolidated einvoice,consolidated invoice,consolidated billing,consolidated monthly,monthly consolidated,e-invois disatukan,bil disatukan
-cancel|cancel,cancellation,reject,rejection,batal,pembatalan,tolak
+cancel|cancel,cancellation,reject,rejection,batal,dibatalkan,membatalkan,pembatalan,tolak,ditolak,menolak,penolakan
 unilat|at any time,unilaterally,after 72,selepas 72,bila-bila masa
 omit_val|without uin,no uin,refuse to provide tin,no tin,omit sst,without tin,need not validate,no ubl,tiada tin,tanpa uin,tidak perlu myinvois
 omit_sb|no self-billed,waives self-billed,exempt from self-billed,need not issue self-billed,tiada bil kendiri,tanpa e-invois bil kendiri
@@ -105,7 +86,6 @@ aige_l|no ai audit trail,no audit trail,omits ai audit trail,without decision lo
 ins_ctx|insolvency,insolvensi,act 877,akta 877,comi,foreign representative,wakil asing,creditor protection,p.u. (a) 299/2026,p.u. (b) 311/2026,pemiutang tempatan
 ins_fi|bnm-regulated bank subject to foreign insolvency stay,licensed bank subject to automatic foreign stay,licensed financial institution subject to foreign stay,overrides act 877 s. 3,subjects bnm financial institution to foreign stay,waives act 877 section 3 carve-out,excludes act 877 s. 3,institusi kewangan berlesen tertakluk kepada penggantungan insolvensi asing,mengetepikan pengecualian seksyen 3 akta 877
 ins_loc|waives local creditor protection,waive local creditor protection,excludes act 877 s. 21,waives malaysian creditor asset protection,waives p.u. (a) 299/2026,mengetepikan perlindungan pemiutang tempatan
-hostile|zero,no liability,capped at rm 1,aggregate liability,limit of liability,sole discretion,14 days,10 days,30 days,waive,exclude,not be required,need not,siac,lcia,singapore,english law,tiada liabiliti,had liabiliti,dikecualikan,mengecualikan,budi bicara mutlak,tidak perlu
 """
     )
 )
@@ -149,7 +129,7 @@ _NARROW_DEF_RULES = tuple(
     (tuple(tk.split(",")), tuple(rk.split(",")), msg)
     for tk, rk, msg in _rl.parse_dsl_rows(
         """
-security incident,insiden keselamatan,breach|excluding,shall not include,only if confirmed,proven malice,tidak termasuk,kecuali,exceeding 48 hours,confirmed exfiltration,without unauthorized|Narrow definition of '{t}' excludes statutory breach/incident triggers mandated by Act 709 s. 12B and Act 854 s. 23.
+security incident,insiden keselamatan,breach|excluding,shall not include,only if confirmed,proven malice,tidak termasuk,kecuali,exceeding 48 hours,confirmed exfiltration,without unauthorized,dikecualikan,mengecualikan|Narrow definition of '{t}' excludes statutory breach/incident triggers mandated by Act 709 s. 12B and Act 854 s. 23.
 personal data,data peribadi|excluding business,excluding ip,excluding metadata,shall not include nric,tidak termasuk|Narrow definition of '{t}' carves out personal data categories protected under Act 709 Section 4.
 sub-processor,subprocessor,sub-pemproses|excluding affiliates,excluding cloud,tidak termasuk|Narrow definition of '{t}' exempts cloud/affiliate processors from Act 709 s. 5(1A) and BNM RMiT vendor accountability.
 """,
@@ -327,128 +307,7 @@ def get_ocr_adapter(provider_name: str | None = None) -> OCRAdapter:
 
 
 def _has_kw(low: str, raw: str) -> bool:
-    return any(p in low for p in raw.split("|"))
-
-
-def _local_sla_window(low: str, start: int, end: int) -> tuple[str, str]:
-    pre_r = low[max(0, start - 160) : start]
-    cut = max(pre_r.rfind(";"), pre_r.rfind("\n"))
-    pos = pre_r.rfind(". ")
-    while pos != -1 and pos > cut:
-        if _MOD_RES["abbr_dot"].search(pre_r[:pos].rstrip()):
-            pos = pre_r.rfind(". ", 0, pos)
-            continue
-        cut = pos + 1
-        break
-    pre = pre_r[cut + 1 :].strip() if cut >= 0 else pre_r.strip()
-    post_r = low[end : min(len(low), end + 55)]
-    pcut = len(post_r)
-    for sep in (";", "\n", ". "):
-        if (
-            (i := post_r.find(sep)) != -1
-            and i < pcut
-            and not (sep == ". " and _MOD_RES["abbr_dot"].search(post_r[:i].rstrip()))
-        ):
-            pcut = i
-    return pre, post_r[:pcut].strip()
-
-
-def _classify_sla_match(
-    low: str, m: re.Match[str], val_h: float
-) -> tuple[bool, bool, bool]:
-    pre, post = _local_sla_window(low, m.start(), m.end())
-    if _MOD_RES["defer_fl"].search(pre.rstrip()):
-        return True, False, False
-    is_st = val_h <= 72.0 and bool(
-        _MOD_RES["stat_pre"].search(pre[-55:])
-        or _MOD_RES["stat_post"].search(post[:35])
-        or (
-            _MOD_RES["stat_comm"].search(pre[-55:])
-            and (
-                _MOD_RES["stat_under"].search(post[:40])
-                or _MOD_RES["stat_enab"].search(pre)
-            )
-        )
-    )
-    return False, bool(_MOD_RES["asp_sla"].search(f"{pre} {post[:28]}")), is_st
-
-
-@functools.lru_cache(maxsize=512)
-def extract_numeric_sla_from_text(text: str) -> tuple[float | None, float | None]:
-    """Extracts `(incident_notice_hours, full_report_days)` supporting EN/BM digits, word-numbers, and deferral floors."""
-    low = canonicalize_legal_text(text).lower()
-    fl_h, op_h, asp_h, st_h = list[float](), list[float](), list[float](), list[float]()
-    for m in _HOURS_RE.finditer(low):
-        if (v := parse_word_or_numeric_token(m.group("num"))) is None:
-            continue
-        is_f, is_a, is_s = _classify_sla_match(low, m, v)
-        if not is_f and _MOD_RES["non_sla_h"].search(
-            " ".join(_local_sla_window(low, m.start(), m.end()))
-        ):
-            continue
-        (fl_h if is_f else st_h if is_s else asp_h if is_a else op_h).append(v)
-    nh = (
-        max(fl_h)
-        if fl_h
-        else max(op_h)
-        if op_h
-        else max(asp_h)
-        if asp_h
-        else min(st_h)
-        if st_h
-        else None
-    )
-    fl_r, op_r, asp_r, fb_d, op_d = (
-        list[float](),
-        list[float](),
-        list[float](),
-        list[float](),
-        list[float](),
-    )
-    dms = [
-        (dm, vd)
-        for dm in _DAYS_RE.finditer(low)
-        if (vd := parse_word_or_numeric_token(dm.group("num"))) is not None
-    ]
-    for dm, vd in dms:
-        lw = " ".join(_local_sla_window(low, dm.start(), dm.end()))
-        is_f, is_a, _ = _classify_sla_match(low, dm, vd * 24.0)
-        if _rl.has_any(lw, _KW_MAP["report"]):
-            (fl_r if is_f else asp_r if is_a else op_r).append(vd)
-        elif not _MOD_RES["non_br_d"].search(lw):
-            if is_f:
-                fl_h.append(vd * 24.0)
-            elif not is_a:
-                (op_d if _MOD_RES["br_d"].search(lw) else fb_d).append(vd * 24.0)
-    nh = (
-        max(fl_h)
-        if fl_h
-        else max([*op_h, *op_d])
-        if (op_h or op_d)
-        else max(asp_h)
-        if asp_h
-        else max(fb_d)
-        if (fb_d and nh is None)
-        else min(st_h)
-        if (st_h and nh is None)
-        else nh
-    )
-    rd = (
-        max(fl_r)
-        if fl_r
-        else max(op_r)
-        if op_r
-        else max(asp_r)
-        if asp_r
-        else min(vd for _, vd in dms)
-        if (
-            dms
-            and _has_kw(low, "full report|laporan penuh|written report")
-            and not fl_h
-        )
-        else None
-    )
-    return (0.5 if nh is None and _has_kw(low, "immediately|dengan segera") else nh), rd
+    return _rl.has_any(low, raw.split("|"))
 
 
 def _extract_paragraph_text(para: ET.Element) -> str:
@@ -700,86 +559,34 @@ def extract_contract_paragraphs(
     )
 
 
-def _normalize_clause_id(raw_header: str, fallback_idx: int) -> str:
-    cl = raw_header.strip().rstrip(":")
-    if m := re.search(
-        r"(?:SEC-|Clause\s+|Section\s+|Klausa\s+|Seksyen\s+)(\d+(?:\.\d+)*)",
-        cl,
-        re.IGNORECASE,
-    ):
-        return f"SEC-{m.group(1)}"
-    if m := re.match(r"^(\d+(?:\.\d+)+)", cl):
-        return f"SEC-{m.group(1)}"
-    return f"SEC-{fallback_idx}.0"
-
-
 def _segment_scrubbed_text(
-    scrubbed_text: str,
-    page_paragraphs: list[tuple[int, str]],
-    vault: ReversiblePIIVault,
+    scrubbed_text: str, page_paragraphs: list[tuple[int, str]]
 ) -> list[tuple[str, str, int, int, int, int]]:
-    pr, cur = list[tuple[int, int, int]](), 0
-    for pn, rp in page_paragraphs:
-        if (i := scrubbed_text.find(rp[:40], cur)) != -1:
-            pr.append((i, cur := min(len(scrubbed_text), i + len(rp)), pn))
-    _pof = lambda o: next((pn for s, e, pn in pr if s <= o <= e), 1)
-    ms = [
-        m
-        for m in _MOD_RES["boundary"].finditer(scrubbed_text)
-        if not _MOD_RES["inline_ref"].search(
-            scrubbed_text[max(0, m.start() - 25) : m.start()]
+    """Returns (clause ID, text, page, position, start, end) for each clause."""
+    pages, cur = list[tuple[int, int, int]](), 0
+    for page, para in page_paragraphs:
+        if (i := scrubbed_text.find(para[:40], cur)) != -1:
+            cur = min(len(scrubbed_text), i + len(para))
+            pages.append((i, cur, page))
+    return [
+        (
+            clause_id,
+            scrubbed_text[start:end],
+            next((page for s, e, page in pages if s <= start <= e), 1),
+            position,
+            start,
+            end,
         )
+        for position, (clause_id, start, end) in enumerate(split_clauses(scrubbed_text))
     ]
-    if not ms:
-        return (
-            [("SEC-1.0", st, 1, 0, o, o + len(st))]
-            if (st := scrubbed_text.strip()) and (o := scrubbed_text.find(st)) >= 0
-            else []
-        )
-    segs, seen = list[tuple[str, str, int, int, int, int]](), dict[str, int]()
-    if ms[0].start() > 0 and len(pre := scrubbed_text[: ms[0].start()].strip()) > 10:
-        so = scrubbed_text.find(pre)
-        segs.append(("SEC-0.0", pre, _pof(so), 0, so, so + len(pre)))
-    for i, m in enumerate(ms):
-        se = ms[i + 1].start() if i + 1 < len(ms) else len(scrubbed_text)
-        rs = scrubbed_text[m.start() : se]
-        sc = m.start() + len(rs) - len(rs.lstrip())
-        if not (tr := scrubbed_text[sc:se].rstrip()):
-            continue
-        bid = _normalize_clause_id(m.group("header"), i + 1)
-        seen[bid] = cnt = seen.get(bid, 0) + 1
-        segs.append(
-            (
-                bid if cnt == 1 else f"{bid}-{cnt}",
-                tr,
-                _pof(sc),
-                len(segs),
-                sc,
-                sc + len(tr),
-            )
-        )
-    return segs
 
 
 def _extract_clause_metrics(
     clause_text: str, table_rows: list[list[str]] | None = None
 ) -> dict[str, float | str | bool]:
-    m: dict[str, float | str | bool] = {}
-    canon = canonicalize_legal_text(clause_text)
-    low = canon.lower()
-    nh, rd = extract_numeric_sla_from_text(canon)
-    if nh is not None and (
-        _rl.has_any(low, _KW_MAP["inc_ctx"])
-        or ("notice" in low and not _MOD_RES["non_inc_n"].search(low))
-    ):
-        m["incident_notice_max_hours"] = nh
-    if rd is not None:
-        m["full_report_max_days"] = rd
-    if _rl.has_any(low, _KW_MAP["waiver"]):
-        m["processor_direct_liability"] = "zero_statutory_liability_waiver"
-    if _rl.has_any(low, _KW_MAP["no_audit"]):
-        m["regulator_audit_access"] = False
-    elif _rl.has_any(low, _KW_MAP["has_audit"]):
+    m = clause_metrics(clause_text)
+    low = canonicalize_legal_text(clause_text).lower()
+    if "regulator_audit_access" not in m and _rl.has_any(low, _KW_MAP["has_audit"]):
         m["regulator_audit_access"] = True
     all_rm = _rl.extract_rm_amounts(clause_text) + [
         v for r in (table_rows or ()) for c in r for v in _rl.extract_rm_amounts(c)
@@ -792,8 +599,11 @@ def _extract_clause_metrics(
             rmv := _rl.extract_rm_amounts(clause_text)
         ):
             m["stamp_duty_exempt_claimed_myr"] = min(rmv)
-        if _has_kw(low, "sdsas|self-assessment|taksiran sendiri|stamp|setem"):
-            for dm in _DAYS_RE.finditer(low):
+        if _has_kw(
+            low,
+            "sdsas|self-assessment|taksiran sendiri|stamp|setem|disetemkan|penyeteman",
+        ):
+            for dm in DAYS_RE.finditer(low):
                 if (dv := parse_word_or_numeric_token(dm.group("num"))) is not None:
                     m["stamp_duty_payment_days"] = dv
         if _has_kw(
@@ -814,10 +624,10 @@ def _extract_clause_metrics(
         if all_rm:
             m["myinvois_max_single_tx_myr"] = max(all_rm)
         if _rl.has_any(low, _KW_MAP["cancel"]):
-            for hm in _HOURS_RE.finditer(low):
+            for hm in HOURS_RE.finditer(low):
                 if (hv := parse_word_or_numeric_token(hm.group("num"))) is not None:
                     m["myinvois_cancellation_hours"] = hv
-            for dm in _DAYS_RE.finditer(low):
+            for dm in DAYS_RE.finditer(low):
                 if (dv := parse_word_or_numeric_token(dm.group("num"))) is not None:
                     m["myinvois_cancellation_hours"] = max(
                         float(m.get("myinvois_cancellation_hours", 0.0)), dv * 24.0
@@ -1045,7 +855,7 @@ def build_contract_ast(
     vault = ReversiblePIIVault(token_style=token_style)
     scr, _ = vault.scrub(full_t)
     clauses, thds = list[_d.ContractClauseNode](), [t.heading.strip() for t in dtbls]
-    for cid, seg, pno, pidx, s_off, ec in _segment_scrubbed_text(scr, pparas, vault):
+    for cid, seg, pno, pidx, s_off, ec in _segment_scrubbed_text(scr, pparas):
         fl = seg.split(":", 1)[0].strip() if ":" in seg else seg[:60]
         fll, ls = fl.lower(), seg.lower()
         st: Literal[
@@ -1209,19 +1019,26 @@ def build_contract_ast(
             tgts = [
                 oc.clause_id
                 for oc in clauses
-                if oc.clause_id != sc.clause_id
-                and _has_kw(
-                    oc.text.lower(),
-                    "security|breach|personal data|incident|audit|keselamatan|kebocoran|data peribadi",
-                )
+                if oc.clause_id != sc.clause_id and is_protective(oc.text)
             ]
-        low_ov = canonicalize_legal_text(sc.text).lower()
-        nh_ov, _ = extract_numeric_sla_from_text(low_ov)
-        ho = _rl.has_any(low_ov, _KW_MAP["hostile"]) or (
-            nh_ov is not None and nh_ov > 72.0
-        )
+        nh_ov, _ = extract_numeric_sla_from_text(sc.text)
+        weakens = overrides_and_weakens(sc.text)
+        abroad = bool(sc.extracted_metrics.get("foreign_venue_detected"))
         for tid in dict.fromkeys(tgts):
             if tid in c_by_id:
+                target = c_by_id[tid]
+                # A deadline in the overriding clause replaces the one it overrides.
+                late = nh_ov is not None and nh_ov > 72.0
+                ho = (
+                    (weakens and is_protective(target.text))
+                    or (
+                        late and "incident_notice_max_hours" in target.extracted_metrics
+                    )
+                    or (
+                        abroad
+                        and bool(target.extracted_metrics.get("malaysia_venue_or_law"))
+                    )
+                )
                 _ae(
                     sc.clause_id,
                     tid,

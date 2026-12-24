@@ -8,10 +8,11 @@ import io
 import re
 import zipfile
 from datetime import date
-from typing import TYPE_CHECKING, Any, TypeGuard
+from typing import TYPE_CHECKING, Any
 
 from lxml import etree
 
+from lexgraph_lah.compliance.clause_checks import clause_issues
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.drafting.ooxml_builder import validate_ooxml_package
@@ -151,17 +152,6 @@ def extract_docx_cross_ref_issues(ast_graph: _d.ContractASTGraph) -> list[str]:
     )
 
 
-def _is_num(val: Any) -> TypeGuard[int | float]:
-    return isinstance(val, (int, float)) and not isinstance(val, bool)
-
-
-def _bound_float(
-    env: _d.CompositeDeonticEnvelope, key: str, default: float | None
-) -> float | None:
-    b = env.resolved_bounds.get(key)
-    return float(b.strictest_value) if b and _is_num(b.strictest_value) else default
-
-
 def _rt_fail(msg: str, diag: dict[str, Any], **kw: Any) -> _d.DocxRoundTripVerification:
     return _d.DocxRoundTripVerification(
         post_remediation_verified=False,
@@ -196,28 +186,10 @@ def _evaluate_accepted_ast_breaches(
         )
         if not (fc.is_voluntary_guideline or fc.is_pre_commencement_advisory)
     ]
-    th, td = (
-        _bound_float(env, "incident_notice_max_hours", 72.0) or 72.0,
-        _bound_float(env, "full_report_max_days", None),
-    )
     for cn in ast_graph.clauses:
-        m = cn.extracted_metrics
-        nh, rd = m.get("incident_notice_max_hours"), m.get("full_report_max_days")
-        if _is_num(nh) and float(nh) > th:
-            breaches.append(
-                f"{cn.clause_id}:incident_notice_max_hours({float(nh):g}h>{th:g}h)"
-            )
-        if td is not None and _is_num(rd) and float(rd) > td:
-            breaches.append(
-                f"{cn.clause_id}:full_report_max_days({float(rd):g}d>{td:g}d)"
-            )
-        if m.get("processor_direct_liability") == "zero_statutory_liability_waiver":
-            breaches.append(f"{cn.clause_id}:zero_statutory_liability_waiver")
-        if (
-            "regulator_audit_access" in env.resolved_bounds
-            and m.get("regulator_audit_access") is False
-        ):
-            breaches.append(f"{cn.clause_id}:regulator_audit_access_waived")
+        for issue in clause_issues(cn.extracted_metrics, env, as_of_date, store):
+            if issue.severity in {_d.RiskSeverity.HIGH, _d.RiskSeverity.CRITICAL}:
+                breaches.append(f"{cn.clause_id}:{issue.metric}")
     breaches.extend(
         f"{t.overriding_clause_id}:shadow_override_trap->{t.target_clause_id}"
         for t in ast_graph.shadow_override_traps

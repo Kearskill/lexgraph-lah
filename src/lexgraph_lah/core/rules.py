@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from lexgraph_lah.security.attestation_ledger import AttestationLedger
 
 RM_AMOUNT_RE = re.compile(r"\bRM\s*([0-9][0-9,]*(?:\.\d+)?)\b", re.IGNORECASE)
+_WHOLE_WORD_MAX_CHARS = 4
 SEVERITY_RANK: dict[_d.RiskSeverity, int] = {
     _d.RiskSeverity.LOW: 1,
     _d.RiskSeverity.MEDIUM: 2,
@@ -61,12 +63,26 @@ def spans_for_nodes(
     return ids, objs
 
 
+@functools.lru_cache(maxsize=4096)
+def _keyword_re(keyword: str) -> re.Pattern[str]:
+    starts = r"(?<![^\W_])" if keyword[:1].isalnum() else ""
+    last = re.search(r"[^\W_]*$", keyword)
+    word = last[0] if last else ""
+    ends = ""
+    if word.isdigit():
+        ends = r"(?!\d)"
+    elif word and len(word) <= _WHOLE_WORD_MAX_CHARS:
+        ends = r"(?:e?s|e?d|ing)?(?![^\W_])"
+    return re.compile(starts + re.escape(keyword) + ends)
+
+
 def has_any(low: str, keywords: Iterable[str]) -> bool:
-    return any(kw in low for kw in keywords)
+    """True when a keyword stands in the text as a word, or starts one.
 
-
-def has_all_groups(low: str, groups: Sequence[tuple[str, ...]]) -> bool:
-    return all(any(kw in low for kw in grp) for grp in groups)
+    "exempt" finds "exemption", but "rmit" is not in "permitted" and short keywords must
+    be whole words: "comi" is not in "coming".
+    """
+    return any(kw in low and _keyword_re(kw).search(low) for kw in keywords)
 
 
 def canonical_json(payload: Any) -> str:
@@ -109,16 +125,6 @@ def active_filter(active_ids: set[str], candidates: Sequence[str]) -> list[str]:
         return list(candidates)
     filtered = [c for c in candidates if c in active_ids]
     return filtered or list(candidates)
-
-
-def eval_bool_metric_rules(
-    low: str,
-    rules: Sequence[tuple[str, tuple[str, ...]]],
-    metrics: dict[str, float | str | bool],
-) -> None:
-    for key, kws in rules:
-        if any(kw in low for kw in kws):
-            metrics[key] = True
 
 
 def parse_dsl_rows(table: str, ncols: int, sep: str = "|") -> list[tuple[str, ...]]:

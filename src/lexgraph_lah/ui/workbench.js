@@ -964,7 +964,7 @@ function renderPersonaCard(data) {
   if (!titleEl || !tagEl || !bodyEl) return;
 
   if (data.is_abstained) {
-    titleEl.textContent = 'Deterministic 0.78 Abstention Gate Triggered';
+    titleEl.textContent = 'Not Enough to Give an Answer';
     tagEl.textContent = 'ABSTAINED';
     tagEl.className = 'status-badge status-warning';
     bodyEl.innerHTML = `<div class="trap-alert mono" style="font-size:var(--text-xs);">${escapeHtml(data.abstention_reason)}</div>`;
@@ -1122,8 +1122,8 @@ function renderAuditResponse(data) {
 
   const risk = data.overall_risk || 'LOW';
   const verdictLabel = data.is_abstained
-    ? 'ABSTAINED (<0.78)'
-    : (risk === 'LOW' ? 'LOW RISK — COMPLIANT' : (risk === 'MEDIUM' ? 'MEDIUM RISK — ESCALATE' : `${risk} RISK — BREACH`));
+    ? 'ABSTAINED'
+    : (risk === 'LOW' ? 'LOW RISK — NO CONFLICT FOUND' : (risk === 'MEDIUM' ? 'MEDIUM RISK — ESCALATE' : `${risk} RISK — BREACH`));
   const rBadge = document.getElementById('overallRiskBadge');
   rBadge.textContent = verdictLabel;
   rBadge.className = data.is_abstained ? 'status-badge status-warning' : statusBadgeClass(risk);
@@ -1154,7 +1154,7 @@ function renderAuditResponse(data) {
   const findings = data.findings || [];
   LAST_FINDINGS_BY_IDX = findings;
   if (findings.length === 0) {
-    findingsContainer.innerHTML = '<div class="remediation-box">No high-risk clauses detected. Contract complies with active point-in-time statutes.</div>';
+    findingsContainer.innerHTML = '<div class="remediation-box">No conflict was found with the statutes checked for this date. This is an automated check, not legal clearance.</div>';
     if (window.innerWidth >= 1320 && statutes.length > 0) {
       ACTIVE_CLAUSE_CONTEXT = null;
       openBilingualDrawer(statutes[0].node_id);
@@ -1358,7 +1358,7 @@ function renderPdpaScanResponse(data) {
 
   const risk = data.overall_risk || 'LOW';
   const rBadge = document.getElementById('overallRiskBadge');
-  rBadge.textContent = data.is_abstained ? 'ABSTAINED (<0.78)' : `${risk} (${data.compliance_score_pct}% PASS)`;
+  rBadge.textContent = data.is_abstained ? 'ABSTAINED' : `${risk} (${data.compliance_score_pct}% OF CHECKS PASSED)`;
   rBadge.className = data.is_abstained ? 'status-badge status-warning' : statusBadgeClass(risk);
   document.getElementById('verdictSubheader').textContent = `Act 709 Gap Scan for ${data.document_id} as of ${data.as_of_date} (${data.territorial_scope})`;
 

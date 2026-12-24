@@ -27,7 +27,6 @@ from lexgraph_lah.attestation.bundle import (
 )
 from lexgraph_lah.deal_room.conflict_solver import verify_deal_room_coherence
 from lexgraph_lah.deal_room.store import DealRoomStore, InMemoryDealRoomBackend
-from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
 from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 from lexgraph_lah.ingestion.contract_ast import (
     _extract_paragraph_text,
@@ -42,7 +41,7 @@ from lexgraph_lah.negotiation.counter_docx_compiler import (
     _ensure_clause_prefix,
     _extract_paragraph_surface,
     _populate_paragraph_children,
-    _resolve_bilingual_remediation,
+    _resolve_remediation,
     compile_counter_redline_docx,
 )
 from lexgraph_lah.negotiation.docx_redline_critic import (
@@ -306,11 +305,6 @@ def test_hist06_bilingual_remediation_clamp_and_prefix(
 ) -> None:
     cid = f"SEC-{cid_num}{suffix}"
     assert cid in _ensure_clause_prefix(cid, "Notify within 1 hour.")
-    env = DeonticEnvelopeResolver(default_store).resolve(
-        regimes, date(2026, 9, 15), TerritorialScope.ALL_MALAYSIA
-    )
-    nb = env.resolved_bounds.get("incident_notice_max_hours")
-    limit_h = float(nb.strictest_value) if nb else 72.0
     delta = ClauseRedlineDelta(
         clause_id=cid,
         classification="DEONTIC_REGRESSION",
@@ -320,15 +314,10 @@ def test_hist06_bilingual_remediation_clamp_and_prefix(
         recommended_counter_redline="Notify within 1 hour.",
         violated_statute_ids=["PDPA-2010-SEC-9-V2"],
     )
-    remed, _ = _resolve_bilingual_remediation(
-        delta=delta, store=default_store, envelope=env
-    )
-    assert remed.startswith(cid)
-    if "BM:" in remed:
-        bm_part = remed.split("BM:", 1)[1]
-        bm_h, _ = extract_numeric_sla_from_text(bm_part)
-        if bm_h is not None:
-            assert bm_h <= limit_h
+    wording, provisions, in_malay = _resolve_remediation(delta, default_store)
+    # The contract gets the wording alone; the Act's text belongs in the comment.
+    assert wording == f"{cid}: Notify within 1 hour."
+    assert provisions and in_malay and in_malay.startswith("Act 709 SEC-9:")
 
 
 # --- HIST-07 / HIST-08 / HIST-09: ECMA-376 nested revisions, row context, clause hints ---
