@@ -18,8 +18,17 @@ import httpx
 
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
-from lexgraph_lah.graph.bilingual_router import normalize_and_expand_query
-from lexgraph_lah.graph.reranker import AUTHORITY_WEIGHTS, filter_by_territorial_scope
+from lexgraph_lah.graph.bilingual_router import (
+    normalize_and_expand_query,
+    phrase_re,
+    phrase_translations,
+)
+from lexgraph_lah.graph.citations import QuestionCitation, topic_of
+from lexgraph_lah.graph.reranker import (
+    AUTHORITY_WEIGHTS,
+    content_tokens,
+    filter_by_territorial_scope,
+)
 from lexgraph_lah.schemas import domain as _d
 
 if TYPE_CHECKING:
@@ -119,6 +128,8 @@ audit|auditing audits audited
 encrypt|encryption encrypted
 cryptograph|cryptographic
 crossborder|cross-border crossborder
+retain|retention retained retaining retains
+domin|dominant dominance
 """
 )
 _EN_STEM_VALS = frozenset(_EN_STEM_OVERRIDES.values())
@@ -145,7 +156,7 @@ CONCEPT_ONLINE_SAFETY_CHILD|ACT-866|under-16;minor age verification;harmful cont
 CONCEPT_LABOUR_TERRITORIAL|EA-1955,SABAH-CAP67,SARAWAK-CAP76,LABUAN-FSA|overtime multiplier;working hours;shift hours;kerja lebih masa;waktu bekerja;sabah labour;sarawak labour;labuan offshore|employment working hours overtime rates sabah cap 67 sarawak cap 76 labuan act 704 peninsular act 265
 CONCEPT_GIG_WORKERS_ACT872|ACT-872|gig workers;pekerja gig;act 872;akta 872;perkeso;algorithmic deactivation;penyahaktifan algoritma;gig workers tribunal;tribunal pekerja gig;service agreement schedule;jadual perjanjian perkhidmatan|gig workers act 872 perkeso remittance algorithmic deactivation tribunal waiver service agreement schedule
 CONCEPT_GOVERNMENT_PROCUREMENT_ACT882|ACT-882,ACT-864|government procurement;perolehan kerajaan;act 882;akta 882;procurement appeal tribunal;tribunal rayuan perolehan;rent-seeking transfer;pre-commencement advisory;gazetted pending commencement;act 864 s. 17(1)|government procurement act 882 gazetted pending commencement pre-commencement advisory rent-seeking sub-contracting procurement appeal tribunal act 864
-CONCEPT_BILINGUAL_ACT388|ACT-388|act 388;akta 388;section 63;seksyen 63;national language text;authoritative text;teks bahasa kebangsaan;interpretation acts 1948 and 1967|interpretation acts 1948 and 1967 act 388 section 63 national language bahasa melayu authoritative text prevails
+CONCEPT_BILINGUAL_ACT388|ACT-388|act 388;akta 388;section 63;seksyen 63;national language text;authoritative text;language version;versi bahasa;teks bahasa kebangsaan;interpretation acts 1948 and 1967|interpretation acts 1948 and 1967 act 388 section 63 national language bahasa melayu authoritative text prevails
 CONCEPT_ACT777_BO|ACT-777,SSM-BO,SSM-PD-7|beneficial owner;pemunya benefisial;act 777;akta 777;act a1701;e-bos;ebos;nominee shield;penama korporat;mbrs;pd 7/2021|companies act 2016 act 777 division 8a act a1701 beneficial ownership ssm e-bos 14 days 7 years retention nominee disclosure
 CONCEPT_CYBERCRIMES_2026|CYBER-2026|cybercrimes bill 2026;jenayah siber 2026;mydigital id;clause 61;digital evidence preservation;bukti digital|cybercrimes bill 2026 clauses 10 12 18 19 61 mydigital id credential delegation digital evidence repeals act 563
 """,
@@ -590,6 +601,7 @@ def _node_content_key(
 
 
 class BM25FIndex:
+    _UNKNOWN_WORD_WEIGHT: ClassVar[float] = 4.0  # that of a word in about 4 provisions
     FIELD_WEIGHTS: ClassVar[dict[str, float]] = {
         "title": 2.0,
         "section": 2.5,
@@ -712,6 +724,34 @@ class BM25FIndex:
             {nid: round(v, 4) for nid, v in tots.items()},
             {nid: sorted(fs) for nid, fs in mfs_map.items()},
         )
+
+    def coverage(self, topic: str) -> dict[str, float]:
+        """Share of a topic's words, rare ones counting more, that each provision uses.
+
+        A provision may use the word itself or a translation of the phrase it is in.
+        """
+        phrases = phrase_translations(topic.lower())
+        words: list[tuple[float, list[frozenset[str]]]] = []
+        for word in dict.fromkeys(content_tokens(topic)):
+            forms = tokenize_bilingual(word, include_stems=True)
+            weight = max(
+                (self._idf[t] for t in forms if t in self._idf),
+                default=self._UNKNOWN_WORD_WEIGHT,
+            )
+            ways = [frozenset({t}) for t in forms] + [
+                frozenset(tokenize_bilingual(t, include_stems=False))
+                for phrase, translations in phrases
+                if any(phrase_re(part).fullmatch(word) for part in phrase.split())
+                for t in translations
+            ]
+            words.append((weight, ways))
+        if not words:
+            return dict.fromkeys(self._doc_vocab, 1.0)
+        total = sum(w for w, _ in words)
+        return {
+            nid: sum(w for w, ways in words if any(way <= voc for way in ways)) / total
+            for nid, voc in self._doc_vocab.items()
+        }
 
     def score_node(
         self, node_id: str, query_tokens: list[str]
@@ -874,8 +914,21 @@ class HybridStatutoryRetriever:
         store: TemporalGraphStore | None = None,
         enable_temporal_filter: bool = True,
         enable_rrf_dense: bool = True,
+        is_question: bool = True,
     ) -> _d.RetrievalExplainResponse:
+        """Ranks the provisions in force on a date against a question or a passage.
+
+        A question that cites an Act or a section is answered from that Act or section only.
+        Pass is_question=False for contract text, which may cite one law and concern another.
+        With enable_rrf_dense=False it is a plain BM25 baseline, used to measure the rest.
+        """
         st, ed = store or self._get_store(), as_of_date or date.today()
+        clean_query = normalize_ocr_text(query) if enable_rrf_dense else query
+        # "The Singapore Employment Act" is not Act 265, although the title matches.
+        is_for = _has_exclusive_foreign_law_signal(query)
+        citation = QuestionCitation.parse(
+            clean_query if is_question and enable_rrf_dense and not is_for else ""
+        )
         thr = (
             settings.abstention_threshold
             if abstention_threshold is None
@@ -909,6 +962,7 @@ class HybridStatutoryRetriever:
                 tuple(sorted(nregs)),
                 enable_temporal_filter,
                 enable_rrf_dense,
+                is_question,
             )
             with _EXPLAIN_CACHE_LOCK:
                 if (ehit := _EXPLAIN_CACHE.get(eck)) is not None:
@@ -925,9 +979,7 @@ class HybridStatutoryRetriever:
                         rrf_k=ehit.rrf_k,
                         candidates=list(ehit.candidates),
                     )
-        nq, dl, et = normalize_and_expand_query(
-            normalize_ocr_text(query) if enable_rrf_dense else query
-        )
+        nq, dl, et = normalize_and_expand_query(clean_query)
         if enable_temporal_filter:
             valid = (
                 filter_by_territorial_scope(
@@ -1095,7 +1147,6 @@ class HybridStatutoryRetriever:
                         )
                         if o and o != sid:
                             _rec(e, o, sr)
-        is_for = _has_exclusive_foreign_law_signal(query)
         f_pen, max_rrf, platt_d = (
             (0.42 if is_for else 1.0),
             2.0 / (k + 1.0),
@@ -1107,10 +1158,19 @@ class HybridStatutoryRetriever:
             else frozenset()
         )
         rqd = max(1, len(rqt))
+        cited_ids = {n.node_id for n in valid if citation.is_exactly(n)}
+        # Every provision of a cited Act matches its name, so only the topic tells them apart.
+        topic = topic_of(clean_query) if citation.acts else ""
+        covered = idx.coverage(topic) if citation.acts else {}
+        if content_tokens(topic) and (cited_ids or len(citation.acts) > 1):
+            # After the cited section, offer the Acts' other sections on the same topic.
+            citation = citation._replace(sections=frozenset())
         entries: list[
             tuple[_d.StatutoryNode, float, float, float, float, float, float]
         ] = []
         for n in valid:
+            if citation.rules_out(n):
+                continue
             nid, bs, vs = n.node_id, bm_sc[n.node_id], vec_sc[n.node_id]
             br, vr, gb = (
                 (1.0 / (k + bm_r[nid]) if nid in bm_r else 0.0),
@@ -1179,6 +1239,11 @@ class HybridStatutoryRetriever:
                     max(0.0, min(0.99, eb * (0.65 if bs < 2.2 and vs < 0.35 else 1.0))),
                     4,
                 )
+            if nid in cited_ids:
+                cal = 0.99
+            elif covered:
+                z = 12.0 * (covered[nid] - 0.38)
+                cal = round(min(0.99, 1.0 / (1.0 + math.exp(-z))), 4)
             cands.append(
                 _d.RetrievalExplainCandidate(
                     node_id=nid,
@@ -1203,6 +1268,8 @@ class HybridStatutoryRetriever:
         top = sorted(
             cands,
             key=lambda c: (
+                c.node_id not in cited_ids,
+                -c.calibrated_score if covered else 0.0,
                 -c.rrf_score,
                 -c.calibrated_score,
                 c.authority_tier,
@@ -1211,6 +1278,10 @@ class HybridStatutoryRetriever:
         )[: max(1, top_k)]
         msc = max((c.calibrated_score for c in top), default=0.0)
         ab = not top or msc < thr
+        if citation.acts and not cands:
+            reason = f"ABSTAINED: The corpus holds no provision in force on {ed.isoformat()} that matches the Act or section cited."
+        else:
+            reason = f"ABSTAINED: Hybrid BM25F+Vector+RRF max calibrated score {msc:.4f} is below abstention threshold {thr:.2f}."
         resp = _d.RetrievalExplainResponse(
             query=query,
             detected_language=dl,
@@ -1218,9 +1289,7 @@ class HybridStatutoryRetriever:
             territorial_scope=sv,
             abstention_threshold=thr,
             is_abstained=ab,
-            abstention_reason=f"ABSTAINED: Hybrid BM25F+Vector+RRF max calibrated score {msc:.4f} is below abstention threshold {thr:.2f}."
-            if ab
-            else None,
+            abstention_reason=reason if ab else None,
             max_score=round(msc, 4),
             embedding_provider=self._embedder.provider_name,
             rrf_k=k,

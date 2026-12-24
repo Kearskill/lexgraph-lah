@@ -12,6 +12,9 @@ All notable changes to `lexgraph-lah` are documented in this file using [Keep a 
 - **Production installs:** `httpx` and `z3-solver` are now runtime dependencies, `docker-compose.prod.yml` installs the database drivers it needs, and requests no longer wait for an unreachable trace collector.
 - **CLI:** `pareto`, `myinvois-audit`, `--help` and mistyped commands no longer start the web server. An audit that finds nothing to scan exits with `2` instead of passing.
 - **GitHub Action:** Works from any repository, accepts several paths, and fails when the audit cannot run.
+- **Search and research:** A question that names an Act or a section is answered from that law as it stood on the date, or declined. `Section 40 Act 709` no longer returns other sections, `Section 12B PDPA` in 2024 no longer returns later law, and naming the PDPA no longer makes all its sections look equally relevant. Both endpoints now use the hybrid ranking engine.
+- **Bilingual lexicon:** Terms match whole words, so "permit" is no longer read as BNM RMiT, nor "jaminan" (guarantee) as hours.
+- **Regime labels:** The Penal Code, the Federal Constitution and *Cubic Electronics* are no longer labelled as PDPA provisions.
 
 ## [2.1.0] - 2026-12-21
 

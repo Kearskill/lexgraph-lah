@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from lexgraph_lah.graph.bilingual_router import normalize_and_expand_query
+from lexgraph_lah.graph.citations import cited_sections, section_number
 from lexgraph_lah.schemas import domain as _d
 
 _CONTENT_TOK_RE = re.compile(r"[a-z0-9.-]+")
@@ -134,7 +135,7 @@ def _char_trigram_cosine(a: str, b: str) -> float:
     return _cosine(*_trigram_profile(a), *_trigram_profile(b))
 
 
-def _content_tokens(text: str) -> list[str]:
+def content_tokens(text: str) -> list[str]:
     return [
         s
         for r in _CONTENT_TOK_RE.findall(text.lower())
@@ -172,16 +173,10 @@ def _get_cached_node_features(
                 node.text,
             )
         ).lower()
-        sec_n = (
-            node.section_code.lower()
-            .replace("sec-", "")
-            .replace("seksyen-", "")
-            .replace("art-", "")
-        )
         feats = (
             blob,
-            frozenset(_content_tokens(blob)),
-            sec_n,
+            frozenset(content_tokens(blob)),
+            section_number(node.section_code),
             node.act_number.lower(),
             node.act_name.lower(),
             (node.gazette_ref or "").lower(),
@@ -205,11 +200,11 @@ _QCtx = tuple[
 
 
 def _prepare_query_context(query: str, norm_q: str, exp: list[str]) -> _QCtx:
-    qtok = _content_tokens(query) or [
+    qtok = content_tokens(query) or [
         t for t in _ALNUM_TOK_RE.findall(query.lower()) if len(t) >= 2
     ]
     qset = set(qtok)
-    etok = {t for t in _content_tokens(" ".join(exp)) if t not in qset}
+    etok = {t for t in content_tokens(" ".join(exp)) if t not in qset}
     return (
         qtok,
         etok,
@@ -217,44 +212,6 @@ def _prepare_query_context(query: str, norm_q: str, exp: list[str]) -> _QCtx:
         norm_q,
         *_trigram_profile(query.lower()),
         *_trigram_profile(norm_q),
-    )
-
-
-def _score_node_prepared(q_ctx: _QCtx, node: _d.StatutoryNode) -> float:
-    qtok, etok, phrases, norm_q, qtr, qnr, qtn, qnn = q_ctx
-    if not qtok:
-        return 0.0
-    (blob, ntok, sec_n, act_no, act_nm, gaz), (nt, nn) = _get_cached_node_features(node)
-    dm = sum(1 for t in qtok if t in ntok or t in blob)
-    em = sum(1 for t in etok if t in ntok or t in blob)
-    if dm == 0 and em == 0:
-        return round(min(0.32, _cosine(qtr, qnr, nt, nn) * 0.65), 4)
-    ql = max(1.0, float(len(qtok)))
-    cov = max(dm / ql, min(1.0, (dm + em * 0.85) / ql) * 0.96)
-    pb = 0.10 if any(p in blob for p in phrases) else 0.0
-    sb = (
-        (
-            0.14
-            if sec_n
-            and any(
-                f"{pfx} {sec_n}" in norm_q or f"sec-{sec_n}" in norm_q
-                for pfx in ("section", "seksyen", "article", "perkara")
-            )
-            else 0.0
-        )
-        + (0.08 if act_no in norm_q or act_nm in norm_q else 0.0)
-        + (0.10 if gaz and gaz in norm_q else 0.0)
-    )
-    return round(
-        max(0.0, min(1.0, 0.80 * cov + 0.14 * _cosine(qtn, qnn, nt, nn) + pb + sb)), 4
-    )
-
-
-def compute_hybrid_relevance_score(
-    query: str, normalized_query: str, expanded_terms: list[str], node: _d.StatutoryNode
-) -> float:
-    return _score_node_prepared(
-        _prepare_query_context(query, normalized_query, expanded_terms), node
     )
 
 
@@ -376,7 +333,7 @@ def rerank_statutes_and_spans(
     raw_dots = _dot_postings(idx.postings, qtr, qnr, n_docs) if qtok else []
     norm_dots = _dot_postings(idx.postings, qtn, qnn, n_docs) if qtok else []
     ql = max(1.0, float(len(qtok)))
-    sec_pfxs = ("section", "seksyen", "article", "perkara")
+    sections = cited_sections(query)
     spans: list[_d.ScoredSourceSpan] = []
     max_sc = 0.0
     for i in range(n_docs):
@@ -401,15 +358,7 @@ def rerank_statutes_and_spans(
                 cov = max(dm / ql, min(1.0, (dm + em * 0.85) / ql) * 0.96)
                 pb = 0.10 if any(p in blob for p in phrases) else 0.0
                 sb = (
-                    (
-                        0.14
-                        if sec_n
-                        and any(
-                            f"{pfx} {sec_n}" in norm_q or f"sec-{sec_n}" in norm_q
-                            for pfx in sec_pfxs
-                        )
-                        else 0.0
-                    )
+                    (0.14 if sec_n in sections else 0.0)
                     + (0.08 if act_no in norm_q or act_nm in norm_q else 0.0)
                     + (0.10 if gaz and gaz in norm_q else 0.0)
                 )

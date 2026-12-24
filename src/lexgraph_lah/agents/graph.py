@@ -797,6 +797,7 @@ def _compute_text_relevance(
             top_k=5,
             abstention_threshold=threshold,
             candidate_nodes=active_statutes,
+            is_question=False,
         )
         best, is_ab = max(best, hr.max_score), (is_ab and hr.is_abstained)
     return is_ab, round(best, 4)

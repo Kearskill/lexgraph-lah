@@ -1156,8 +1156,8 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             territorial_scope="Labuan",
             check_kind="retrieval_abstention",
             contract_text=(
-                "Labuan Financial Services and Securities Act 2010 Act 704 offshore entity "
-                "secrecy disclosure confidentiality Labuan."
+                "Labuan Financial Services and Securities Act 2010 Act 704 licence to carry on "
+                "offshore financial business in or from Labuan."
             ),
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"LABUAN-FSA-SEC-10-V1"},

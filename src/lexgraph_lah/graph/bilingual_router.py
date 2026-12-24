@@ -1,6 +1,8 @@
 import re
+from functools import lru_cache
 
-# Bidirectional Malaysian Legal Bilingual Lexicon (Bahasa Melayu <-> English)
+# Bidirectional Malaysian Legal Bilingual Lexicon (Bahasa Melayu <-> English).
+# XWK rows are "key | names of the Act | topics it covers".
 
 _BR_TABLE = """
 B2E | akta perlindungan data peribadi | personal data protection act;act 709;pdpa
@@ -147,6 +149,7 @@ E2B | reasonable compensation | pampasan munasabah;ganti rugi;seksyen 75
 E2B | liquidated damages | ganti rugi jumlah tertentu;ganti rugi;seksyen 75
 E2B | cheating | penipuan;seksyen 420;kanun keseksaan
 E2B | amendment | pindaan
+E2B | penalty | penalti;denda;penjara;fine;imprisonment
 E2B | data breach | pecah data;kebocoran data;pelanggaran data peribadi
 E2B | breach notification | notis pelanggaran data;pemberitahuan pelanggaran data;72 jam
 E2B | data processor | pemproses data
@@ -222,51 +225,107 @@ E2B | beneficial owner | pemunya benefisial;akta 777;seksyen 60a;e-bos
 E2B | corporate nominee | penama korporat;akta 777;seksyen 60a
 E2B | cybercrimes bill 2026 | rang undang-undang jenayah siber 2026;klausa 61;mydigital id
 XWK | act 709 | act 709;akta 709;personal data protection act 2010;akta perlindungan data peribadi 2010;pdpa
-XWK | act 854 | act 854;akta 854;cyber security act 2024;akta keselamatan siber 2024;p.u. (a) 220/2024;ncii;nacsa
+XWK | act 854 | act 854;akta 854;cyber security act 2024;akta keselamatan siber 2024 | p.u. (a) 220/2024;ncii;nacsa
 XWK | bnm rmit | bnm rmit;rmit;risk management in technology;pengurusan risiko teknologi;bnm/rh/pd 028-98
 XWK | act 574 | act 574;akta 574;penal code;kanun keseksaan
-XWK | act 136 | act 136;akta 136;contracts act 1950;akta kontrak 1950
+XWK | act 136 | act 136;akta 136;contracts act 1950;akta kontrak 1950 | liquidated damages;ganti rugi jumlah tertentu
 XWK | act 265 | act 265;akta 265;employment act 1955;akta kerja 1955
+XWK | sabah cap67 | cap. 67;sabah labour ordinance;ordinan buruh sabah
+XWK | sarawak cap76 | cap. 76;sarawak labour ordinance;ordinan buruh sarawak
 XWK | federal constitution | federal constitution;perlembagaan persekutuan
 XWK | act 388 | act 388;akta 388;interpretation acts 1948 and 1967;akta tafsiran 1948 dan 1967
 XWK | act 704 | act 704;akta 704;labuan financial services and securities act 2010;akta perkhidmatan kewangan dan sekuriti labuan 2010
 XWK | act 658 | act 658;akta 658;electronic commerce act 2006;akta perdagangan elektronik 2006
 XWK | act 864 | act 864;akta 864;data sharing act 2025;akta perkongsian data 2025
 XWK | act 866 | act 866;akta 866;online safety act 2025;akta keselamatan dalam talian 2025
-XWK | act 873 | act 873;akta 873;consumer credit act 2025;akta kredit pengguna 2025;bnpl;skp
+XWK | act 872 | act 872;akta 872;gig workers act 2025;akta pekerja gig 2025 | gig worker;pekerja gig
+XWK | act 873 | act 873;akta 873;consumer credit act 2025;akta kredit pengguna 2025 | bnpl;skp
+XWK | act 877 | act 877;akta 877;cross-border insolvency act 2026;akta insolvensi rentas sempadan 2026 | cross-border insolvency;insolvensi rentas sempadan
+XWK | act 882 | act 882;akta 882;government procurement act 2026;akta perolehan kerajaan 2026 | government procurement;perolehan kerajaan
 XWK | act 562 | act 562;akta 562;digital signature act 1997;akta tandatangan digital 1997
 XWK | act 563 | act 563;akta 563;computer crimes act 1997;akta jenayah komputer 1997
-XWK | act 378 | act 378;akta 378;stamp act 1949;akta setem 1949;sdsas;duti setem
-XWK | act 53 | act 53;akta 53;income tax act 1967;akta cukai pendapatan 1967;myinvois;e-invoice;e-invois
+XWK | act 378 | act 378;akta 378;stamp act 1949;akta setem 1949 | sdsas;stamp duty;duti setem
+XWK | act 53 | act 53;akta 53;income tax act 1967;akta cukai pendapatan 1967 | myinvois;e-invoice;e-invois
+XWK | act 599 | act 599;akta 599;consumer protection act 1999;akta perlindungan pengguna 1999 | unfair contract term
+XWK | act 694 | act 694;akta 694;malaysian anti-corruption commission act 2009;akta suruhanjaya pencegahan rasuah malaysia 2009;macc act 2009;akta sprm 2009 | corruption;bribery;rasuah
+XWK | act 712 | act 712;akta 712;competition act 2010;akta persaingan 2010 | anti-competitive;cartel;kartel
+XWK | act 713 | act 713;akta 713;competition commission act 2010;akta suruhanjaya persaingan 2010
+XWK | act 758 | act 758;akta 758;financial services act 2013;akta perkhidmatan kewangan 2013 | banking secrecy;kerahsiaan perbankan
 XWK | mosti aige | mosti aige;aige;national guidelines on ai governance and ethics;garis panduan tadbir urus dan etika ai
-XWK | act 777 | act 777;akta 777;act a1701;companies act 2016;akta syarikat 2016;beneficial owner;pemunya benefisial;e-bos
-XWK | cybercrimes bill 2026 | cybercrimes bill 2026;rang undang-undang jenayah siber 2026;jenayah siber 2026;mydigital id
+XWK | act 777 | act 777;akta 777;act a1701;companies act 2016;akta syarikat 2016 | beneficial owner;pemunya benefisial;e-bos
+XWK | cybercrimes bill 2026 | cybercrimes bill 2026;rang undang-undang jenayah siber 2026;jenayah siber 2026 | mydigital id
 """
 
 
 def _build_br_tables() -> tuple[
-    dict[str, list[str]], dict[str, list[str]], dict[str, tuple[str, ...]]
+    dict[str, list[str]],
+    dict[str, list[str]],
+    dict[str, tuple[str, ...]],
+    dict[str, tuple[str, ...]],
 ]:
     b2e: dict[str, list[str]] = {}
     e2b: dict[str, list[str]] = {}
-    xwk: dict[str, tuple[str, ...]] = {}
+    names: dict[str, tuple[str, ...]] = {}
+    topics: dict[str, tuple[str, ...]] = {}
     for raw in _BR_TABLE.strip().splitlines():
         kind, key, vals = raw.split(" | ", 2)
-        items = vals.split(";")
-        if kind == "B2E":
-            b2e[key] = items
-        elif kind == "E2B":
-            e2b[key] = items
+        if kind == "XWK":
+            act_names, _, act_topics = vals.partition(" | ")
+            names[key] = tuple(act_names.split(";"))
+            topics[key] = tuple(act_topics.split(";")) if act_topics else ()
         else:
-            xwk[key] = tuple(items)
-    return b2e, e2b, xwk
+            (b2e if kind == "B2E" else e2b)[key] = vals.split(";")
+    return b2e, e2b, names, topics
 
 
-BM_TO_EN_PHRASES, EN_TO_BM_PHRASES, STATUTE_CROSSWALK_ALIASES = _build_br_tables()
+BM_TO_EN_PHRASES, EN_TO_BM_PHRASES, ACT_NAMES, ACT_TOPICS = _build_br_tables()
+STATUTE_CROSSWALK_ALIASES: dict[str, tuple[str, ...]] = {
+    key: names + ACT_TOPICS[key] for key, names in ACT_NAMES.items()
+}
+_TITLE_YEAR_RE = re.compile(r" (\d{4}(?: (?:and|dan) \d{4})?)$")
 _BM_MARKERS_RAW = """akta apakah bagaimana bawah berkanun boleh buruh dalam denda dengan di ganti hari hukuman jam kalau kanun ke kebocoran kena keseksaan keselamatan kewangan kontrak liabiliti luar mahkamah majikan ordinan pampasan pecah pegawai pekeliling pekerja pelanggaran pemproses pengguna penipuan penjara penyimpanan penzahiran peraturan peribadi perkara perlembagaan perlindungan persetujuan pesisir pesuruhjaya pindaan prinsip rayuan rentas rugi sahih seksyen sempadan subjek syarat tafsiran tanggungan tiada tidak tinggi undang-undang untuk wajib warta"""
 _EN_MARKERS_RAW = """access act article authoritative breach cheating circular code commissioner compensation consent constitution contracts court cross-border damages days disclosure employee employer equality fine gazette hours how imprisonment integrity interpretation labour labuan liability notification officer offshore ordinance overtime penal penalty personal principle processor protection retention section security subject under user waive what with"""
 _BM_MARKERS = set(_BM_MARKERS_RAW.split())
 _EN_MARKERS = set(_EN_MARKERS_RAW.split())
+
+
+@lru_cache(maxsize=1024)
+def phrase_re(phrase: str) -> re.Pattern[str]:
+    """Matches a phrase as whole words, also in the plural or with a Malay "-nya" ending.
+
+    A title ending in a year also matches without it, or with the year before or after, since
+    an Act is often cited by the year of its bill. Any other year is a different law:
+    Singapore's Personal Data Protection Act 2012 is not Act 709.
+    """
+    if m := _TITLE_YEAR_RE.search(phrase):
+        years = [m.group(1)]
+        if years[0].isdigit():
+            years += [str(int(years[0]) - 1), str(int(years[0]) + 1)]
+        title = re.escape(phrase[: m.start()])
+        body = rf"{title}(?: (?:{'|'.join(years)})|(?! \d{{4}}))"
+    elif phrase.endswith("ty"):
+        body = rf"{re.escape(phrase[:-1])}(?:y|ies)"
+    else:
+        body = rf"{re.escape(phrase)}(?:s|es|nya)?"
+    return re.compile(rf"(?<![a-z0-9]){body}(?![a-z0-9])")
+
+
+def mentions(lowered: str, phrase: str) -> bool:
+    """Whether lower-case text contains a phrase of the lexicon as whole words."""
+    stem = _TITLE_YEAR_RE.sub("", phrase)
+    if stem.endswith("ty"):
+        stem = stem[:-1]
+    return stem in lowered and phrase_re(phrase).search(lowered) is not None
+
+
+def phrase_translations(lowered: str) -> list[tuple[str, list[str]]]:
+    """Phrases of the lexicon that lower-case text contains, each with its translations."""
+    return [
+        (phrase, translations)
+        for table in (BM_TO_EN_PHRASES, EN_TO_BM_PHRASES)
+        for phrase, translations in table.items()
+        if mentions(lowered, phrase)
+    ]
 
 
 def resolve_cross_lingual_statute_aliases(query: str) -> list[str]:
@@ -275,7 +334,7 @@ def resolve_cross_lingual_statute_aliases(query: str) -> list[str]:
     matched: list[str] = []
     seen: set[str] = set()
     for aliases in STATUTE_CROSSWALK_ALIASES.values():
-        if any(alias in lowered for alias in aliases):
+        if any(mentions(lowered, alias) for alias in aliases):
             for alias in aliases:
                 if alias not in seen:
                     seen.add(alias)
@@ -335,15 +394,9 @@ def normalize_and_expand_query(query: str) -> tuple[str, str, list[str]]:
     for alias in resolve_cross_lingual_statute_aliases(lowered):
         _add_term(alias)
 
-    for phrase, translations in BM_TO_EN_PHRASES.items():
-        if phrase in lowered:
-            for t in translations:
-                _add_term(t)
-
-    for phrase, translations in EN_TO_BM_PHRASES.items():
-        if phrase in lowered:
-            for t in translations:
-                _add_term(t)
+    for _, translations in phrase_translations(lowered):
+        for t in translations:
+            _add_term(t)
 
     # Add sub-tokens from expanded phrases
     for phrase in expanded_terms:

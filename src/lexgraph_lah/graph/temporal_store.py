@@ -20,9 +20,7 @@ from lexgraph_lah.graph.bilingual_router import normalize_and_expand_query
 from lexgraph_lah.graph.reranker import (
     AUTHORITY_LABELS,
     AUTHORITY_WEIGHTS,
-    compute_hybrid_relevance_score,
     filter_by_territorial_scope,
-    rerank_statutes_and_spans,
 )
 from lexgraph_lah.schemas.domain import (
     DEFAULT_LEGAL_DISCLAIMER,
@@ -37,6 +35,7 @@ from lexgraph_lah.schemas.domain import (
     PointInTimeResearchRequest,
     PointInTimeResearchResponse,
     ProvisionLineageResponse,
+    RetrievalExplainResponse,
     RetrievalSearchResponse,
     ScoredSourceSpan,
     SourceSpan,
@@ -399,6 +398,7 @@ _CONT_LEVELS = frozenset(
     }
 )
 _INF_ORD = 9_999_999
+_MAX_ANSWERS = 12  # provisions offered per question; each language version counts
 _TEMPLATE_LOCK = threading.RLock()
 _DEFAULT_STORE_TEMPLATE: "TemporalGraphStore | None" = None
 _ORIG_SEED_FN: Any = None
@@ -1136,6 +1136,32 @@ class TemporalGraphStore:
         chain.reverse()
         return chain
 
+    def _rank(
+        self,
+        question: str,
+        nodes: list[StatutoryNode],
+        as_of_date: date,
+        territorial_scope: TerritorialScope | str | None,
+        threshold: float,
+    ) -> tuple[RetrievalExplainResponse, dict[str, float]]:
+        """Returns the ranking and, best first, the score of each provision that answers."""
+        from lexgraph_lah.retrieval.hybrid_retriever import default_hybrid_retriever
+
+        found = default_hybrid_retriever.explain(
+            query=question,
+            as_of_date=as_of_date,
+            territorial_scope=territorial_scope,
+            top_k=_MAX_ANSWERS,
+            abstention_threshold=threshold,
+            candidate_nodes=nodes,
+            store=self,
+        )
+        return found, {
+            c.node_id: c.calibrated_score
+            for c in found.candidates
+            if c.calibrated_score >= threshold
+        }
+
     def search_with_abstention(
         self,
         query: str,
@@ -1153,54 +1179,42 @@ class TemporalGraphStore:
             include_translations=True,
             territorial_scope=territorial_scope,
         )
-        is_abs, max_sc, norm_q, det_l, spans = rerank_statutes_and_spans(
-            query=query,
-            nodes=active,
-            abstention_threshold=abstention_threshold,
-            territorial_scope=territorial_scope,
+        norm_q, det_l, _ = normalize_and_expand_query(query)
+        found, scores = self._rank(
+            query, active, eff_d, territorial_scope, abstention_threshold
         )
-        if is_abs:
-            from lexgraph_lah.retrieval.hybrid_retriever import default_hybrid_retriever
-
-            hr = default_hybrid_retriever.explain(
-                query=query,
-                as_of_date=eff_d,
-                territorial_scope=territorial_scope,
-                top_k=5,
-                abstention_threshold=abstention_threshold,
-                candidate_nodes=active,
-                store=self,
+        max_sc = found.max_score
+        spans = [
+            ScoredSourceSpan(
+                span=sp,
+                node_id=n.node_id,
+                act_name=n.act_name,
+                authority_tier=n.authority_tier,
+                authority_label=AUTHORITY_LABELS.get(
+                    n.authority_tier, f"Tier {int(n.authority_tier)}"
+                ),
+                territorial_scope=n.territorial_scope,
+                gazette_ref=n.gazette_ref,
+                vector_score=score,
+                authority_weight=(aw := AUTHORITY_WEIGHTS.get(n.authority_tier, 0.70)),
+                final_score=round(
+                    max(
+                        0.0, 0.75 * score + 0.25 * aw - (0.25 if n.is_overruled else 0)
+                    ),
+                    4,
+                ),
+                bilingual_node_id=n.translation_node_id,
             )
-            if not hr.is_abstained and hr.candidates:
-                hs = [
-                    ScoredSourceSpan(
-                        span=sp,
-                        node_id=n.node_id,
-                        act_name=n.act_name,
-                        authority_tier=n.authority_tier,
-                        authority_label=AUTHORITY_LABELS.get(
-                            n.authority_tier, f"Tier {int(n.authority_tier)}"
-                        ),
-                        territorial_scope=n.territorial_scope,
-                        gazette_ref=n.gazette_ref,
-                        vector_score=c.calibrated_score,
-                        authority_weight=AUTHORITY_WEIGHTS.get(n.authority_tier, 0.70),
-                        final_score=c.calibrated_score,
-                        bilingual_node_id=n.translation_node_id,
-                    )
-                    for c in hr.candidates
-                    if c.calibrated_score >= abstention_threshold
-                    and (n := self._nodes.get(c.node_id)) is not None
-                    for sp in n.source_spans
-                ]
-                if hs:
-                    spans, max_sc, is_abs = hs, hr.max_score, False
+            for nid, score in scores.items()
+            for n in (self._nodes[nid],)
+            for sp in n.source_spans
+        ]
         sv = (
             territorial_scope.value
             if isinstance(territorial_scope, TerritorialScope)
             else territorial_scope
         )
-        if is_abs:
+        if not spans:
             return RetrievalSearchResponse(
                 query=query,
                 normalized_query=norm_q,
@@ -1442,46 +1456,28 @@ class TemporalGraphStore:
             else req.territorial_scope
         )
         with measure_latency_ms() as elapsed:
-            norm_q, det_l, exp_t = normalize_and_expand_query(req.query)
-            cands = self.query_point_in_time(
-                as_of_date=eff_d,
-                include_citations=False,
-                include_translations=False,
-                include_containers=False,
-                include_cases=False,
-                territorial_scope=req.territorial_scope,
+            norm_q, det_l, _ = normalize_and_expand_query(req.query)
+            _, scores = self._rank(
+                req.query,
+                self.query_point_in_time(
+                    as_of_date=eff_d,
+                    include_citations=False,
+                    include_translations=False,
+                    include_containers=False,
+                    include_cases=True,
+                    territorial_scope=req.territorial_scope,
+                ),
+                eff_d,
+                req.territorial_scope,
+                thr,
             )
-            scores: dict[str, float] = {}
-            matched: list[StatutoryNode] = []
-            for n in cands:
-                scores[n.node_id] = sc = compute_hybrid_relevance_score(
-                    query=req.query,
-                    normalized_query=norm_q,
-                    expanded_terms=exp_t,
-                    node=n,
-                )
-                if sc >= thr:
-                    matched.append(n)
-            m_cases: dict[str, tuple[StatutoryNode, float]] = {}
-            if not matched:
-                for cn in filter_by_territorial_scope(
-                    [
-                        n
-                        for n in self._nodes.values()
-                        if n.hierarchy_level == HierarchyLevel.CASE
-                        and self._is_node_valid_on(n, eff_d)
-                    ],
-                    req.territorial_scope,
-                ):
-                    if (
-                        cs := compute_hybrid_relevance_score(
-                            query=req.query,
-                            normalized_query=norm_q,
-                            expanded_terms=exp_t,
-                            node=cn,
-                        )
-                    ) >= thr:
-                        m_cases[cn.node_id] = (cn, cs)
+            hits = [self._nodes[nid] for nid in scores]
+            matched = [n for n in hits if n.hierarchy_level != HierarchyLevel.CASE]
+            m_cases = {
+                n.node_id: (n, scores[n.node_id])
+                for n in hits
+                if n.hierarchy_level == HierarchyLevel.CASE
+            }
 
             def _abstain(reason: str, cq: str = "") -> PointInTimeResearchResponse:
                 return PointInTimeResearchResponse(
@@ -1551,15 +1547,7 @@ class TemporalGraphStore:
                         and (ct := self._nodes.get(e.target_id))
                         and self._is_node_valid_on(ct, eff_d)
                     ):
-                        _add_exp(
-                            ct,
-                            max(
-                                0.70,
-                                compute_hybrid_relevance_score(
-                                    req.query, norm_q, exp_t, ct
-                                ),
-                            ),
-                        )
+                        _add_exp(ct, 0.70)
 
             t_map: dict[str, AmendmentTimelineEntry] = {}
             lin_ids: set[str] = set(trav_ids)
@@ -2013,7 +2001,7 @@ ACT | {"act_name":"Personal Data Protection Act 2010","act_number":"Act 709","au
 NODE | PDPA-2010-ACT | ACT-709 | Personal Data Protection Act 2010 [Act 709]: An Act to regulate the processing of personal data in commercial transactions. | 
 ACT | {"act_name":"Personal Data Protection Act 2010","act_number":"Act 709","authority_tier":2,"territorial_scope":["All Malaysia"],"gazette_ref":"Act 709","regime_code":"ACT_709","valid_from":"2013-11-15","language":"en","hierarchy_level":"Part","status":"ACTIVE"}
 NODE | PDPA-2010-PART-II | PART-II | Part II — Personal Data Protection Principles (Sections 5 to 12B). |  | {"parent_node_id":"PDPA-2010-ACT","part_code":"PART-II"}
-ACT | {"act_number":"Federal Constitution","authority_tier":1,"territorial_scope":["All Malaysia"],"regime_code":"ACT_709","valid_from":"1957-08-31","hierarchy_level":"Section","status":"ACTIVE"}
+ACT | {"act_number":"Federal Constitution","authority_tier":1,"territorial_scope":["All Malaysia"],"regime_code":"FEDERAL_CONSTITUTION","valid_from":"1957-08-31","hierarchy_level":"Section","status":"ACTIVE"}
 BI | FC-ART-8-V1 | ART-8 | Article 8 (Equality): All persons are equal before the law and entitled to the equal protection of the law. There shall be no discrimination against citizens on the ground of religion, race, descent, place of birth or gender. | Perkara 8 (Kesamarataan): Semua orang adalah sama rata di sisi undang-undang dan berhak mendapat perlindungan yang sama rata di sisi undang-undang tanpa diskriminasi. |  | {"auth":"en","en":{"act_name":"Federal Constitution","gazette_ref":"Federal Constitution Art. 8","language":"en","span":{"span_id":"SPAN-FC-ART-8-EN","pdf_page":19,"start_char":120,"end_char":338,"text":"Article 8 (Equality): All persons are equal before the law and entitled to the equal protection of the law."}},"bm":{"act_name":"Perlembagaan Persekutuan","gazette_ref":"Perlembagaan Persekutuan Perkara 8","span":{"span_id":"SPAN-FC-ART-8-BM","section_id":"PERKARA-8","canonical_citation":"Federal Constitution PERKARA-8","language":"bm","pdf_page":19,"start_char":120,"end_char":295}}}
 ACT | {"act_number":"Act 709","authority_tier":2,"territorial_scope":["All Malaysia"],"regime_code":"ACT_709","valid_from":"2013-11-15","hierarchy_level":"Section","status":"ACTIVE","parent_node_id":"PDPA-2010-PART-II","part_code":"PART-II"}
 BI | PDPA-2010-SEC-9-V1 | SEC-9 | Section 9 (Security Principle - 2010): A data user shall take practical steps to protect personal data from any loss, misuse, modification, unauthorized or accidental access or disclosure. No mandatory statutory breach notification timeline is prescribed under the 2010 baseline. | Seksyen 9 (Prinsip Keselamatan - 2010): Seseorang pengguna data hendaklah mengambil langkah praktikal untuk melindungi data peribadi daripada apa-apa kehilangan, salah guna, ubah suaian, akses atau penzahiran tanpa kebenaran atau secara tidak sengaja. |  | {"en":{"act_name":"Personal Data Protection Act 2010","gazette_ref":"Act 709 (P.U. (B) 464/2013)","language":"en","span":{"span_id":"SPAN-PDPA-SEC-9-V1-EN","pdf_page":17,"start_char":412,"end_char":675,"text":"Section 9 (Security Principle - 2010): A data user shall take practical steps to protect personal data from any loss, misuse, modification, unauthorized or accidental access or disclosure."}},"bm":{"act_name":"Akta Perlindungan Data Peribadi 2010","gazette_ref":"Akta 709 (P.U. (B) 464/2013)","span":{"span_id":"SPAN-PDPA-SEC-9-V1-BM","section_id":"SEKSYEN-9","canonical_citation":"Act 709 SEKSYEN-9","language":"bm","pdf_page":17,"start_char":390,"end_char":642,"text":"Seksyen 9 (Prinsip Keselamatan - 2010): Seseorang pengguna data hendaklah mengambil langkah praktikal untuk melindungi data peribadi."}}}
@@ -2047,9 +2035,9 @@ ACT | {"act_number":"Act 388","authority_tier":2,"territorial_scope":["All Malay
 BI | ACT-388-SEC-63-V1 | SEC-63 | Section 63 (Authoritative Text of Bilingual Laws - Act 388): Where a written law is enacted in both the national language and English, the text in the national language shall be the authoritative text unless otherwise prescribed by order of the Yang di-Pertuan Agong. | Seksyen 63 (Teks Sahih Undang-Undang Dwibahasa - Akta 388): Jika sesuatu undang-undang bertulis diperbuat dalam bahasa kebangsaan dan bahasa Inggeris, teks dalam bahasa kebangsaan hendaklah menjadi teks sahih melainkan diperuntukkan selainnya melalui perintah Yang di-Pertuan Agong. |  | {"en":{"act_name":"Interpretation Acts 1948 and 1967","gazette_ref":"Act 388","language":"en"},"bm":{"act_name":"Akta Tafsiran 1948 dan 1967","gazette_ref":"Akta 388","span":{"language":"bm"}}}
 ACT | {"act_number":"Act 136","authority_tier":2,"territorial_scope":["All Malaysia"],"regime_code":"ACT_136","valid_from":"1950-05-23","hierarchy_level":"Section","status":"ACTIVE"}
 BI | ACT-136-SEC-75-V1 | SEC-75 | Section 75 (Compensation for breach of contract where penalty stipulated for): When a contract has been broken, if a sum is named in the contract as the amount to be paid in case of such breach, the party complaining of the breach is entitled to receive reasonable compensation not exceeding the amount so named. | Seksyen 75 (Pampasan bagi pecah kontrak jika penalti ditetapkan): Apabila suatu kontrak telah dipecahkan, pihak yang menuntut berhak menerima pampasan munasabah yang tidak melebihi amaun yang dinamakan dalam kontrak tersebut. | ACT-136-S75-REASONABLE-COMPENSATION | {"bm_dc":"","auth":"en","en":{"act_name":"Contracts Act 1950","gazette_ref":"Act 136 (Revised 1974)","language":"en"},"bm":{"act_name":"Akta Kontrak 1950","gazette_ref":"Akta 136 (Disemak 1974)","language":"ms"}}
-ACT | {"act_number":"Act 574","authority_tier":2,"territorial_scope":["All Malaysia"],"regime_code":"ACT_709","valid_from":"1997-08-07","hierarchy_level":"Section","status":"ACTIVE"}
+ACT | {"act_number":"Act 574","authority_tier":2,"territorial_scope":["All Malaysia"],"regime_code":"ACT_574","valid_from":"1997-08-07","hierarchy_level":"Section","status":"ACTIVE"}
 BI | ACT-574-SEC-420-V1 | SEC-420 | Section 420 (Cheating and dishonestly inducing delivery of property): Whoever cheats and thereby dishonestly induces the person deceived to deliver any property shall be punished with imprisonment for a term not less than one year and not more than ten years. | Seksyen 420 (Menipu dan dengan curangnya mendorong supaya harta diserahkan): Barang siapa menipu dan dengan jalan demikian mendorong orang yang diperdayakan itu menyerahkan apa-apa harta hendaklah diseksa dengan penjara tidak kurang satu tahun. |  | {"en":{"act_name":"Penal Code","gazette_ref":"Act 574","language":"en"},"bm":{"act_name":"Kanun Keseksaan","gazette_ref":"Akta 574","language":"ms"}}
-ACT | {"act_name":"Cubic Electronics Sdn Bhd v Mars Telecommunications Sdn Bhd","act_number":"[2019] 6 MLJ 15","authority_tier":4,"territorial_scope":["All Malaysia"],"gazette_ref":null,"regime_code":"ACT_709","valid_from":"2018-11-21","language":"en","hierarchy_level":"Case","status":"ACTIVE"}
+ACT | {"act_name":"Cubic Electronics Sdn Bhd v Mars Telecommunications Sdn Bhd","act_number":"[2019] 6 MLJ 15","authority_tier":4,"territorial_scope":["All Malaysia"],"gazette_ref":null,"regime_code":"ACT_136","valid_from":"2018-11-21","language":"en","hierarchy_level":"Case","status":"ACTIVE"}
 NODE | CASE-FC-2019-CUBIC | PARA-65 | Federal Court [2019] 6 MLJ 15 (FC): Held under Section 75 of the Contracts Act 1950 [Act 136] that an innocent party is entitled to enforce a liquidated damages clause up to the stipulated sum if there is a legitimate commercial interest and the sum is not unconscionably disproportionate. |  | {"case_citation":"[2019] 6 MLJ 15 (FC)","court_name":"Federal Court (Mahkamah Persekutuan)","span":{"doc_id":"mlj-2019-6-15","source_uri":"https://lom.agc.gov.my/cases/mlj-2019-6-15","canonical_citation":"[2019] 6 MLJ 15 (FC), para 65","pdf_page":34}}
 EDGE | CASE-FC-2019-CUBIC | ACT-136-SEC-75-V1 | INTERPRETS | 2018-11-21 | 
 ACT | {"act_name":"JPDP Commissioner Circular on Appointment of Data Protection Officer","act_number":"JPDP Circular 01/2025","authority_tier":7,"territorial_scope":["All Malaysia"],"gazette_ref":"JPDP Circular 01/2025","regime_code":"ACT_709","valid_from":"2025-06-01","gazette_date":"2025-02-25","language":"en","hierarchy_level":"Section","status":"ACTIVE"}
