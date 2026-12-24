@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tomllib
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,13 @@ REQUIRED_FAIL_FAST_VARS: tuple[str, ...] = (
     "JWT_SECRET",
     "LEXGRAPH_ATTESTATION_SEED",
 )
+
+# Python driver that each selectable database backend imports at startup.
+BACKEND_DRIVERS: dict[str, str] = {
+    "postgres": "psycopg",
+    "neo4j": "neo4j",
+    "redis": "redis",
+}
 
 FORBIDDEN_DEFAULT_SECRET_TOKENS: tuple[str, ...] = (
     "lexgraph-dev-password",
@@ -268,6 +276,44 @@ def validate_pyproject_and_dockerfile_extras(
     return errors
 
 
+def validate_compose_backend_drivers(
+    compose_data: dict[str, Any], pyproject_text: str
+) -> list[str]:
+    """Ensures the API image installs a driver for every database backend it selects."""
+    api = (compose_data.get("services") or {}).get("lexgraph-api") or {}
+    build = api.get("build")
+    build_args = (build.get("args") if isinstance(build, dict) else None) or {}
+    install_extras = str(build_args.get("INSTALL_EXTRAS") or "")
+
+    extras = (
+        tomllib.loads(pyproject_text)
+        .get("project", {})
+        .get("optional-dependencies", {})
+    )
+    requested = (
+        list(extras)
+        if "--all-extras" in install_extras
+        else re.findall(r"--extra[ =](\S+)", install_extras)
+    )
+    installed = {
+        re.split(r"[^A-Za-z0-9._-]", requirement.strip(), maxsplit=1)[0]
+        for extra in requested
+        for requirement in extras.get(extra, [])
+    }
+
+    environment = api.get("environment") or {}
+    selected = {
+        "postgres" if str(value).startswith("postgresql://") else str(value)
+        for value in environment.values()
+    }
+    return [
+        f"Service 'lexgraph-api' selects the '{backend}' backend but its image does "
+        f"not install `{driver}`: pass the matching `--extra` in build.args.INSTALL_EXTRAS."
+        for backend, driver in BACKEND_DRIVERS.items()
+        if backend in selected and driver not in installed
+    ]
+
+
 def validate_prod_config(root_dir: Path | None = None) -> list[str]:
     """Runs all static production configuration invariant checks against `root_dir`."""
     base = root_dir or ROOT_DIR
@@ -287,6 +333,12 @@ def validate_prod_config(root_dir: Path | None = None) -> list[str]:
             errors.append("docker-compose.prod.yml did not parse to a YAML mapping.")
         else:
             errors.extend(validate_compose_dict(parsed_compose, raw_text=raw_compose))
+            if pyproject_path.is_file():
+                errors.extend(
+                    validate_compose_backend_drivers(
+                        parsed_compose, pyproject_path.read_text(encoding="utf-8")
+                    )
+                )
 
     if not dockerfile_path.is_file():
         errors.append(f"Missing {dockerfile_path}")

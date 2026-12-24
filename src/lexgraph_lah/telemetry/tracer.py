@@ -69,8 +69,9 @@ class TelemetryRegistry:
                 )
                 from phoenix.otel import register
 
+                # batch: export in the background, so requests never wait for the collector
                 tracer_provider = register(
-                    endpoint=endpoint, project_name="lexgraph-lah"
+                    endpoint=endpoint, project_name="lexgraph-lah", batch=True
                 )
                 LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
                 self._otel_initialized = True

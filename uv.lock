@@ -1124,6 +1124,7 @@ dependencies = [
     { name = "arize-phoenix-otel" },
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "langchain-core" },
     { name = "langchain-google-genai" },
     { name = "langgraph" },
@@ -1132,6 +1133,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "z3-solver" },
 ]
 
 [package.optional-dependencies]
@@ -1153,7 +1155,6 @@ redis = [
 [package.dev-dependencies]
 dev = [
     { name = "crosshair-tool" },
-    { name = "httpx" },
     { name = "hypothesis" },
     { name = "lxml-stubs" },
     { name = "mypy" },
@@ -1163,7 +1164,6 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "ruff" },
     { name = "types-pyyaml" },
-    { name = "z3-solver" },
 ]
 
 [package.metadata]
@@ -1171,6 +1171,7 @@ requires-dist = [
     { name = "arize-phoenix-otel", specifier = ">=0.17.3" },
     { name = "cryptography", specifier = ">=44.0.0" },
     { name = "fastapi", specifier = ">=0.162.0" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "langchain-core", specifier = ">=1.7.6" },
     { name = "langchain-google-genai", specifier = ">=4.4.3" },
     { name = "langgraph", specifier = ">=1.2.20" },
@@ -1185,13 +1186,13 @@ requires-dist = [
     { name = "redis", marker = "extra == 'enterprise'", specifier = ">=5.2.0" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=5.2.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
+    { name = "z3-solver", specifier = ">=5.5.0.0" },
 ]
 provides-extras = ["postgres", "neo4j", "redis", "enterprise"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "crosshair-tool", specifier = ">=0.0.116" },
-    { name = "httpx", specifier = ">=0.28.1" },
     { name = "hypothesis", specifier = ">=6.170.24" },
     { name = "lxml-stubs", specifier = ">=0.5.1" },
     { name = "mypy", specifier = ">=2.4.1" },
@@ -1201,7 +1202,6 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=1.4.1.post1" },
     { name = "ruff", specifier = ">=0.17.4" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20261122" },
-    { name = "z3-solver", specifier = ">=5.5.0.0" },
 ]
 
 [[package]]

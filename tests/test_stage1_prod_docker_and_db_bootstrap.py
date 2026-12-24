@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import copy
+import subprocess
+import sys
+import tomllib
 from datetime import date
+from importlib.metadata import packages_distributions
 from pathlib import Path
 
 import pytest
@@ -26,6 +30,7 @@ from lexgraph_lah.security.attestation_ledger import (
 )
 from lexgraph_lah.security.auth import APIKeyRegistry
 from scripts.verify_prod_config import (
+    validate_compose_backend_drivers,
     validate_compose_dict,
     validate_dockerfile_text,
     validate_env_example_text,
@@ -88,6 +93,92 @@ def test_prod_compose_validator_rejects_security_regressions() -> None:
     assert any("cryptography" in err for err in py_errs)
     assert any("optional-dependencies" in err for err in py_errs)
     assert any("INSTALL_EXTRAS" in err for err in py_errs)
+
+
+def _production_distributions() -> set[str]:
+    """Names of the packages that `uv sync --no-dev` installs, read from uv.lock."""
+    lock = tomllib.loads((ROOT_DIR / "uv.lock").read_text(encoding="utf-8"))
+    found: set[tuple[str, str]] = set()
+    pending = [("lexgraph-lah", "")]
+    while pending:
+        name, extra = pending.pop()
+        if (name, extra) in found:
+            continue
+        found.add((name, extra))
+        for package in (p for p in lock["package"] if p["name"] == name):
+            for dep in (
+                package.get("optional-dependencies", {}).get(extra, [])
+                if extra
+                else package.get("dependencies", [])
+            ):
+                pending += [(dep["name"], e) for e in ("", *dep.get("extra", []))]
+    return {name for name, _ in found}
+
+
+def test_every_module_imports_with_production_dependencies_only() -> None:
+    """Dev-only packages (as z3 once was) must not be needed to start the server or CLI."""
+    production = _production_distributions()
+    dev_only = [
+        module
+        for module, dists in packages_distributions().items()
+        if not production & {d.lower().replace("_", "-") for d in dists}
+    ]
+    assert "pytest" in dev_only
+    script = """
+import importlib, pkgutil, sys
+sys.modules.update(dict.fromkeys(sys.argv[1:]))  # None makes `import x` fail
+import lexgraph_lah
+for module in pkgutil.walk_packages(lexgraph_lah.__path__, "lexgraph_lah."):
+    importlib.import_module(module.name)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, *dev_only],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_requests_do_not_wait_for_an_unreachable_trace_collector() -> None:
+    """The quick start runs without Phoenix; each request once took 40 s in that case."""
+    script = """
+import os
+from fastapi.testclient import TestClient
+from lexgraph_lah.main import app
+from lexgraph_lah.telemetry.tracer import telemetry_registry
+assert telemetry_registry.init_otel(endpoint="http://127.0.0.1:9/v1/traces")
+assert TestClient(app).get("/health").status_code == 200
+os._exit(0)
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=30)
+
+
+@pytest.mark.parametrize(
+    ("install_extras", "missing_drivers"),
+    [
+        ("--extra enterprise", []),
+        ("--extra postgres --extra neo4j", []),
+        ("--extra postgres", ["neo4j"]),
+        ("", ["psycopg", "neo4j"]),
+    ],
+)
+def test_prod_compose_installs_a_driver_for_each_selected_backend(
+    install_extras: str, missing_drivers: list[str]
+) -> None:
+    compose = yaml.safe_load(
+        (ROOT_DIR / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    )
+    compose["services"]["lexgraph-api"]["build"]["args"] = {
+        "INSTALL_EXTRAS": install_extras
+    }
+    errors = validate_compose_backend_drivers(
+        compose, (ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    assert len(errors) == len(missing_drivers)
+    for error, driver in zip(errors, missing_drivers, strict=True):
+        assert f"`{driver}`" in error
 
 
 def test_deterministic_ed25519_seed_across_restarts() -> None:

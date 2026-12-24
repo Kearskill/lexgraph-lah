@@ -99,6 +99,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # Database drivers for the PostgreSQL and Neo4j backends selected below
+        INSTALL_EXTRAS: "--extra enterprise"
     container_name: lexgraph-api-prod
     restart: unless-stopped
     user: "10001:10001"
