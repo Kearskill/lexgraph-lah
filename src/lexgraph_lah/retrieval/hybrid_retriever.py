@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import logging
 import math
 import operator
 import re
 import threading
+import time
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from datetime import date
@@ -34,6 +36,8 @@ from lexgraph_lah.schemas import domain as _d
 if TYPE_CHECKING:
     from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 
+_LOG = logging.getLogger(__name__)
+_EXTERNAL_RETRY_SECONDS = 60.0
 TerritorialTierLiteral = Literal["Sabah", "Sarawak", "Labuan", "Peninsular", "Federal"]
 _STOPWORDS_RAW = "a ada adalah an and are as at atau bagi bahawa be boleh by can dalam dan dari daripada dengan di do does for from how if in ini into is it its itu jika juga ke kepada kerana lah may must of oleh on or our pada sebagai secara serta shall should supaya that the their this tidak to under untuk was were what when where which who why will with within without yang"
 _STOPWORDS: set[str] = set(_STOPWORDS_RAW.split())
@@ -813,6 +817,8 @@ class HybridStatutoryRetriever:
         self._embedder = (
             embedder if embedder is not None else build_embedding_provider()
         )
+        self._offline_embedder = DeterministicSubwordEmbedder(settings.embedding_dim)
+        self._skip_external_until = 0.0
         self._rrf_k = max(1, int(rrf_k))
         self._doc_vec_cache: dict[tuple[str, str, str], Sequence[float]] = {}
 
@@ -824,11 +830,14 @@ class HybridStatutoryRetriever:
         return self._store
 
     def _skey(
-        self, n: _d.StatutoryNode, lk: dict[str, _d.StatutoryNode]
+        self,
+        n: _d.StatutoryNode,
+        lk: dict[str, _d.StatutoryNode],
+        embedder: EmbeddingProvider,
     ) -> tuple[Any, ...]:
         return (
-            self._embedder.provider_name,
-            self._embedder.dimensions,
+            embedder.provider_name,
+            embedder.dimensions,
             *_node_content_key(
                 n, lk.get(n.translation_node_id) if n.translation_node_id else None
             ),
@@ -848,58 +857,68 @@ class HybridStatutoryRetriever:
                 _SHARED_SUBWORD_VEC_CACHE.clear()
             _SHARED_SUBWORD_VEC_CACHE[sk] = vec
 
-    def _get_node_vector(
-        self, n: _d.StatutoryNode, *, node_lookup: dict[str, _d.StatutoryNode]
-    ) -> Sequence[float]:
-        ik = (self._embedder.provider_name, n.node_id, n.content_hash)
-        if (cv := self._doc_vec_cache.get(ik)) is not None:
-            return cv
-        sk = (
-            self._skey(n, node_lookup)
-            if self._embedder.provider_name == "subword-deterministic-v1"
-            else None
-        )
-        if sk is not None and (sv := _SHARED_SUBWORD_VEC_CACHE.get(sk)) is not None:
-            self._put_vec(ik, sv, None)
-            return sv
-        vec = tuple(
-            self._embedder.embed_texts(
-                [_node_embedding_text(n, node_lookup=node_lookup)]
-            )[0]
-        )
-        self._put_vec(ik, vec, sk)
-        return vec
-
-    def _warm_node_vectors(
-        self, nodes: list[_d.StatutoryNode], *, node_lookup: dict[str, _d.StatutoryNode]
-    ) -> None:
-        use_sh = self._embedder.provider_name == "subword-deterministic-v1"
+    def _node_vectors(
+        self,
+        nodes: list[_d.StatutoryNode],
+        node_lookup: dict[str, _d.StatutoryNode],
+        embedder: EmbeddingProvider,
+    ) -> dict[str, Sequence[float]]:
+        use_sh = embedder.provider_name == "subword-deterministic-v1"
+        out: dict[str, Sequence[float]] = {}
         missing: list[_d.StatutoryNode] = []
         for n in nodes:
-            ik = (self._embedder.provider_name, n.node_id, n.content_hash)
-            if ik in self._doc_vec_cache:
-                continue
-            if (
-                use_sh
-                and (sv := _SHARED_SUBWORD_VEC_CACHE.get(self._skey(n, node_lookup)))
-                is not None
+            ik = (embedder.provider_name, n.node_id, n.content_hash)
+            if (cv := self._doc_vec_cache.get(ik)) is not None:
+                out[n.node_id] = cv
+            elif use_sh and (
+                sv := _SHARED_SUBWORD_VEC_CACHE.get(
+                    self._skey(n, node_lookup, embedder)
+                )
             ):
                 self._put_vec(ik, sv, None)
+                out[n.node_id] = sv
             else:
                 missing.append(n)
         if missing:
-            for n, v in zip(
-                missing,
-                self._embedder.embed_texts(
-                    [_node_embedding_text(n, node_lookup=node_lookup) for n in missing]
-                ),
-                strict=False,
-            ):
+            texts = [_node_embedding_text(n, node_lookup=node_lookup) for n in missing]
+            # A short reply raises here, and explain() then ranks offline.
+            for n, v in zip(missing, embedder.embed_texts(texts), strict=True):
                 self._put_vec(
-                    (self._embedder.provider_name, n.node_id, n.content_hash),
-                    tuple(v),
-                    self._skey(n, node_lookup) if use_sh else None,
+                    (embedder.provider_name, n.node_id, n.content_hash),
+                    vec := tuple(v),
+                    self._skey(n, node_lookup, embedder) if use_sh else None,
                 )
+                out[n.node_id] = vec
+        return out
+
+    def _embed(
+        self,
+        text: str,
+        nodes: list[_d.StatutoryNode],
+        node_lookup: dict[str, _d.StatutoryNode],
+    ) -> tuple[EmbeddingProvider, list[float], dict[str, Sequence[float]]]:
+        """Embeds a text and the provisions to compare it with, using one provider for all.
+
+        If an external service fails, the offline embedder takes over for a minute.
+        """
+        external = not isinstance(self._embedder, DeterministicSubwordEmbedder)
+        if not external or time.monotonic() >= self._skip_external_until:
+            try:
+                vectors = self._node_vectors(nodes, node_lookup, self._embedder)
+                return self._embedder, self._embedder.embed_query(text), vectors
+            except (httpx.HTTPError, ValueError, TypeError) as exc:
+                if not external:
+                    raise
+                _LOG.warning(
+                    "Embedding service %s failed (%s). Ranking with the offline embedder for %.0f s.",
+                    self._embedder.provider_name,
+                    type(exc).__name__,
+                    _EXTERNAL_RETRY_SECONDS,
+                )
+                self._skip_external_until = time.monotonic() + _EXTERNAL_RETRY_SECONDS
+        offline = self._offline_embedder
+        vectors = self._node_vectors(nodes, node_lookup, offline)
+        return offline, offline.embed_query(text), vectors
 
     def explain(
         self,
@@ -1054,23 +1073,19 @@ class HybridStatutoryRetriever:
                     if len(_BM25_SNAPSHOT_CACHE) >= 64:
                         _BM25_SNAPSHOT_CACHE.pop(next(iter(_BM25_SNAPSHOT_CACHE)))
                     _BM25_SNAPSHOT_CACHE[skey] = idx = built
+        embedder, qv = self._embedder, list[float]()
+        node_vecs: dict[str, Sequence[float]] = {}
         if enable_rrf_dense:
-            self._warm_node_vectors(valid, node_lookup=nlook)
             qc = set(_detect_concept_clusters(query))
             qf = " ".join((query, nq, " ".join(et), " ".join(c.lower() for c in qc)))
-            qt, qv = (
-                tokenize_bilingual(qf, include_stems=True),
-                self._embedder.embed_query(qf),
-            )
+            qt = tokenize_bilingual(qf, include_stems=True)
+            embedder, qv, node_vecs = self._embed(qf, valid, nlook)
         else:
-            qc, qt, qv = set[str](), tokenize_bilingual(query, include_stems=False), []
+            qc, qt = set[str](), tokenize_bilingual(query, include_stems=False)
         bm_sc, mf_map = idx.score_all(qt, [n.node_id for n in valid])
         vec_sc = {
             n.node_id: (
-                round(
-                    _cosine_similarity(qv, self._get_node_vector(n, node_lookup=nlook)),
-                    4,
-                )
+                round(_cosine_similarity(qv, node_vecs[n.node_id]), 4)
                 if enable_rrf_dense
                 else 0.0
             )
@@ -1291,11 +1306,11 @@ class HybridStatutoryRetriever:
             is_abstained=ab,
             abstention_reason=reason if ab else None,
             max_score=round(msc, 4),
-            embedding_provider=self._embedder.provider_name,
+            embedding_provider=embedder.provider_name,
             rrf_k=k,
             candidates=top,
         )
-        if eck is not None:
+        if eck is not None and embedder is self._embedder:
             with _EXPLAIN_CACHE_LOCK:
                 if len(_EXPLAIN_CACHE) >= 512:
                     _EXPLAIN_CACHE.pop(next(iter(_EXPLAIN_CACHE)))

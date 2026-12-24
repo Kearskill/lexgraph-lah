@@ -2,11 +2,16 @@
 
 from datetime import date
 
+import httpx
 import pytest
 
 from lexgraph_lah.graph.bilingual_router import normalize_and_expand_query
 from lexgraph_lah.graph.citations import QuestionCitation, cited_acts, cited_sections
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
+from lexgraph_lah.retrieval.hybrid_retriever import (
+    HybridStatutoryRetriever,
+    LiveHTTPEmbeddingAdapter,
+)
 from lexgraph_lah.schemas.domain import PointInTimeResearchRequest
 
 BEFORE, AFTER = date(2024, 6, 15), date(2026, 3, 15)
@@ -113,3 +118,30 @@ def test_lexicon_terms_match_whole_words() -> None:
     assert normalize_and_expand_query("The Vendor shall permit inspection.")[2] == []
     assert normalize_and_expand_query("Vendor memberi jaminan prestasi.")[2] == []
     assert "bnm" in normalize_and_expand_query("RMiT incident reporting")[2]
+
+
+def test_search_survives_an_embedding_service_that_is_down(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    calls: list[str] = []
+
+    def _down(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(503)
+
+    retriever = HybridStatutoryRetriever(
+        embedder=LiveHTTPEmbeddingAdapter(
+            api_url="https://embeddings.example.com/v1/embeddings",
+            api_key="secret-key",
+            transport=httpx.MockTransport(_down),
+        )
+    )
+    for question in ("breach notification deadline", "data protection officer"):
+        found = retriever.explain(query=question, as_of_date=AFTER)
+        assert not found.is_abstained
+        assert found.embedding_provider == "subword-deterministic-v1"
+    assert len(calls) == 1  # not retried on every request
+    retriever._skip_external_until = 0.0
+    retriever.explain(query="breach notification deadline", as_of_date=AFTER)
+    assert len(calls) == 2  # tried again once the pause is over
+    assert "HTTPStatusError" in caplog.text and "secret-key" not in caplog.text
