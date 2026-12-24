@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import zipfile
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 
 from lexgraph_lah.spreadsheet.xlsx_coords import (
     col_letters_to_index,
@@ -22,6 +22,14 @@ from lexgraph_lah.spreadsheet.xlsx_firewall_rules import (
     XlsxFirewallResult,
     parse_safe_xml,
 )
+from lexgraph_lah.spreadsheet.xlsx_numbers import (
+    NumberKind,
+    counts_from_1904,
+    read_number_kinds,
+)
+
+# Excel shows and compares 15 digits; the file may hold 73.56999999999999 for 73.57.
+_EXCEL_PRECISION = Context(prec=15, traps=[InvalidOperation])
 
 
 @dataclass(slots=True)
@@ -34,6 +42,7 @@ class ParsedCell:
     raw_value: Decimal | str | bool | None = None
     formula: str | None = None
     cached_value: Decimal | str | bool | None = None
+    kind: NumberKind = ""
 
 
 @dataclass(slots=True)
@@ -45,17 +54,6 @@ class ParsedSheet:
     max_row: int = 0
     max_col: int = 0
 
-    def grid_rows(self) -> list[list[ParsedCell | None]]:
-        rows: list[list[ParsedCell | None]] = []
-        for r in range(1, self.max_row + 1):
-            row_cells = [
-                self.cells.get(f"{index_to_col_letters(c)}{r}")
-                for c in range(1, self.max_col + 1)
-            ]
-            if any(cell is not None for cell in row_cells):
-                rows.append(row_cells)
-        return rows
-
 
 @dataclass(slots=True)
 class ParsedWorkbook:
@@ -64,6 +62,7 @@ class ParsedWorkbook:
     sheets: dict[str, ParsedSheet] = field(default_factory=dict)
     sheet_order: list[str] = field(default_factory=list)
     firewall: XlsxFirewallResult | None = None
+    from_1904: bool = False
 
 
 def _coerce_scalar(raw: str | None, ctype: str) -> Decimal | str | bool | None:
@@ -77,7 +76,7 @@ def _coerce_scalar(raw: str | None, ctype: str) -> Decimal | str | bool | None:
     if not txt:
         return None
     try:
-        dec = Decimal(txt)
+        dec = _EXCEL_PRECISION.create_decimal(txt)
         return dec if dec.is_finite() else raw
     except InvalidOperation:
         return raw
@@ -94,6 +93,10 @@ def parse_xlsx_workbook(
 
     with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
         names = set(zf.namelist())
+        kinds = read_number_kinds(zf, names)
+        wb.from_1904 = counts_from_1904(
+            parse_safe_xml(zf.read("xl/workbook.xml"), "xl/workbook.xml")
+        )
         shared_strings: list[str] = []
         if "xl/sharedStrings.xml" in names:
             ss_root = parse_safe_xml(
@@ -134,7 +137,7 @@ def parse_xlsx_workbook(
                         continue
                     if row_i in h_rows or col_i in h_cols:
                         continue
-                    ctype = c_el.get("t", "")
+                    ctype, style = c_el.get("t", ""), c_el.get("s", "")
                     f_el = c_el.find(f"{{{MAIN_NS}}}f")
                     v_el = c_el.find(f"{{{MAIN_NS}}}v")
                     is_el = c_el.find(f"{{{MAIN_NS}}}is")
@@ -166,6 +169,7 @@ def parse_xlsx_workbook(
                         raw_value=None if formula else raw_scalar,
                         formula=formula,
                         cached_value=raw_scalar if formula else None,
+                        kind=kinds.get(int(style), "") if style.isdigit() else "",
                     )
                     sheet.max_row = max(sheet.max_row, row_i)
                     sheet.max_col = max(sheet.max_col, col_i)

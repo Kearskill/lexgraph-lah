@@ -197,11 +197,11 @@ def get_v20_expansion_scenarios() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             case_id="BENCH-127-XLSX-CLOSED-LOOP-COMPILATION-PII",
-            title="Closed-Loop Remediated .xlsx Zero-Breach Verification & Cross-Tenant PII",
+            title="Review Copy Keeps Every Figure, Masks PII & Isolates Tenants",
             reference_date=d_sep,
             regimes=["ACT_53", "ACT_873", "ACT_709"],
             check_kind="v2_xlsx_engine",
-            contract_text="Compile remediated workbook.",
+            contract_text="Compile review copy of a workbook.",
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids=set(),
             metadata={"subkind": "xlsx_compile_pii"},

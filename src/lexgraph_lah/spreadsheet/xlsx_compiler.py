@@ -1,37 +1,76 @@
-"""Closed-loop OpenXML .xlsx remediation & Ed25519 attestation compiler."""
+"""Compiles the review copy of a schedule: its figures as they are, beside what was found."""
 
 from __future__ import annotations
 
 import hashlib
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
+from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.graph.deontic_solver import (
+    ALL_SUPPORTED_REGIMES,
+    DeonticEnvelopeResolver,
+    normalize_regimes,
+)
+from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     ReversiblePIIVault,
     default_pii_session_store,
 )
-from lexgraph_lah.schemas.domain import ComplianceAttestationManifest, TerritorialScope
+from lexgraph_lah.schemas.domain import TerritorialScope
 from lexgraph_lah.security.attestation_ledger import (
     AttestationLedger,
-    compute_manifest_sha256,
     default_attestation_ledger,
 )
+from lexgraph_lah.spreadsheet.formula_eval import evaluate_workbook_formulas
+from lexgraph_lah.spreadsheet.xlsx_columns import SheetView, read_layout
 from lexgraph_lah.spreadsheet.xlsx_firewall import inspect_xlsx_security
-from lexgraph_lah.spreadsheet.xlsx_remediate import (
-    XlsxCompileMetadata,
-    clean_sheet_label,
-    remediate_header,
-    remediate_row_values,
+from lexgraph_lah.spreadsheet.xlsx_models import XlsxReviewMetadata, XlsxScheduleFinding
+from lexgraph_lah.spreadsheet.xlsx_parser import parse_xlsx_workbook
+from lexgraph_lah.spreadsheet.xlsx_review_sheets import (
+    Rows,
+    annotated,
+    attestation_sheet,
+    findings_sheet,
+    free_name,
+    source_rows,
+    summary_sheet,
 )
-from lexgraph_lah.spreadsheet.xlsx_scanner import XlsxAuditReport, scan_xlsx_schedule
-from lexgraph_lah.spreadsheet.xlsx_xml_helpers import CellSpec, assemble_xlsx_bytes
+from lexgraph_lah.spreadsheet.xlsx_scanner import audit_workbook
+from lexgraph_lah.spreadsheet.xlsx_xml_helpers import assemble_xlsx_bytes
 
 
-def compile_remediated_xlsx(
+def _notes_by_row(
+    findings: list[XlsxScheduleFinding], sheet: str
+) -> dict[int, tuple[str, str]]:
+    by_row: dict[int, list[XlsxScheduleFinding]] = defaultdict(list)
+    for f in findings:
+        if f.sheet == sheet:
+            by_row[f.row].append(f)
+    return {
+        row: (" ".join(f.summary for f in fs), " ".join(f.action for f in fs))
+        for row, fs in by_row.items()
+    }
+
+
+def holds_source_values(output: bytes, source: dict[str, Rows]) -> bool:
+    """Reads the finished file back and compares every source cell."""
+    written = evaluate_workbook_formulas(parse_xlsx_workbook(output))
+    views = {n: SheetView(s, written) for n, s in written.workbook.sheets.items()}
+    return all(
+        views[sheet].shown(col, row) == value
+        for sheet, rows in source.items()
+        for row, cells in enumerate(rows, start=1)
+        for col, value in enumerate(cells, start=1)
+    )
+
+
+def compile_review_workbook(
     xlsx_bytes: bytes,
     *,
-    document_id: str = "XLSX-REMED-001",
+    document_id: str = "XLSX-REVIEW-001",
     as_of_date: date | None = None,
     regimes: list[str] | None = None,
     tenant_id: str = "default-tenant",
@@ -40,140 +79,80 @@ def compile_remediated_xlsx(
     ledger: AttestationLedger | None = None,
     rehydrate_pii: bool = False,
     total_contract_value_myr: Decimal | None = None,
-) -> tuple[bytes, XlsxCompileMetadata]:
-    """Compiles a closed-loop 3-sheet remediated `.xlsx` verified to 0 firewall & statutory breaches."""
-    vstore = pii_store or default_pii_session_store
-    att_ledger = ledger or default_attestation_ledger
-    audit: XlsxAuditReport = scan_xlsx_schedule(
+) -> tuple[bytes, XlsxReviewMetadata]:
+    """Returns the schedule with findings and actions added, and a signed receipt.
+
+    No figure is ever changed: a corrected amount, order number or deadline has to come
+    from the people who know the facts.
+    """
+    pii = pii_store or default_pii_session_store
+    laws = normalize_regimes(regimes or list(ALL_SUPPORTED_REGIMES))
+    audit, workbook = audit_workbook(
         xlsx_bytes,
         document_id=document_id,
         as_of_date=as_of_date,
-        regimes=regimes,
+        regimes=laws,
         tenant_id=tenant_id,
         audit_session_id=audit_session_id,
-        pii_store=vstore,
+        pii_store=pii,
         total_contract_value_myr=total_contract_value_myr,
     )
+    known = pii.load_session(tenant_id, audit.audit_session_id) or {}
+    vault = ReversiblePIIVault(initial_mapping=known)
 
-    loaded_map = (
-        vstore.load_session(tenant_id, audit.audit_session_id)
-        if rehydrate_pii
-        else None
+    source: dict[str, Rows] = {}
+    reviewed: list[tuple[str, Rows]] = []
+    for name in workbook.workbook.sheet_order:
+        view = SheetView(workbook.workbook.sheets[name], workbook)
+        source[name] = source_rows(view, vault, rehydrate=rehydrate_pii)
+        notes = _notes_by_row(audit.schedule_findings, name)
+        header_row = read_layout(view).header_row
+        reviewed.append((name, annotated(source[name], notes, header_row)))
+
+    store = get_default_temporal_store()
+    cited = [nid for f in audit.schedule_findings for nid in f.statute_ids]
+    span_ids, spans = _rl.spans_for_nodes(store, cited)
+    envelope = DeonticEnvelopeResolver(store).resolve(
+        regimes=laws, as_of_date=audit.as_of_date
     )
-    rehydrator = ReversiblePIIVault(initial_mapping=loaded_map) if loaded_map else None
-
-    rem_rows: list[list[CellSpec]] = []
-    for sname, rows in audit.evaluated_sheets.items():
-        if not rows:
-            continue
-        if not rem_rows:
-            rem_rows.append(
-                [*[remediate_header(h) for h in rows[0]], "Source_Schedule"]
-            )
-        lbl = clean_sheet_label(sname)
-        for r_i, row in enumerate(rows[1:], start=2):
-            rem_cells = remediate_row_values(row, r_i, rows[0], rehydrator=rehydrator)
-            rem_rows.append([*rem_cells, lbl])
-    if not rem_rows:
-        rem_rows = [["Item", "Status"], ["No line items", "COMPLIANT"]]
-
-    exp = audit.exposure_report
-    cap_val = exp.contractual_cap_myr or Decimal("0.00")
-    duty_pay = exp.stamp_duty_assessment.total_payable_myr
-    sum_val = exp.statutory_fine_ceiling_myr + exp.unhedged_exposure_gap_myr + duty_pay
-    max_val = max(
-        cap_val, exp.statutory_fine_ceiling_myr, exp.unhedged_exposure_gap_myr, duty_pay
-    )
-    sheet1: list[list[CellSpec]] = [
-        ["Metric", "Value_MYR", "Notes"],
-        ["Contractual_Cap_MYR", cap_val, exp.parsed_cap.cap_kind],
-        [
-            "Statutory_Fine_Ceiling_MYR",
-            exp.statutory_fine_ceiling_myr,
-            f"Active on {audit.as_of_date}",
-        ],
-        [
-            "Unhedged_Exposure_Gap_MYR",
-            exp.unhedged_exposure_gap_myr,
-            "Act 136 / Statutory ceiling gap",
-        ],
-        [
-            "Stamp_Duty_Payable_MYR",
-            duty_pay,
-            f"Act 378 s.47A={exp.stamp_duty_assessment.penalty_bracket}",
-        ],
-        [
-            "Total_Exposure_Plus_Duty_MYR",
-            ("=SUM(B3:B5)", str(sum_val)),
-            "Live SUM formula",
-        ],
-        ["Peak_Exposure_Metric_MYR", ("=MAX(B2:B5)", str(max_val)), "Live MAX formula"],
-        [
-            "Remediated_Rows_Count",
-            max(0, len(rem_rows) - 1),
-            f"Traps fixed: {len(audit.schedule_findings)}",
-        ],
-    ]
-
-    span_ids = sorted({sid for p in exp.regime_penalties for sid in p.span_ids})
-    manifest = ComplianceAttestationManifest(
+    *_, record = _rl.record_zero_token_attestation(
+        ledger=ledger or default_attestation_ledger,
+        store=store,
         document_id=document_id,
         input_doc_sha256=audit.ast_graph.raw_sha256,
-        graph_state_hash=hashlib.sha256(
-            f"{tenant_id}:{audit.as_of_date}:{len(audit.schedule_findings)}".encode()
-        ).hexdigest(),
+        graph_state_hash=_rl.compute_envelope_state_hash(envelope, audit.as_of_date),
         as_of_date=audit.as_of_date,
-        regimes=[p.regime_code for p in exp.regime_penalties],
+        regimes=laws,
         territorial_scope=TerritorialScope.ALL_MALAYSIA.value,
-        is_verified_grounded=True,
-        trace_id=exp.telemetry.trace_id,
+        latency_ms=audit.exposure_report.telemetry.latency_ms,
         citation_span_ids=span_ids,
+        tenant_id=tenant_id,
+        trace_prefix="xlsx",
+        record_span=False,
     )
-    manifest.manifest_sha256 = compute_manifest_sha256(manifest)
-    rec = att_ledger.record(manifest, exp.telemetry)
-
-    sheet3: list[list[CellSpec]] = [
-        ["Field", "Value"],
-        ["Attestation_Manifest_ID", rec.manifest_id],
-        ["Signing_Key_ID", rec.signing_key_id],
-        ["Signature_Ed25519_B64", rec.signature_b64],
-        ["Chain_Hash_SHA256", rec.chain_hash],
+    citations = sorted({s.canonical_citation for s in spans})
+    names = list(source)
+    output = assemble_xlsx_bytes(
         [
-            "Statutory_Citations_EN_BM",
-            "Act 53 s.82C | Act 873 s.35 | Act 872 s.38 | Act 712 s.4 | Act 378 | Act 709 | Act 854",
-        ],
-    ]
-
-    out_bytes = assemble_xlsx_bytes(
-        [
-            ("Executive Exposure Summary", sheet1),
-            ("Remediated Schedule EN-BM", rem_rows),
-            ("Attestation & Citations", sheet3),
+            (free_name("LexGraph Summary", names), summary_sheet(audit)),
+            *reviewed,
+            (free_name("LexGraph Findings", names), findings_sheet(audit)),
+            (
+                free_name("LexGraph Attestation", names),
+                attestation_sheet(record, citations),
+            ),
         ]
     )
-
-    fw_verify = inspect_xlsx_security(out_bytes)
-    post_audit = scan_xlsx_schedule(
-        out_bytes,
-        document_id=f"{document_id}-VERIFY",
-        as_of_date=audit.as_of_date,
-        regimes=regimes,
-        tenant_id=tenant_id,
-        audit_session_id=audit.audit_session_id,
-        pii_store=vstore,
-    )
-    if fw_verify.findings or post_audit.schedule_findings:
-        raise RuntimeError(
-            f"Compiled .xlsx failed zero-breach verification: fw={len(fw_verify.findings)} traps={len(post_audit.schedule_findings)}"
-        )
-
-    meta = XlsxCompileMetadata(
+    if inspect_xlsx_security(output).findings:
+        raise ValueError("The review copy did not pass the spreadsheet security check.")
+    if not holds_source_values(output, source):
+        raise ValueError("The review copy differs from the uploaded schedule.")
+    return output, XlsxReviewMetadata(
         document_id=document_id,
-        output_sha256=hashlib.sha256(out_bytes).hexdigest(),
-        manifest_id=rec.manifest_id,
-        signature_b64=rec.signature_b64,
-        chain_hash=rec.chain_hash,
-        remediated_traps_count=len(audit.schedule_findings),
-        self_verified_zero_breaches=True,
+        output_sha256=hashlib.sha256(output).hexdigest(),
+        manifest_id=record.manifest_id,
+        signature_b64=record.signature_b64,
+        chain_hash=record.chain_hash,
+        findings_count=len(audit.schedule_findings),
+        source_values_unchanged=True,
     )
-    return out_bytes, meta

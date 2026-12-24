@@ -12,7 +12,7 @@ from lexgraph_lah.myinvois import (
     parse_myinvois_ubl,
     reconcile_myinvois_artifacts,
 )
-from lexgraph_lah.spreadsheet import assemble_xlsx_bytes
+from lexgraph_lah.spreadsheet import CellSpec, assemble_xlsx_bytes
 
 
 def _ubl(
@@ -60,7 +60,7 @@ def eval_myinvois(sub: str, case: BenchmarkCase, ablated: bool) -> tuple[bool, s
         except ValueError:
             return True, "MYI|XXE_BLOCKED"
     if sub == "three_way_drift":
-        rows: list[list[str | int | float | Decimal | tuple[str, str]]] = [
+        rows: list[list[CellSpec]] = [
             ["K", "V"],
             ["A", 6000],
             ["B", 6000],

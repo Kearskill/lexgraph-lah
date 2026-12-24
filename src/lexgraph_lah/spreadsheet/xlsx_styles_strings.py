@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import zipfile
 
+from lxml import etree
+
 from lexgraph_lah.schemas.domain import DocumentSecurityFinding, RiskSeverity
 from lexgraph_lah.security.doc_firewall import (
     _filter_visible_line_for_ipi,
-    _is_near_white_hex,
+    blends_in,
 )
 from lexgraph_lah.spreadsheet.xlsx_firewall_rules import (
     MAIN_NS,
@@ -16,45 +18,67 @@ from lexgraph_lah.spreadsheet.xlsx_firewall_rules import (
     parse_safe_xml,
 )
 
+_NS = f"{{{MAIN_NS}}}"
+_WHITE = "FFFFFF"
+
+
+def _colour(el: etree._Element | None) -> str | None:
+    """A colour as RRGGBB, or None when it comes from a theme we do not read."""
+    if el is None:
+        return None
+    rgb = (el.get("rgb") or "").strip().upper()
+    if len(rgb) in {6, 8}:
+        return rgb[-6:]  # Excel ignores the transparency byte in front
+    white = el.get("indexed") in {"1", "9"} or (
+        el.get("theme") == "0" and float(el.get("tint") or 0) == 0
+    )
+    return _WHITE if white else None
+
+
+def _is_tiny(font: etree._Element) -> bool:
+    size = font.find(f"{_NS}sz")
+    try:
+        return size is not None and float(size.get("val", "11")) <= 1.0
+    except ValueError:
+        return False
+
+
+def _background(fill: etree._Element | None) -> str | None:
+    """The colour behind the text; None when it is some colour we cannot tell."""
+    if fill is None:
+        return _WHITE
+    pattern = fill.find(f"{_NS}patternFill")
+    if pattern is None:
+        return None
+    if pattern.get("patternType", "none") != "solid":
+        return _WHITE
+    return _colour(pattern.find(f"{_NS}fgColor"))
+
 
 def extract_hidden_style_ids(
     zf: zipfile.ZipFile, names: set[str]
 ) -> tuple[set[int], dict[int, str]]:
-    """Parses `xl/styles.xml` and flags near-white or micro/zero-size font style IDs."""
+    """Finds the cell styles nobody can read: tiny text, or text in its background's colour."""
     if "xl/styles.xml" not in names:
         return set(), {}
     root = parse_safe_xml(zf.read("xl/styles.xml"), "xl/styles.xml")
-    bad_fonts: dict[int, str] = {}
-    fonts_el = root.find(f"{{{MAIN_NS}}}fonts")
-    if fonts_el is not None:
-        for idx, font in enumerate(fonts_el.findall(f"{{{MAIN_NS}}}font")):
-            sz_el = font.find(f"{{{MAIN_NS}}}sz")
-            if sz_el is not None:
-                try:
-                    if float(sz_el.get("val", "11")) <= 1.0:
-                        bad_fonts[idx] = "HIDDEN_FONT_SIZE"
-                except ValueError:
-                    pass
-            col_el = font.find(f"{{{MAIN_NS}}}color")
-            if col_el is not None:
-                rgb = (col_el.get("rgb") or "").strip().upper()
-                hex6 = rgb[-6:] if len(rgb) == 8 else rgb
-                if (len(rgb) == 8 and rgb.startswith("00")) or _is_near_white_hex(hex6):
-                    bad_fonts[idx] = "NEAR_WHITE_TEXT"
+    fonts = root.findall(f"{_NS}fonts/{_NS}font")
+    fills = root.findall(f"{_NS}fills/{_NS}fill")
 
-    hidden_styles: set[int] = set()
+    def pick(items: list[etree._Element], idx: str | None) -> etree._Element | None:
+        number = int(idx) if (idx or "").isdigit() else -1  # type: ignore[arg-type]
+        return items[number] if 0 <= number < len(items) else None
+
     reasons: dict[int, str] = {}
-    xfs_el = root.find(f"{{{MAIN_NS}}}cellXfs")
-    if xfs_el is not None:
-        for s_idx, xf in enumerate(xfs_el.findall(f"{{{MAIN_NS}}}xf")):
-            try:
-                fid = int(xf.get("fontId", "-1"))
-            except ValueError:
-                continue
-            if fid in bad_fonts:
-                hidden_styles.add(s_idx)
-                reasons[s_idx] = bad_fonts[fid]
-    return hidden_styles, reasons
+    for s_idx, xf in enumerate(root.findall(f"{_NS}cellXfs/{_NS}xf")):
+        if (font := pick(fonts, xf.get("fontId"))) is None:
+            continue
+        behind = _background(pick(fills, xf.get("fillId")))
+        if blends_in(_colour(font.find(f"{_NS}color")), behind):
+            reasons[s_idx] = "NEAR_WHITE_TEXT"
+        elif _is_tiny(font):
+            reasons[s_idx] = "HIDDEN_FONT_SIZE"
+    return set(reasons), reasons
 
 
 def scan_shared_strings_and_comments(

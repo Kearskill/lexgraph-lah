@@ -7,6 +7,7 @@ from typing import Any, Literal, cast
 from fastapi import HTTPException
 from fastapi.responses import Response
 
+from lexgraph_lah.api.transport import DOCX_MEDIA, ZIP_MEDIA, binary_download
 from lexgraph_lah.deal_room.round_diff_models import SignOffMemoPayload
 from lexgraph_lah.deal_room.store import DealRoomStore
 from lexgraph_lah.drafting.signoff_memo import compile_signoff_memo
@@ -89,17 +90,11 @@ def handle_compile_signoff_memo(
     if fmt == "json":
         return payload
     is_zip = fmt == "lexpack"
-    ext = "lexpack.zip" if is_zip else "signoff-memo.docx"
-    mime = (
-        "application/zip"
-        if is_zip
-        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    )
-    return Response(
-        content=raw,
-        media_type=mime,
-        headers={
-            "Content-Disposition": f'attachment; filename="{packet_id}-{ext}"',
+    return binary_download(
+        raw,
+        f"{packet_id}-{'lexpack.zip' if is_zip else 'signoff-memo.docx'}",
+        ZIP_MEDIA if is_zip else DOCX_MEDIA,
+        {
             "X-LexGraph-Manifest-ID": payload.manifest_id,
             "X-LexGraph-Output-SHA256": payload.output_sha256,
             "X-LexGraph-Packet-ID": packet_id,

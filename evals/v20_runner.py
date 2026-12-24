@@ -41,7 +41,7 @@ from lexgraph_lah.security.attestation_ledger import (
 )
 from lexgraph_lah.spreadsheet import (
     assemble_xlsx_bytes,
-    compile_remediated_xlsx,
+    compile_review_workbook,
     evaluate_workbook_formulas,
     inspect_xlsx_security,
     parse_xlsx_workbook,
@@ -71,8 +71,8 @@ _XLSX_MULTI_TRAP = assemble_xlsx_bytes(
         (
             "Schedule",
             [
-                ["Scheme", "PERKESO", "Minimum Resale Price", "BNM SLA Notice"],
-                ["Rule-of-78", "8%", "RM 999", "24h"],
+                ["Scheme", "Rider PERKESO", "Minimum Resale Price", "BNM SLA Notice"],
+                ["Rule-of-78", "Nil", "RM 999", "24h"],
             ],
         )
     ]
@@ -324,9 +324,17 @@ def _eval_xlsx_and_runtime_lsp(case: BenchmarkCase, subkind: str) -> tuple[bool,
     if subkind == "xlsx_compile_pii":
         store = EncryptedPIISessionStore()
         raw = assemble_xlsx_bytes(
-            [("P", [["PIC", "Amount"], ["880101-14-5521", 15000]])]
+            [
+                (
+                    "P",
+                    [
+                        ["PIC", "Amount", "Billing"],
+                        ["880101-14-5521", 15000, "Consolidated"],
+                    ],
+                )
+            ]
         )
-        out_b, meta = compile_remediated_xlsx(
+        out_b, meta = compile_review_workbook(
             raw,
             document_id="B127",
             as_of_date=case.reference_date,
@@ -335,12 +343,15 @@ def _eval_xlsx_and_runtime_lsp(case: BenchmarkCase, subkind: str) -> tuple[bool,
             pii_store=store,
             ledger=_V20_LEDGER,
         )
+        cells = parse_xlsx_workbook(out_b).sheets["P"].cells
         ok = (
-            meta.self_verified_zero_breaches
+            meta.source_values_unchanged
+            and meta.findings_count == 1
+            and cells["B2"].raw_value == 15000
+            and "880101" not in str(cells["A2"].raw_value)
             and store.load_session("t2", "sess") is None
-            and len(out_b) > 100
         )
-        return ok, f"XCOMP|{meta.self_verified_zero_breaches}|{ok}"
+        return ok, f"XCOMP|{meta.source_values_unchanged}|{ok}"
     if subkind == "johor_vs_kl":
         trig = datetime(2026, 7, 31, 10, 0, tzinfo=MYT_TZ)
         kl = compute_statutory_deadline(

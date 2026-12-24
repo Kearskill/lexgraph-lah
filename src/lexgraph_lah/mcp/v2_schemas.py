@@ -32,8 +32,9 @@ V2_MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "name": "audit_xlsx_schedule",
         "description": (
             "Zero-token OpenXML .xlsx pre-AST firewall, Decimal formula DAG evaluator, and "
-            "statutory schedule trap scanner (Act 53, Act 873 Rule-of-78, Act 872 PERKESO, "
-            "Act 712 RPM, and SLA cascades) with optional closed-loop remediation ($0.00 USD)."
+            "statutory schedule checks (consolidated e-invoices above RM 10,000, Rule of 78, PERKESO "
+            "for gig workers, resale price floors, incident deadlines). With remediate=true it also "
+            "returns a review copy: the figures unchanged, with findings and required actions beside them."
         ),
         "inputSchema": {
             "type": "object",

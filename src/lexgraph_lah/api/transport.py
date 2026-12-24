@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
@@ -12,6 +13,7 @@ from datetime import date
 from email import policy
 from email.parser import BytesParser
 from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import HTTPException, Request
 from fastapi.responses import Response
@@ -240,6 +242,20 @@ def lru_get[T](
         return cache.get((tenant_id, session_id))
 
 
+def header_text(value: str) -> str:
+    """HTTP headers hold only Latin-1 and no line breaks; anything else is percent-encoded."""
+    return value if value.isascii() and value.isprintable() else quote(value, safe=" ")
+
+
+def attachment(filename: str) -> str:
+    """The Content-Disposition of a download, for file names in any script."""
+    plain = re.sub(r"[^\w.,()\[\] -]", "_", filename, flags=re.ASCII)
+    header = f'attachment; filename="{plain}"'
+    if plain != filename:
+        header += f"; filename*=UTF-8''{quote(filename, safe='')}"
+    return header
+
+
 def binary_download(
     data: bytes,
     filename: str,
@@ -250,8 +266,8 @@ def binary_download(
         content=data,
         media_type=media_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            **(extra_headers or {}),
+            "Content-Disposition": attachment(filename),
+            **{k: header_text(v) for k, v in (extra_headers or {}).items()},
         },
     )
 

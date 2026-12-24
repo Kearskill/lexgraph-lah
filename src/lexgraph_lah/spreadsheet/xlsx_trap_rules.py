@@ -1,131 +1,138 @@
-"""Statutory schedule trap detectors for evaluated OpenXML .xlsx workbooks."""
+"""Checks one worksheet against the statutory rules that schedules tend to break."""
 
 from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 
-from lexgraph_lah.exposure.fx import quantize_myr
-from lexgraph_lah.spreadsheet.formula_eval import EvaluatedWorkbook
-from lexgraph_lah.spreadsheet.formula_funcs import ZERO
-from lexgraph_lah.spreadsheet.xlsx_parser import ParsedSheet
+from lexgraph_lah.spreadsheet.xlsx_columns import (
+    Layout,
+    SheetView,
+    plain_words,
+    read_layout,
+)
+from lexgraph_lah.spreadsheet.xlsx_credit_check import check_credit_terms
+from lexgraph_lah.spreadsheet.xlsx_models import XlsxScheduleFinding
 from lexgraph_lah.spreadsheet.xlsx_trap_sheet_checks import (
-    cell_dec,
-    cell_str,
-    check_perkeso_and_sla_row,
-    check_sheet_aggregate_traps,
+    Deadlines,
+    check_incident_windows,
+    check_price_floors,
+    check_social_security,
 )
 
-_CONSOL_RE = re.compile(
-    r"\b(?:consolidated|disatukan|self[\s-]?billed\s+consolidated)\b", re.IGNORECASE
+SINGLE_SALE_LIMIT = Decimal(10000)
+INDIVIDUAL_EINVOICE_FROM = date(2026, 1, 1)
+_EINVOICE_NODE = "ACT-53-MYINVOIS-10K-V1"
+
+_JOINT = r"(?:consolidated|disatukan|gabungan)"
+_BILL = r"(?:e?-? ?invoi(?:c\w*|s)|bill\w*|bil)"
+# The word alone in a cell, or next to "invoice": "consolidated accounts" is not billing.
+_CONSOLIDATED_RE = re.compile(
+    rf"^\W*(?:self[- ]?billed )?{_JOINT}\W*$|\b{_JOINT}\b.{{0,40}}\b{_BILL}\b|\b{_BILL}\b.{{0,40}}\b{_JOINT}\b"
 )
-_INDIV_RE = re.compile(
-    r"\b(?:individual[\s_]myinvois|individual\s+einvoice|individu)\b", re.IGNORECASE
+_INDIVIDUAL_RE = re.compile(
+    r"\bindividual(?: my ?invois| e?-? ?invoic\w*)?\b|\b(?:invois )?individu\b"
 )
-_TOT_RE = re.compile(r"^(?:total|jumlah|summary)\b")
+_TOTAL_RE = re.compile(r"^(?:grand |sub-?)?(?:total|jumlah)\b|^(?:summary|ringkasan)\b")
 
 
-def _find_col(headers: list[str], *kws: str) -> int | None:
-    return next(
-        (i for i, h in enumerate(headers, 1) if any(k in h.lower() for k in kws)), None
-    )
+def _billed_as(cells: list[str], title: str) -> str:
+    """'consolidated', 'individual' or '' for one line of the schedule."""
+    words = [plain_words(c) for c in cells if c]
+    if any(_INDIVIDUAL_RE.search(w) for w in words):
+        return "individual"
+    joint = any(_CONSOLIDATED_RE.search(w) for w in (*words, plain_words(title)))
+    return "consolidated" if joint else ""
+
+
+def _rm(amount: Decimal) -> str:
+    return f"RM {amount:,.2f}"
+
+
+def _lines(view: SheetView, layout: Layout) -> Iterator[tuple[int, list[str]]]:
+    """The rows of the table that are neither empty nor a total."""
+    for row in range(layout.header_row + 1, view.sheet.max_row + 1):
+        cells = view.row(row)
+        first = next((c for c in cells if c), "")
+        if first and not _TOTAL_RE.match(plain_words(first)):
+            yield row, cells
+
+
+def check_consolidated_einvoices(
+    view: SheetView, layout: Layout, as_of_date: date
+) -> tuple[list[XlsxScheduleFinding], int]:
+    """Finds sales above RM 10,000 billed in a consolidated e-invoice; also counts them."""
+    amount_col = layout.columns.get("amount")
+    if amount_col is None or as_of_date < INDIVIDUAL_EINVOICE_FROM:
+        return [], 0
+
+    def finding(rule: str, row: int, summary: str, action: str) -> XlsxScheduleFinding:
+        return XlsxScheduleFinding(
+            rule_id=rule,
+            regime="ACT_53",
+            severity="HIGH",
+            sheet=view.sheet.name,
+            row=row,
+            summary=summary,
+            action=action,
+            statute_ids=[_EINVOICE_NODE],
+        )
+
+    found: list[XlsxScheduleFinding] = []
+    same_sale: dict[tuple[str, ...], list[tuple[int, Decimal]]] = defaultdict(list)
+    key_cols = [layout.columns.get(r) for r in ("po", "party", "date")]
+    for row, cells in _lines(view, layout):
+        amount = view.amount(amount_col, row)
+        if amount is None or _billed_as(cells, layout.title) != "consolidated":
+            continue
+        if amount > SINGLE_SALE_LIMIT:
+            found.append(
+                finding(
+                    "ACT_53_CONSOLIDATED_OVER_10K",
+                    row,
+                    f"Row {row}: {_rm(amount)} is billed in a consolidated e-invoice, but a sale above RM 10,000 needs its own e-invoice since 1 January 2026.",
+                    f"Issue an individual e-invoice for {_rm(amount)}.",
+                )
+            )
+        elif amount > 0:
+            key = tuple(view.text(c, row).lower() if c else "" for c in key_cols)
+            if key[0] and key[1]:
+                same_sale[key].append((row, amount))
+    for parts in same_sale.values():
+        total = sum((a for _, a in parts), Decimal(0))
+        if total > SINGLE_SALE_LIMIT:
+            rows = ", ".join(str(r) for r, _ in parts)
+            found.append(
+                finding(
+                    "ACT_53_ARTIFICIAL_ROW_SPLIT",
+                    parts[0][0],
+                    f"Rows {rows} have the same order number, party and date and come to {_rm(total)}, each billed in a consolidated e-invoice.",
+                    f"Check whether this is one sale. If so, issue one individual e-invoice for {_rm(total)}.",
+                )
+            )
+    return found, len(found)
 
 
 def detect_sheet_traps(
-    sheet: ParsedSheet,
-    eval_wb: EvaluatedWorkbook,
-    *,
-    as_of_date: date,
-    regimes: set[str],
-) -> tuple[list[dict[str, object]], int, Decimal]:
-    """Scans one evaluated worksheet for all 6 Malaysian statutory schedule traps."""
-    findings, bad_inv = list[dict[str, object]](), 0
-    if sheet.max_row < 2:
-        return findings, bad_inv, ZERO
-    hdrs = [cell_str(eval_wb, sheet.name, c, 1) for c in range(1, sheet.max_col + 1)]
-    hdr_n = f"{' '.join(hdrs)} {sheet.name}".replace("_", " ").lower()
-    ac = _find_col(hdrs, "amount", "nilai", "jumlah", "total", "rm", "value")
-    mc = _find_col(hdrs, "einvoice", "billing", "type", "mode", "status", "jenis")
-    pc = _find_col(hdrs, "po", "order", "ref")
-    dc = _find_col(hdrs, "date", "tarikh")
-    vc = _find_col(hdrs, "vendor", "supplier", "pembekal")
-    pkc = _find_col(hdrs, "perkeso", "socso")
-    sc = _find_col(hdrs, "sla", "notice", "notis", "notification", "hours", "jam")
-    ic = _find_col(hdrs, "interest", "faedah", "profit")
-    stxt = " ".join(
-        cell_str(eval_wb, sheet.name, c, r)
-        for r in range(1, sheet.max_row + 1)
-        for c in range(1, sheet.max_col + 1)
-    )
-    s_consol = bool(_CONSOL_RE.search(stxt)) and not _INDIV_RE.search(stxt)
-    po_grp: dict[tuple[str, str, str], list[tuple[int, Decimal]]] = defaultdict(list)
-    a53 = "ACT_53" in regimes and as_of_date >= date(2026, 1, 1)
-    for r in range(2, sheet.max_row + 1):
-        rs = [cell_str(eval_wb, sheet.name, c, r) for c in range(1, sheet.max_col + 1)]
-        if not any(rs) or _TOT_RE.match(rs[0].lower()):
-            continue
-        rj = " | ".join(rs)
-        amt = cell_dec(eval_wb, sheet.name, ac, r) if ac else None
-        ms = cell_str(eval_wb, sheet.name, mc, r) if mc else ""
-        src_s = ms or rj
-        if a53 and amt is not None:
-            if (
-                amt > Decimal(10000)
-                and (bool(_CONSOL_RE.search(src_s)) or s_consol)
-                and not _INDIV_RE.search(src_s)
-            ):
-                bad_inv += 1
-                findings.append(
-                    {
-                        "rule_id": "ACT_53_CONSOLIDATED_OVER_10K",
-                        "regime": "ACT_53",
-                        "severity": "HIGH",
-                        "sheet": sheet.name,
-                        "row": r,
-                        "summary": f"Row {r} evaluated amount RM {quantize_myr(amt)} > RM 10,000 under consolidated MyInvois.",
-                    }
-                )
-            elif (
-                Decimal(0) < amt <= Decimal(10000)
-                and pc
-                and vc
-                and not _INDIV_RE.search(ms)
-            ):
-                pv, vn = (
-                    cell_str(eval_wb, sheet.name, pc, r).lower(),
-                    cell_str(eval_wb, sheet.name, vc, r).lower(),
-                )
-                if pv and vn:
-                    po_grp[
-                        (
-                            pv,
-                            cell_str(eval_wb, sheet.name, dc, r).lower() if dc else "",
-                            vn,
-                        )
-                    ].append((r, amt))
-        findings.extend(
-            check_perkeso_and_sla_row(
-                sheet.name,
-                r,
-                eval_wb,
-                all_hdr_norm=hdr_n,
-                row_joined_norm=rj.replace("_", " "),
-                perkeso_col=pkc,
-                sla_col=sc,
-                as_of_date=as_of_date,
-                regimes=regimes,
-            )
-        )
-    af, ai, ov = check_sheet_aggregate_traps(
-        sheet,
-        eval_wb,
-        headers=hdrs,
-        sheet_txt=stxt,
-        po_groups=po_grp,
-        interest_col=ic,
-        as_of_date=as_of_date,
-        regimes=regimes,
-    )
-    return findings + af, bad_inv + ai, ov
+    view: SheetView, *, as_of_date: date, regimes: set[str], deadlines: Deadlines
+) -> tuple[list[XlsxScheduleFinding], int]:
+    """Runs every check on one sheet; also counts sales that lack their own e-invoice."""
+    if view.sheet.max_row < 2:
+        return [], 0
+    layout = read_layout(view)
+    found: list[XlsxScheduleFinding] = []
+    missing = 0
+    if "ACT_53" in regimes:
+        found, missing = check_consolidated_einvoices(view, layout, as_of_date)
+    lines = list(_lines(view, layout))
+    if "ACT_872" in regimes:
+        found.extend(check_social_security(view, layout, lines, as_of_date))
+    found.extend(check_incident_windows(view, layout, lines, deadlines))
+    if "ACT_873" in regimes:
+        found.extend(check_credit_terms(view, layout, lines, as_of_date))
+    if "ACT_712" in regimes:
+        found.extend(check_price_floors(view, layout, lines))
+    return found, missing

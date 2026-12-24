@@ -8,6 +8,7 @@ import json
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -20,7 +21,7 @@ from lexgraph_lah.security.auth import hash_api_key
 from lexgraph_lah.spreadsheet import (
     assemble_xlsx_bytes,
     inspect_xlsx_security,
-    scan_xlsx_schedule,
+    parse_xlsx_workbook,
 )
 
 
@@ -38,6 +39,14 @@ def _sample_breaching_xlsx(*, include_nric: str | None = None) -> bytes:
             )
         ]
     )
+
+
+def _assert_review_copy(xlsx_bytes: bytes) -> None:
+    """The figures are as they were, with a finding beside the breaching line."""
+    cells = parse_xlsx_workbook(xlsx_bytes).sheets["Pricing"].cells
+    assert cells["B2"].raw_value == 15000
+    assert "RM 15,000.00" in str(cells["D2"].raw_value)
+    assert "880101-14-5521" not in str(cells["C2"].raw_value)
 
 
 @pytest.mark.asyncio
@@ -138,7 +147,8 @@ async def test_v2_rest_rbac_cas_tenant_isolation_remediate_and_deal_room_zip(
         assert r_x_xlsx.status_code == 200
         assert r_x_xlsx.headers.get("X-LexGraph-Manifest-ID")
         assert inspect_xlsx_security(r_x_xlsx.content).quarantined == []
-        assert scan_xlsx_schedule(r_x_xlsx.content).schedule_findings == []
+        assert "sched-reviewed.xlsx" in r_x_xlsx.headers["content-disposition"]
+        _assert_review_copy(r_x_xlsx.content)
 
         r_x_lex = await client.post(
             "/api/v1/spreadsheet/remediate-xlsx?format=lexpack",
@@ -147,6 +157,30 @@ async def test_v2_rest_rbac_cas_tenant_isolation_remediate_and_deal_room_zip(
         )
         assert r_x_lex.status_code == 200
         assert verify_lexpack_bundle(r_x_lex.content)["verified"] is True
+        with zipfile.ZipFile(io.BytesIO(r_x_lex.content)) as pack:
+            (copy,) = [n for n in pack.namelist() if n.endswith(".xlsx")]
+            _assert_review_copy(pack.read(copy))
+
+        # A file name in any script, and values that make no sense
+        r_name = await client.post(
+            "/api/v1/spreadsheet/remediate-xlsx",
+            headers=h_aud,
+            files={"file": ('价目表 "A".xlsx', xlsx_bytes, "application/octet-stream")},
+        )
+        assert r_name.status_code == 200
+        assert quote("价目表") in r_name.headers["content-disposition"]
+        for bad in (
+            {"as_of_date": "31/12/2026"},
+            {"total_contract_value_myr": "a lot"},
+            {"format": "pdf"},
+        ):
+            r_bad = await client.post(
+                "/api/v1/spreadsheet/remediate-xlsx",
+                headers=h_aud,
+                files={"file": ("sched.xlsx", xlsx_bytes, "application/octet-stream")},
+                data=bad,
+            )
+            assert r_bad.status_code == 422, bad
 
         # 4. /compliance/upload accepts .xlsx natively
         r_up = await client.post(
@@ -271,16 +305,16 @@ def test_v2_cli_subcommands_formats(tmp_path: Path) -> None:
         elif fmt == "junit":
             assert ET.fromstring(txt).tag == "testsuites"
 
-    # 2. xlsx-audit CLI + remediation output
-    rem_p = tmp_path / "clean.xlsx"
+    # 2. xlsx-audit CLI + review copy
+    review_p = tmp_path / "reviewed.xlsx"
     sarif_x = tmp_path / "xlsx.sarif"
     assert (
         dispatch_cli_subcommand(
             "xlsx-audit",
             [
                 str(xlsx_path),
-                "--remediate-out",
-                str(rem_p),
+                "--review-out",
+                str(review_p),
                 "--format",
                 "sarif",
                 "--output",
@@ -291,8 +325,7 @@ def test_v2_cli_subcommands_formats(tmp_path: Path) -> None:
         )
         == 0
     )
-    assert rem_p.is_file()
-    assert scan_xlsx_schedule(rem_p.read_bytes()).schedule_findings == []
+    _assert_review_copy(review_p.read_bytes())
     assert json.loads(sarif_x.read_text(encoding="utf-8"))["version"] == "2.1.0"
 
     # 3. obligations CLI compile -> event -> export-ics
@@ -435,7 +468,7 @@ async def test_v2_mcp_tools_list_and_calls(monkeypatch: pytest.MonkeyPatch) -> N
             },
         )
         sc_x = r_xlsx.json()["result"]["structuredContent"]
-        assert sc_x["compile_metadata"]["self_verified_zero_breaches"] is True
+        assert sc_x["review_metadata"]["source_values_unchanged"] is True
 
         r_comp = await client.post(
             "/mcp",

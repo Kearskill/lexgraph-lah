@@ -50,7 +50,7 @@ from lexgraph_lah.security.attestation_ledger import (
 from lexgraph_lah.spreadsheet import (
     CellSpec,
     assemble_xlsx_bytes,
-    compile_remediated_xlsx,
+    compile_review_workbook,
     evaluate_workbook_formulas,
     inspect_xlsx_security,
     parse_xlsx_workbook,
@@ -254,9 +254,7 @@ def test_prop_formula_dag_deterministic_sum(a: int, b: int) -> None:
         ]
     ),
 )
-def test_prop_compiled_xlsx_self_verified_zero_breaches(
-    amt: int, r78_phrase: str
-) -> None:
+def test_prop_review_copy_keeps_every_figure(amt: int, r78_phrase: str) -> None:
     raw = assemble_xlsx_bytes(
         [
             (
@@ -269,18 +267,22 @@ def test_prop_compiled_xlsx_self_verified_zero_breaches(
             )
         ]
     )
-    out_bytes, meta = compile_remediated_xlsx(
-        raw,
-        document_id="PROP-XLSX",
-        as_of_date=date(2026, 9, 15),
-        ledger=_MEM_LEDGER,
+    as_of = date(2026, 9, 15)
+    out_bytes, meta = compile_review_workbook(
+        raw, document_id="PROP-XLSX", as_of_date=as_of, ledger=_MEM_LEDGER
     )
-    assert meta.self_verified_zero_breaches is True
+    assert meta.source_values_unchanged is True
     assert inspect_xlsx_security(out_bytes).findings == []
-    assert (
-        scan_xlsx_schedule(out_bytes, as_of_date=date(2026, 9, 15)).schedule_findings
-        == []
+    before, after = (
+        evaluate_workbook_formulas(parse_xlsx_workbook(b)).values
+        for b in (raw, out_bytes)
     )
+    assert {ref: after[ref] for ref in before} == before
+    found = scan_xlsx_schedule(raw, as_of_date=as_of).schedule_findings
+    assert {f.rule_id for f in found} == {
+        "ACT_53_CONSOLIDATED_OVER_10K",
+        "ACT_873_RULE_OF_78",
+    }
 
 
 @given(

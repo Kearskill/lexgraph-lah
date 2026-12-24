@@ -884,10 +884,10 @@ class TemporalGraphStore:
             while node and not self._is_node_valid_on(node, as_of_date):
                 seen.add(node.node_id)
                 amended = (
-                    self._nodes.get(e.target_id)
-                    for e in self._edges_by_source.get(node.node_id, ())
-                    if e.edge_type == TemporalEdgeType.AMENDS
-                    and e.target_id not in seen
+                    self._nodes.get(e.source_id)
+                    for e in self._edges_by_target.get(node.node_id, ())
+                    if e.edge_type == TemporalEdgeType.AMENDED_BY
+                    and e.source_id not in seen
                 )
                 node = next(amended, None)
             if node:

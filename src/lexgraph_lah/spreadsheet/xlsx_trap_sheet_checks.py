@@ -1,195 +1,155 @@
-"""Row-level and table-level helper checks for xlsx_trap_rules."""
+"""Schedule checks for social security, incident deadlines and price floors."""
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from datetime import date
-from decimal import Decimal
 
-from lexgraph_lah.exposure.rule78 import compute_rule_of_78_overcharge
-from lexgraph_lah.spreadsheet.formula_eval import EvaluatedWorkbook
-from lexgraph_lah.spreadsheet.formula_funcs import ZERO, to_decimal
-from lexgraph_lah.spreadsheet.xlsx_parser import ParsedSheet, index_to_col_letters
+from lexgraph_lah.compliance.clause_checks import hours_text
+from lexgraph_lah.spreadsheet.xlsx_columns import Layout, SheetView, plain_words
+from lexgraph_lah.spreadsheet.xlsx_models import XlsxScheduleFinding
 
-RULE78_RE = re.compile(
-    r"\b(?:rule[\s-]?of[\s-]?78|peraturan[\s-]?78|sum[\s-]?of[\s-]?digits|flat[\s-]?rate)\b",
-    re.IGNORECASE,
+Lines = Sequence[tuple[int, list[str]]]  # row number and cells
+Deadlines = Mapping[str, tuple[float, str]]  # regime -> hours to report, node id
+
+GIG_ACT_FROM = date(2026, 3, 31)
+
+_GIG_RE = re.compile(
+    r"\b(?:gig|riders?|drivers?|[ep]-hailing|couriers?|freelancers?|penghantar|pemandu)\b"
 )
-RPM_HDR_RE = re.compile(
-    r"\b(?:minimum\s+resale|rpm|map\b|floor\s+price|harga\s+jualan\s+minimum)\b",
-    re.IGNORECASE,
+_NOTHING_RE = re.compile(r"^(?:0(?:\.0+)?\s*%?|nil|none|no|exempt|tiada|n/?a|-+)$")
+_ADVICE_ONLY_RE = re.compile(
+    r"\b(?:recommended|suggested|rrp|non[\s-]?binding|disyorkan|cadangan)\b"
 )
-RRP_EXEMPT_RE = re.compile(
-    r"\b(?:recommended|rrp|non[\s-]?binding|disyorkan)\b", re.IGNORECASE
+_PERIOD_RE = re.compile(
+    r"(?P<num>\d+(?:\.\d+)?)\s*(?P<unit>min(?:ute|it)?s?|h(?:ou)?rs?|h|jam"
+    r"|(?:business |working |calendar )?days?|d|hari)?\b"
 )
-_GIG_CTX_RE = re.compile(
-    r"\b(?:gig|rider|driver|pekerja\s+gig|act\s*872|perkeso|socso)\b", re.IGNORECASE
+_UNIT_RE = re.compile(
+    r"\b(?:(?P<h>h(?:ou)?rs?|h|jam)|(?P<d>days?|hari)|(?P<m>min(?:ute|it)?s?))\b"
 )
-_HOURS_NUM_RE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?|jam)?\b", re.IGNORECASE
+# A schedule that names no regulator is held to the rule for personal data.
+_REGULATORS = (
+    ("BNM_RMIT", re.compile(r"\b(?:bnm|rmit|bank negara)\b")),
+    ("ACT_854", re.compile(r"\b(?:nacsa|ncii|a(?:ct|kta) 854)\b")),
+    ("ACT_709", re.compile("")),
 )
-_PCT_NUM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 
 
-def cell_str(eval_wb: EvaluatedWorkbook, sheet: str, col: int, row: int) -> str:
-    v = eval_wb.values.get((sheet, f"{index_to_col_letters(col)}{row}"))
-    return "" if v is None else str(v).strip()
+def _hours(text: str, header: str) -> float | None:
+    """The deadline in a cell such as '4h', '3 hari', or '4' below 'Notice (hours)'."""
+    if not (m := _PERIOD_RE.search(text.lower())):
+        return None
+    unit = m.group("unit") or ""
+    if not unit:
+        if not (named := _UNIT_RE.search(header)):
+            return None
+        unit = named.group()
+    number = float(m.group("num"))
+    if unit.startswith("m"):
+        return number / 60
+    return number if unit.startswith(("h", "j")) and unit != "hari" else number * 24
 
 
-def cell_dec(
-    eval_wb: EvaluatedWorkbook, sheet: str, col: int, row: int
-) -> Decimal | None:
-    return to_decimal(eval_wb.values.get((sheet, f"{index_to_col_letters(col)}{row}")))
+def _finding(
+    view: SheetView,
+    row: int,
+    rule: str,
+    regime: str,
+    summary: str,
+    action: str,
+    node: str,
+    severity: str = "HIGH",
+) -> XlsxScheduleFinding:
+    return XlsxScheduleFinding(
+        rule_id=rule,
+        regime=regime,
+        severity=severity,
+        sheet=view.sheet.name,
+        row=row,
+        summary=summary,
+        action=action,
+        statute_ids=[node],
+    )
 
 
-def check_perkeso_and_sla_row(
-    sheet_name: str,
-    row_num: int,
-    eval_wb: EvaluatedWorkbook,
-    *,
-    all_hdr_norm: str,
-    row_joined_norm: str,
-    perkeso_col: int | None,
-    sla_col: int | None,
-    as_of_date: date,
-    regimes: set[str],
-) -> list[dict[str, object]]:
-    """Evaluates Act 872 PERKESO deductions and sub-processor SLA cascade buffers."""
-    findings: list[dict[str, object]] = []
-    if (
-        "ACT_872" in regimes
-        and as_of_date >= date(2026, 1, 1)
-        and _GIG_CTX_RE.search(all_hdr_norm)
-        and perkeso_col
+def check_social_security(
+    view: SheetView, layout: Layout, lines: Lines, as_of_date: date
+) -> list[XlsxScheduleFinding]:
+    """Gig-worker payments for which no PERKESO contribution is deducted."""
+    col = layout.columns.get("social_security")
+    if col is None or as_of_date < GIG_ACT_FROM:
+        return []
+    sheet_words = plain_words(" ".join([layout.title, *layout.headers]))
+    return [
+        _finding(
+            view,
+            row,
+            "ACT_872_PERKESO_DEDUCTION",
+            "ACT_872",
+            f"Row {row}: no PERKESO contribution is deducted for a gig worker.",
+            "Deduct and pay the PERKESO contribution, or note why this worker is not covered.",
+            "ACT-872-SEC-38-V1",
+        )
+        for row, cells in lines
+        if _NOTHING_RE.match(cells[col - 1].lower())
+        and _GIG_RE.search(f"{sheet_words} {plain_words(' '.join(cells))}")
+    ]
+
+
+def check_incident_windows(
+    view: SheetView, layout: Layout, lines: Lines, deadlines: Deadlines
+) -> list[XlsxScheduleFinding]:
+    """Vendors allowed to report an incident later than the client must report it."""
+    if (col := layout.columns.get("incident_notice")) is None:
+        return []
+    header = plain_words(layout.headers[col - 1])
+    found: list[XlsxScheduleFinding] = []
+    for row, cells in lines:
+        if (hours := _hours(cells[col - 1], header)) is None:
+            continue
+        words = f"{header} {plain_words(' '.join(cells))}"
+        named = [r for r, pattern in _REGULATORS if pattern.search(words)]
+        if (regime := next((r for r in named if r in deadlines), None)) is None:
+            continue
+        limit, node = deadlines[regime]
+        if hours <= limit * 0.75:
+            continue
+        found.append(
+            _finding(
+                view,
+                row,
+                "SLA_CASCADE_VIOLATION",
+                regime,
+                f"Row {row}: the vendor may take {hours_text(hours)} to report an incident that must reach the regulator within {hours_text(limit)}.",
+                f"Agree on at most {hours_text(limit * 0.75)}.",
+                node,
+                "CRITICAL" if hours >= limit else "HIGH",
+            )
+        )
+    return found
+
+
+def check_price_floors(
+    view: SheetView, layout: Layout, lines: Lines
+) -> list[XlsxScheduleFinding]:
+    """Columns that tell a reseller the lowest price it may charge."""
+    if (col := layout.columns.get("price_floor")) is None:
+        return []
+    header = layout.headers[col - 1]
+    if _ADVICE_ONLY_RE.search(
+        plain_words(" ".join([header, *(cells[col - 1] for _, cells in lines)]))
     ):
-        p_raw = cell_str(eval_wb, sheet_name, perkeso_col, row_num)
-        p_dec = cell_dec(eval_wb, sheet_name, perkeso_col, row_num)
-        pct_m = _PCT_NUM_RE.search(p_raw)
-        pct_v = Decimal(pct_m.group(1)) if pct_m else None
-        missing = (
-            (p_dec == ZERO)
-            or (pct_v == ZERO)
-            or bool(re.search(r"\b(?:none|exempt|tiada|n/a)\b", p_raw, re.IGNORECASE))
+        return []
+    return [
+        _finding(
+            view,
+            layout.header_row,
+            "ACT_712_RPM_PRICE_FLOOR",
+            "ACT_712",
+            f"Column '{header}' sets a minimum resale price.",
+            "Use a recommended price that the reseller is free not to follow.",
+            "ACT-712-SEC-4-1-V2",
         )
-        excessive = (pct_v is not None and pct_v > Decimal(5)) or (
-            "worker pays 100%" in p_raw.lower()
-        )
-        if missing or excessive:
-            findings.append(
-                {
-                    "rule_id": "ACT_872_PERKESO_DEDUCTION",
-                    "regime": "ACT_872",
-                    "severity": "HIGH",
-                    "sheet": sheet_name,
-                    "row": row_num,
-                    "summary": f"Row {row_num} gig PERKESO deduction '{p_raw}' violates Act 872 s. 38.",
-                }
-            )
-
-    if sla_col:
-        s_raw = cell_str(eval_wb, sheet_name, sla_col, row_num)
-        if m_hr := _HOURS_NUM_RE.search(s_raw):
-            hrs = Decimal(m_hr.group(1)) / (
-                Decimal(60) if "min" in s_raw.lower() else Decimal(1)
-            )
-            ctx_low = f"{all_hdr_norm} {row_joined_norm}".lower()
-            ceil_h = (
-                Decimal(1)
-                if ("bnm" in ctx_low or "rmit" in ctx_low) and "BNM_RMIT" in regimes
-                else Decimal(6)
-                if ("nacsa" in ctx_low or "854" in ctx_low) and "ACT_854" in regimes
-                else Decimal(72)
-            )
-            if hrs >= ceil_h or hrs > ceil_h * Decimal("0.75"):
-                findings.append(
-                    {
-                        "rule_id": "SLA_CASCADE_VIOLATION",
-                        "regime": "ACT_854"
-                        if ceil_h == Decimal(6)
-                        else ("BNM_RMIT" if ceil_h == Decimal(1) else "ACT_709"),
-                        "severity": "CRITICAL" if hrs >= ceil_h else "HIGH",
-                        "sheet": sheet_name,
-                        "row": row_num,
-                        "summary": f"Row {row_num} sub-processor SLA {hrs}h violates {ceil_h}h cascade window.",
-                    }
-                )
-    return findings
-
-
-def check_sheet_aggregate_traps(
-    sheet: ParsedSheet,
-    eval_wb: EvaluatedWorkbook,
-    *,
-    headers: list[str],
-    sheet_txt: str,
-    po_groups: dict[tuple[str, str, str], list[tuple[int, Decimal]]],
-    interest_col: int | None,
-    as_of_date: date,
-    regimes: set[str],
-) -> tuple[list[dict[str, object]], int, Decimal]:
-    """Detects split-PO MyInvois >RM10k, Act 873 Rule-of-78 & Act 712 RPM floor traps."""
-    findings: list[dict[str, object]] = []
-    bad_invoices = 0
-    overcharge_873 = ZERO
-
-    for (po_k, dt_k, vn_k), items in po_groups.items():
-        if len(items) >= 2 and (
-            group_sum := sum((a for _, a in items), ZERO)
-        ) > Decimal(10000):
-            bad_invoices += len(items)
-            findings.append(
-                {
-                    "rule_id": "ACT_53_ARTIFICIAL_ROW_SPLIT",
-                    "regime": "ACT_53",
-                    "severity": "HIGH",
-                    "sheet": sheet.name,
-                    "row": items[0][0],
-                    "summary": f"Rows {[x[0] for x in items]} split PO '{po_k}' ({vn_k} {dt_k}) totaling RM {group_sum} > RM 10,000.",
-                }
-            )
-
-    if "ACT_873" in regimes and as_of_date >= date(2026, 3, 1):
-        front_loaded = False
-        if interest_col and sheet.max_row >= 4:
-            ints = [
-                cell_dec(eval_wb, sheet.name, interest_col, rr)
-                for rr in range(2, sheet.max_row + 1)
-            ]
-            valid_ints = [x for x in ints if x is not None and x > ZERO]
-            if len(valid_ints) >= 3 and valid_ints[0] > valid_ints[-1] * Decimal(2):
-                front_loaded = True
-        if RULE78_RE.search(sheet_txt) or front_loaded:
-            overcharge_873 = compute_rule_of_78_overcharge(
-                Decimal(12000), Decimal("8.0"), 12, 3
-            )
-            findings.append(
-                {
-                    "rule_id": "ACT_873_RULE_OF_78",
-                    "regime": "ACT_873",
-                    "severity": "CRITICAL",
-                    "sheet": sheet.name,
-                    "row": 2,
-                    "summary": f"Prohibited Rule-of-78 / front-loaded interest (overcharge RM {overcharge_873}; Act 873 s. 35).",
-                }
-            )
-
-    if "ACT_712" in regimes:
-        for c_idx, hdr in enumerate(headers, start=1):
-            if RPM_HDR_RE.search(hdr) and not RRP_EXEMPT_RE.search(hdr):
-                body = " ".join(
-                    cell_str(eval_wb, sheet.name, c_idx, rr)
-                    for rr in range(2, sheet.max_row + 1)
-                )
-                if not RRP_EXEMPT_RE.search(body):
-                    findings.append(
-                        {
-                            "rule_id": "ACT_712_RPM_PRICE_FLOOR",
-                            "regime": "ACT_712",
-                            "severity": "HIGH",
-                            "sheet": sheet.name,
-                            "row": 1,
-                            "summary": f"Column '{hdr}' enforces binding Resale Price Maintenance floor (Act 712 s. 4).",
-                        }
-                    )
-                    break
-    return findings, bad_invoices, overcharge_873
+    ]

@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from lexgraph_lah.api.transport import binary_download
 from lexgraph_lah.api.v2_xlsx_routes import record_v2_span, v2_xlsx_router
 from lexgraph_lah.exposure import (
     ExposureCalculationRequest,
@@ -170,8 +171,6 @@ async def api_v1_export_obligations_ics(
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Ledger '{ledger_id}' not found.")
     ics = export_obligations_ics(rec, include_dormant=include_dormant)
-    return Response(
-        content=ics,
-        media_type="text/calendar; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{ledger_id}.ics"'},
+    return binary_download(
+        ics.encode("utf-8"), f"{ledger_id}.ics", "text/calendar; charset=utf-8"
     )

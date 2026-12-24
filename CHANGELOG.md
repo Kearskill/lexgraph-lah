@@ -17,6 +17,11 @@ All notable changes to `lexgraph-lah` are documented in this file using [Keep a 
 - **SLA cascade:** No longer reassures when a contract gives no deadline, and reports a vendor that refuses to give notice.
 - **House playbook:** A saved position is used only for clauses of its own kind and only while the law in force allows it, and it goes into the draft without the `[Tenant Playbook ...]` tag.
 - **Counter-drafts:** Written in the language of the clause. Statutory text now goes into the margin comment.
+- **Spreadsheet audits no longer change your figures:** The "remediated" workbook overwrote breaching values so that the scanner passed (amounts above RM 10,000 became 9,500.00, late deadlines became 4 hours, PERKESO rates became 1.25%, order numbers got a suffix) and then signed the result. The tool now returns a review copy: every value stays as it was, and the finding and the action needed stand beside the row. A copy that differs from the original is refused.
+- **Spreadsheet findings:** The header row is found below titles, columns are recognised by whole English or Malay words, and dates and percentages are read as shown. A loan on a reducing balance is no longer reported as Rule of 78, nor are a response-time SLA, a motor's RPM or a set of consolidated accounts. Findings no longer repeat identity card numbers.
+- **Hidden text in spreadsheets:** White text on a dark cell is no longer treated as hidden; text in the colour of its own cell is.
+- **Downloads:** File names with quotes or in other scripts no longer cause an error, and an invalid date or amount in an upload is answered with `422` instead of `500`.
+- **Mutation gate:** Stops when a test already fails without any mutation. Every mutant used to count as caught in that case.
 - **Keyword checks:** Match whole words. "On becoming aware of a delay" is no longer read as an insolvency clause (`COMI`), nor "permitted" as BNM RMiT.
 - **Speed:** An offline contract check takes about 15 ms instead of 250 ms: it no longer builds a Gemini client it does not use.
 - **Production installs:** `httpx` and `z3-solver` are now runtime dependencies, `docker-compose.prod.yml` installs the database drivers it needs, and requests no longer wait for an unreachable trace collector.

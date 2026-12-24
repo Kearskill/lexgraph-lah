@@ -1,4 +1,4 @@
-"""Pydantic output models and grid serializer for .xlsx schedule auditing."""
+"""Pydantic output models for .xlsx schedule auditing."""
 
 from __future__ import annotations
 
@@ -12,12 +12,10 @@ from lexgraph_lah.schemas.domain import (
     DocumentSecurityFinding,
     PIIScrubSummary,
 )
-from lexgraph_lah.spreadsheet.formula_eval import EvaluatedWorkbook
-from lexgraph_lah.spreadsheet.xlsx_coords import index_to_col_letters
 
 
 class XlsxScheduleFinding(BaseModel):
-    """Single deterministic statutory schedule trap discovered in an .xlsx workbook."""
+    """One problem found in a schedule, and what the person responsible should do."""
 
     rule_id: str
     regime: str
@@ -25,6 +23,8 @@ class XlsxScheduleFinding(BaseModel):
     sheet: str
     row: int
     summary: str
+    action: str = ""
+    statute_ids: list[str] = Field(default_factory=list)
 
 
 class XlsxAuditReport(BaseModel):
@@ -42,18 +42,13 @@ class XlsxAuditReport(BaseModel):
     exposure_report: QuantitativeExposureReport
 
 
-def extract_table_rows(
-    sheet_name: str, eval_wb: EvaluatedWorkbook, max_row: int, max_col: int
-) -> list[list[str]]:
-    rows: list[list[str]] = []
-    for r in range(1, max_row + 1):
-        row_vals = [
-            ""
-            if (v := eval_wb.values.get((sheet_name, f"{index_to_col_letters(c)}{r}")))
-            is None
-            else str(v)
-            for c in range(1, max_col + 1)
-        ]
-        if any(x.strip() for x in row_vals):
-            rows.append(row_vals)
-    return rows
+class XlsxReviewMetadata(BaseModel):
+    """What a review copy is, with its Ed25519 signature receipt."""
+
+    document_id: str
+    output_sha256: str
+    manifest_id: str
+    signature_b64: str
+    chain_hash: str
+    findings_count: int
+    source_values_unchanged: bool

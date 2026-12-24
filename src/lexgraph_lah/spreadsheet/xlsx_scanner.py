@@ -6,10 +6,17 @@ import hashlib
 import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
+from lexgraph_lah.compliance.sla_cascade import incident_deadlines
 from lexgraph_lah.exposure.models import ExposureCalculationRequest
 from lexgraph_lah.exposure.solver import solve_quantitative_exposure
-from lexgraph_lah.graph.deontic_solver import ALL_SUPPORTED_REGIMES, normalize_regimes
+from lexgraph_lah.graph.deontic_solver import (
+    ALL_SUPPORTED_REGIMES,
+    DeonticEnvelopeResolver,
+    normalize_regimes,
+)
+from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     ReversiblePIIVault,
@@ -21,18 +28,18 @@ from lexgraph_lah.schemas.domain import (
     PIIScrubSummary,
     SourceSpan,
 )
-from lexgraph_lah.spreadsheet.formula_eval import evaluate_workbook_formulas
-from lexgraph_lah.spreadsheet.xlsx_firewall import inspect_xlsx_security
-from lexgraph_lah.spreadsheet.xlsx_models import (
-    XlsxAuditReport,
-    XlsxScheduleFinding,
-    extract_table_rows,
+from lexgraph_lah.spreadsheet.formula_eval import (
+    EvaluatedWorkbook,
+    evaluate_workbook_formulas,
 )
+from lexgraph_lah.spreadsheet.xlsx_columns import SheetView
+from lexgraph_lah.spreadsheet.xlsx_firewall import inspect_xlsx_security
+from lexgraph_lah.spreadsheet.xlsx_models import XlsxAuditReport, XlsxScheduleFinding
 from lexgraph_lah.spreadsheet.xlsx_parser import parse_xlsx_workbook
 from lexgraph_lah.spreadsheet.xlsx_trap_rules import detect_sheet_traps
 
 
-def scan_xlsx_schedule(
+def audit_workbook(
     xlsx_bytes: bytes,
     *,
     document_id: str = "XLSX-DOC-001",
@@ -42,11 +49,10 @@ def scan_xlsx_schedule(
     audit_session_id: str | None = None,
     pii_store: EncryptedPIISessionStore | None = None,
     total_contract_value_myr: Decimal | None = None,
-) -> XlsxAuditReport:
-    """Runs firewall, Decimal formula DAG, shared PII vault, 6 schedule traps & exposure solver."""
+) -> tuple[XlsxAuditReport, EvaluatedWorkbook]:
+    """Audits a schedule; also returns the calculated workbook the audit is based on."""
     eff_date = as_of_date or date(2026, 9, 15)
     eff_regimes = normalize_regimes(regimes or list(ALL_SUPPORTED_REGIMES))
-    regime_set = set(eff_regimes)
     sid = audit_session_id or f"xlsx-{uuid.uuid4().hex[:8]}"
     vault_store = pii_store or default_pii_session_store
 
@@ -56,26 +62,28 @@ def scan_xlsx_schedule(
 
     existing_map = vault_store.load_session(tenant_id, sid) or {}
     vault = ReversiblePIIVault(initial_mapping=existing_map)
+    store = get_default_temporal_store()
+    deadlines = incident_deadlines(
+        DeonticEnvelopeResolver(store).resolve(regimes=eff_regimes, as_of_date=eff_date)
+    )
 
     clauses: list[ContractClauseNode] = []
     eval_sheets: dict[str, list[list[str]]] = {}
-    all_traps: list[XlsxScheduleFinding] = []
-    bad_inv_total = 0
-    overcharge_873 = Decimal(0)
+    found: list[XlsxScheduleFinding] = []
+    missing_einvoices = 0
     scrubbed_parts: list[str] = []
     total_redactions = 0
 
     for idx, sname in enumerate(wb.sheet_order, start=1):
-        sheet = wb.sheets[sname]
-        raw_rows = extract_table_rows(sname, eval_wb, sheet.max_row, sheet.max_col)
+        view = SheetView(wb.sheets[sname], eval_wb)
         scrubbed_rows: list[list[str]] = []
-        for row in raw_rows:
-            s_row: list[str] = []
-            for cell_txt in row:
-                masked, cell_sum = vault.scrub(cell_txt)
-                total_redactions += cell_sum.redaction_count
-                s_row.append(masked)
-            scrubbed_rows.append(s_row)
+        for row in range(1, view.sheet.max_row + 1):
+            cells = view.row(row)
+            if not any(cells):
+                continue
+            masked = [vault.scrub(c) for c in cells]
+            total_redactions += sum(s.redaction_count for _, s in masked)
+            scrubbed_rows.append([text for text, _ in masked])
         eval_sheets[sname] = scrubbed_rows
 
         serialized = f"Schedule {sname}:\n" + "\n".join(
@@ -99,55 +107,57 @@ def scan_xlsx_schedule(
                 table_rows=scrubbed_rows,
             )
         )
-
-        traps, inv_cnt, ov_873 = detect_sheet_traps(
-            sheet, eval_wb, as_of_date=eff_date, regimes=regime_set
+        sheet_findings, missing = detect_sheet_traps(
+            view, as_of_date=eff_date, regimes=set(eff_regimes), deadlines=deadlines
         )
-        bad_inv_total += inv_cnt
-        overcharge_873 = max(overcharge_873, ov_873)
-        all_traps.extend(XlsxScheduleFinding(**t) for t in traps)  # type: ignore[arg-type]
+        missing_einvoices += missing
+        for f in sheet_findings:
+            # Findings may quote cells, and a cell may hold an identity-card number.
+            f.summary = vault.scrub(f.summary)[0]
+            f.statute_ids = store.in_force(f.statute_ids, eff_date)
+        found.extend(sheet_findings)
 
     if vault.token_map:
         vault_store.merge_session(tenant_id, sid, vault.token_map)
 
     full_scrubbed = "\n\n".join(scrubbed_parts)
-    ast_graph = ContractASTGraph(
-        document_id=document_id,
-        source_format="xlsx",
-        scrubbed_text=full_scrubbed,
-        raw_sha256=hashlib.sha256(xlsx_bytes).hexdigest(),
-        clauses=clauses,
-    )
-    pii_summary = PIIScrubSummary(
-        original_length=len(fw.sanitized_text),
-        masked_text=full_scrubbed,
-        redaction_count=total_redactions,
-        entity_counts={},
-        scrub_latency_ms=0.0,
-    )
-    exposure = solve_quantitative_exposure(
-        ExposureCalculationRequest(
-            document_id=document_id,
-            raw_text=full_scrubbed,
-            as_of_date=eff_date,
-            regimes=eff_regimes,
-            total_contract_value_myr=total_contract_value_myr or Decimal(0),
-            non_compliant_invoice_count=bad_inv_total,
-            act_873_overcharge_myr=overcharge_873
-            if overcharge_873 > Decimal(0)
-            else None,
-        ),
-        tenant_id=tenant_id,
-    )
-    return XlsxAuditReport(
+    report = XlsxAuditReport(
         document_id=document_id,
         as_of_date=eff_date,
         audit_session_id=sid,
-        firewall_passed=len(fw.findings) == 0,
+        firewall_passed=not fw.findings,
         security_findings=fw.findings,
-        schedule_findings=all_traps,
+        schedule_findings=found,
         evaluated_sheets=eval_sheets,
-        ast_graph=ast_graph,
-        pii_scrub=pii_summary,
-        exposure_report=exposure,
+        ast_graph=ContractASTGraph(
+            document_id=document_id,
+            source_format="xlsx",
+            scrubbed_text=full_scrubbed,
+            raw_sha256=hashlib.sha256(xlsx_bytes).hexdigest(),
+            clauses=clauses,
+        ),
+        pii_scrub=PIIScrubSummary(
+            original_length=len(fw.sanitized_text),
+            masked_text=full_scrubbed,
+            redaction_count=total_redactions,
+            entity_counts={},
+            scrub_latency_ms=0.0,
+        ),
+        exposure_report=solve_quantitative_exposure(
+            ExposureCalculationRequest(
+                document_id=document_id,
+                raw_text=full_scrubbed,
+                as_of_date=eff_date,
+                regimes=eff_regimes,
+                total_contract_value_myr=total_contract_value_myr or Decimal(0),
+                non_compliant_invoice_count=missing_einvoices,
+            ),
+            tenant_id=tenant_id,
+        ),
     )
+    return report, eval_wb
+
+
+def scan_xlsx_schedule(xlsx_bytes: bytes, **options: Any) -> XlsxAuditReport:
+    """Audits a schedule. Takes the options of `audit_workbook`."""
+    return audit_workbook(xlsx_bytes, **options)[0]

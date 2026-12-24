@@ -20,7 +20,7 @@ from lexgraph_lah.runtime import (
     compile_obligations,
     default_obligation_store,
 )
-from lexgraph_lah.spreadsheet import compile_remediated_xlsx, scan_xlsx_schedule
+from lexgraph_lah.spreadsheet import compile_review_workbook, scan_xlsx_schedule
 
 __all__ = ["V2_MCP_TOOL_DEFINITIONS", "dispatch_v2_mcp_tool"]
 
@@ -64,7 +64,7 @@ def dispatch_v2_mcp_tool(
         )
         payload = rep.model_dump(mode="json")
         if arguments.get("remediate"):
-            rem_bytes, meta = compile_remediated_xlsx(
+            review, meta = compile_review_workbook(
                 xlsx_bytes,
                 document_id=doc_id,
                 as_of_date=eff_date,
@@ -73,10 +73,8 @@ def dispatch_v2_mcp_tool(
                 audit_session_id=rep.audit_session_id,
                 rehydrate_pii=bool(arguments.get("rehydrate_pii", False)),
             )
-            payload["remediated_xlsx_base64"] = base64.b64encode(rem_bytes).decode(
-                "ascii"
-            )
-            payload["compile_metadata"] = meta.model_dump(mode="json")
+            payload["reviewed_xlsx_base64"] = base64.b64encode(review).decode("ascii")
+            payload["review_metadata"] = meta.model_dump(mode="json")
         return payload
 
     if tool_name == "compile_obligation_automaton":

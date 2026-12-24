@@ -4,31 +4,19 @@ from __future__ import annotations
 
 import io
 import zipfile
-from datetime import date
 from decimal import Decimal
 
 import pytest
 
-from lexgraph_lah.middleware.pii_scrubber import (
-    EncryptedPIISessionStore,
-    ReversiblePIIVault,
-)
-from lexgraph_lah.security.attestation_ledger import AttestationLedger
 from lexgraph_lah.security.doc_firewall import scan_document_security
 from lexgraph_lah.spreadsheet import (
     assemble_xlsx_bytes,
-    compile_remediated_xlsx,
     evaluate_workbook_formulas,
     inspect_xlsx_security,
     parse_xlsx_workbook,
-    scan_xlsx_schedule,
 )
 from lexgraph_lah.spreadsheet.xlsx_coords import expand_range_ref
-from lexgraph_lah.spreadsheet.xlsx_remediate import (
-    clean_sheet_label,
-    remediate_header,
-    remediate_row_values,
-)
+from lexgraph_lah.spreadsheet.xlsx_firewall_rules import MAIN_NS
 
 
 def _inject_xlsx_entries(base_xlsx: bytes, extra: dict[str, bytes]) -> bytes:
@@ -80,25 +68,19 @@ def test_xlsx_firewall_blocks_hidden_sheets_rows_styles_links_macros_dde_and_ipi
         styles_xml = (
             zf.read("xl/styles.xml")
             .decode("utf-8")
-            .replace('count="1">', 'count="2">', 1)
             .replace(
                 "</fonts>",
                 '<font><sz val="0.5"/><color rgb="FFFFFFFF"/></font></fonts>',
             )
-            .replace(
-                '<cellXfs count="1"><xf fontId="0"/></cellXfs>',
-                '<cellXfs count="2"><xf fontId="0"/><xf fontId="1"/></cellXfs>',
-            )
+            .replace("</cellXfs>", '<xf fontId="1"/></cellXfs>')
         )
+        tiny_white = styles_xml.split("<cellXfs", 1)[1].count("<xf ") - 1
         s1_xml = (
             zf.read("xl/worksheets/sheet1.xml")
             .decode("utf-8")
             .replace('<row r="3">', '<row r="3" hidden="1">')
-            .replace('<c r="B2">', '<c r="B2" s="1">')
-            .replace(
-                "<sheetData>",
-                '<cols><col min="3" max="3" hidden="1"/></cols><sheetData>',
-            )
+            .replace('<c r="B2">', f'<c r="B2" s="{tiny_white}">')
+            .replace("</cols>", '<col min="3" max="3" hidden="1"/></cols>')
         )
 
     hostile = _inject_xlsx_entries(
@@ -203,243 +185,47 @@ def test_decimal_formula_dag_evaluator_and_cycles() -> None:
     assert ev.values[("Summary", "B10")] == "#REF!"
 
 
-def test_scanner_6_traps_pii_aad_and_closed_loop_xlsx_compiler() -> None:
-    broken_xlsx = assemble_xlsx_bytes(
-        [
-            (
-                "MyInvois_Billing",
-                [
-                    ["PO_No", "Date", "Vendor", "Amount_RM", "Billing_Mode", "Contact"],
-                    [
-                        "PO-101",
-                        "2026-04-01",
-                        "Ali 880101-14-5521",
-                        6000,
-                        "Consolidated",
-                        "ali@vendor.my",
-                    ],
-                    [
-                        "PO-101",
-                        "2026-04-01",
-                        "Ali 880101-14-5521",
-                        6500,
-                        "Consolidated",
-                        "ali@vendor.my",
-                    ],
-                    [
-                        "PO-202",
-                        "2026-04-02",
-                        "Mega Sdn Bhd",
-                        ("=6000*2", "0"),
-                        "Consolidated",
-                        "finance@mega.my",
-                    ],
-                ],
-            ),
-            (
-                "Credit_And_Gig",
-                [
-                    [
-                        "Scheme",
-                        "Interest_Method",
-                        "PERKESO_Deduction",
-                        "Minimum Resale Price",
-                        "BNM_SLA_Hours",
-                    ],
-                    ["BNPL-1", "Rule of 78", "0%", "RM 500 mandatory floor", "4h"],
-                ],
-            ),
-        ]
-    )
-
-    pii_store = EncryptedPIISessionStore(backend="memory")
-    ledger = AttestationLedger(db_path=":memory:")
-    rep = scan_xlsx_schedule(
-        broken_xlsx,
-        document_id="XLSX-TRAP-6",
-        as_of_date=date(2026, 9, 15),
-        regimes=["ACT_53", "ACT_873", "ACT_872", "ACT_712", "BNM_RMIT", "ACT_378"],
-        tenant_id="tenant-xlsx",
-        audit_session_id="sess-01",
-        pii_store=pii_store,
-        total_contract_value_myr=Decimal("100000.00"),
-    )
-    rules = {f.rule_id for f in rep.schedule_findings}
-    assert {
-        "ACT_53_CONSOLIDATED_OVER_10K",
-        "ACT_53_ARTIFICIAL_ROW_SPLIT",
-        "ACT_873_RULE_OF_78",
-        "ACT_872_PERKESO_DEDUCTION",
-        "ACT_712_RPM_PRICE_FLOOR",
-        "SLA_CASCADE_VIOLATION",
-    } <= rules
-    assert "880101-14-5521" not in rep.ast_graph.scrubbed_text
-    assert "[MYKAD_" in rep.ast_graph.scrubbed_text
-    # Tenant isolation check
-    assert pii_store.load_session("other-tenant", "sess-01") is None
-    assert pii_store.load_session("tenant-xlsx", "sess-01") is not None
-
-    rem_bytes, meta = compile_remediated_xlsx(
-        broken_xlsx,
-        document_id="XLSX-TRAP-6",
-        as_of_date=date(2026, 9, 15),
-        regimes=["ACT_53", "ACT_873", "ACT_872", "ACT_712", "BNM_RMIT", "ACT_378"],
-        tenant_id="tenant-xlsx",
-        audit_session_id="sess-01",
-        pii_store=pii_store,
-        ledger=ledger,
-        rehydrate_pii=True,
-        total_contract_value_myr=Decimal("100000.00"),
-    )
-    assert meta.self_verified_zero_breaches is True
-    assert meta.remediated_traps_count >= 6
-    wb_rem = parse_xlsx_workbook(rem_bytes)
-    assert wb_rem.sheet_order == [
-        "Executive Exposure Summary",
-        "Remediated Schedule EN-BM",
-        "Attestation & Citations",
-    ]
-    ev_rem = evaluate_workbook_formulas(wb_rem)
-    assert isinstance(ev_rem.values[("Executive Exposure Summary", "B6")], Decimal)
-    assert ev_rem.values[("Executive Exposure Summary", "B6")] > Decimal(0)
-    # Rehydrated NRIC appears inside compiled sheet 2 for authorized tenant/session
-    s2_text = " ".join(
-        str(v)
-        for (sh, _), v in ev_rem.values.items()
-        if sh == "Remediated Schedule EN-BM"
-    )
-    assert "880101-14-5521" in s2_text
-    # Cross-tenant rehydrate=True with scrubbed token [MYKAD_01] MUST NOT leak tenant-xlsx PII
-    scrubbed_only_xlsx = assemble_xlsx_bytes(
-        [("Vendor", [["Name", "ID"], ["Ali", "[MYKAD_01]"]])]
-    )
-    rem_other, _ = compile_remediated_xlsx(
-        scrubbed_only_xlsx,
-        document_id="XLSX-OTHER",
-        as_of_date=date(2026, 9, 15),
-        regimes=["ACT_53"],
-        tenant_id="other-tenant",
-        audit_session_id="sess-01",
-        pii_store=pii_store,
-        ledger=ledger,
-        rehydrate_pii=True,
-    )
-    ev_other = evaluate_workbook_formulas(parse_xlsx_workbook(rem_other))
-    s2_other = " ".join(
-        str(v)
-        for (sh, _), v in ev_other.values.items()
-        if sh == "Remediated Schedule EN-BM"
-    )
-    assert "880101-14-5521" not in s2_other
-    assert "[MYKAD_01]" in s2_other
-
-
-def test_xlsx_boundary_10k_perkeso_and_front_loaded_interest() -> None:
-    edge_xlsx = assemble_xlsx_bytes(
-        [
-            (
-                "EdgeCases",
-                [
-                    [
-                        "PO",
-                        "Vendor",
-                        "Amount_RM",
-                        "Billing_Mode",
-                        "PERKESO",
-                        "Interest",
-                    ],
-                    ["PO-A", "V1", 10000, "Consolidated", "5%", 600],
-                    ["PO-B", "V2", Decimal("10000.01"), "Consolidated", "6%", 400],
-                    ["PO-C", "V3", 5000, "Individual_MyInvois", "1.25%", 150],
-                ],
-            )
-        ]
-    )
-    rep = scan_xlsx_schedule(
-        edge_xlsx,
-        document_id="EDGE-XLSX",
-        as_of_date=date(2026, 9, 15),
-        regimes=["ACT_53", "ACT_872", "ACT_873"],
-    )
-    rules = [f.rule_id for f in rep.schedule_findings]
-    assert rules.count("ACT_53_CONSOLIDATED_OVER_10K") == 1
-    assert "ACT_872_PERKESO_DEDUCTION" in rules
-    assert "ACT_873_RULE_OF_78" in rules
-    rem_bytes, rem_meta = compile_remediated_xlsx(
-        edge_xlsx,
-        document_id="EDGE-XLSX",
-        as_of_date=date(2026, 9, 15),
-        regimes=["ACT_53", "ACT_872", "ACT_873"],
-    )
-    assert rem_meta.self_verified_zero_breaches is True
-    assert len(rem_bytes) > 100
-
-
-def test_mutation_killing_coords_and_remediate_branches() -> None:
-    # Exact range coordinates killing index off-by-one and ceiling mutations
+def test_cell_ranges_expand_up_to_the_limit() -> None:
     assert expand_range_ref("B2:C3") == [(2, 2), (3, 2), (2, 3), (3, 3)]
     assert expand_range_ref("D4") == [(4, 4)]
     assert len(expand_range_ref("A1:A100000")) == 100_000
     with pytest.raises(ValueError):
         expand_range_ref("A1:A100001")
 
-    # Header & row remediation branches
-    assert (
-        remediate_header("Harga Jualan Minimum")
-        == "Recommended Retail Price (RRP - Non-Binding)"
-    )
-    assert clean_sheet_label("Disatukan Rule of 78") == "Batch Actuarial_INDIVIDUAL"
 
-    v = ReversiblePIIVault()
-    tok, _ = v.scrub("NRIC 880101-14-5521")
-    r_row = remediate_row_values(
-        [
-            tok,
-            "disatukan",
-            "peraturan 78",
-            "PO-1",
-            "",
-            "3%",
-            "12h",
-            "flat rate",
-            "10000.00",
-            "trailing",
-        ],
-        2,
-        [
-            "PIC",
-            "Mode",
-            "Scheme",
-            "PO",
-            "Ref",
-            "PERKESO",
-            "BNM Notice",
-            "Interest",
-            "Amount",
-        ],
-        rehydrator=v,
+@pytest.mark.parametrize(
+    ("font", "fill", "readable"),
+    [
+        ('<color rgb="FFFFFFFF"/>', "", False),
+        ('<color rgb="00FFFFFF"/>', "", False),
+        ('<color theme="0"/>', "", False),
+        ('<color rgb="FFFFFFFF"/>', '<fgColor rgb="FF1F3864"/>', True),
+        ('<color theme="0"/>', '<fgColor theme="4"/>', True),
+        ('<color rgb="FF1F3864"/>', '<fgColor rgb="FF1F3864"/>', False),
+        ('<color rgb="00C00000"/>', "", True),  # how openpyxl writes plain red
+        ('<sz val="1"/>', "", False),
+    ],
+)
+def test_text_is_hidden_only_when_nobody_can_read_it(
+    font: str, fill: str, readable: bool
+) -> None:
+    styles = (
+        f'<styleSheet xmlns="{MAIN_NS}"><fonts><font>{font}</font></fonts>'
+        f'<fills><fill><patternFill patternType="{"solid" if fill else "none"}">{fill}'
+        '</patternFill></fill></fills><cellXfs><xf fontId="0" fillId="0"/></cellXfs></styleSheet>'
     )
-    assert "880101-14-5521" in str(r_row[0])
-    assert r_row[1] == "INDIVIDUAL_MYINVOIS"
-    assert "Act 873" in str(r_row[2])
-    assert r_row[3] == "PO-1-UIN-01"
-    assert r_row[4] == ""
-    assert r_row[5] == "1.25%"
-    assert r_row[6] == "0.5h"
-    assert r_row[7] == "Reducing-Balance"
-    assert r_row[8] == Decimal("10000.00")
-    assert r_row[9] == "trailing"
-
-    nacsa_row = remediate_row_values(
-        ["48h", "PO-0", "10000.01", "No rule applies"],
-        1,
-        ["NACSA SLA", "PO", "Amount", "RuleCol"],
-        rehydrator=None,
+    raw = _inject_xlsx_entries(
+        assemble_xlsx_bytes([("Prices", [["Item", "Amount"], ["Server", 5000]])]),
+        {"xl/styles.xml": styles.encode()},
     )
-    assert nacsa_row[0] == "4h"
-    assert nacsa_row[1] == "PO-0"
-    assert nacsa_row[2] == "10000.01"
-    assert nacsa_row[3] == "No rule applies"
-    assert remediate_row_values(
-        ["48h", "10000.01"], 2, ["Notis Jam", "Amount"], rehydrator=None
-    ) == ["24h", Decimal("9500.00")]
+    raw = _inject_xlsx_entries(
+        raw,
+        {
+            "xl/worksheets/sheet1.xml": zipfile.ZipFile(io.BytesIO(raw))
+            .read("xl/worksheets/sheet1.xml")
+            .replace(b'<c r="A1"', b'<c r="A1" s="0"'),
+        },
+    )
+    firewall = inspect_xlsx_security(raw)
+    assert (not firewall.findings) is readable
+    assert ("Item" in firewall.sanitized_text) is readable

@@ -1316,8 +1316,8 @@ async def api_v1_export_hitl_jsonl(request: Request) -> PlainTextResponse:
         content=default_hitl_review_ledger.export_golden_jsonl(tenant_id=tid),
         media_type="application/x-ndjson",
         headers={
-            "Content-Disposition": f'attachment; filename="hitl_golden_{tid}.jsonl"',
-            "X-Tenant-ID": tid,
+            "Content-Disposition": _tr.attachment(f"hitl_golden_{tid}.jsonl"),
+            "X-Tenant-ID": _tr.header_text(tid),
         },
     )
 

@@ -212,14 +212,21 @@ def normalize_and_scan_unicode(
     return w
 
 
-def _is_near_white_hex(raw_color: str | None) -> bool:
-    if not raw_color:
+_RGB_RE = re.compile(r"[0-9a-f]{6}")
+
+
+def blends_in(text_color: str | None, background: str | None) -> bool:
+    """True when RRGGBB text can hardly be told from the colour behind it."""
+    pair = [(c or "").strip().lstrip("#").lower() for c in (text_color, background)]
+    if not all(_RGB_RE.fullmatch(c) for c in pair):
         return False
-    c = raw_color.strip().lstrip("#").lower()
-    return c == "white" or (
-        len(c) == 6
-        and all(ch in "0123456789abcdef" for ch in c)
-        and min(int(c[i : i + 2], 16) for i in (0, 2, 4)) >= 240
+    text, behind = (bytes.fromhex(c) for c in pair)
+    return max(abs(a - b) for a, b in zip(text, behind, strict=True)) <= 15
+
+
+def _is_near_white_hex(raw_color: str | None) -> bool:
+    return (raw_color or "").strip().lower() == "white" or blends_in(
+        raw_color, "ffffff"
     )
 
 

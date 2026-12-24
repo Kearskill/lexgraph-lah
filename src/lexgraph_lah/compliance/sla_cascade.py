@@ -132,6 +132,20 @@ def _ob_hours(ob: _d.RecipientNoticeObligation) -> float | None:
     return v if u in _HR_UNITS else (v * 24.0 if u in _DAY_UNITS else None)
 
 
+def incident_deadlines(
+    envelope: _d.CompositeDeonticEnvelope,
+) -> dict[str, tuple[float, str]]:
+    """The shortest time each regime gives to report an incident, with the rule's node id."""
+    found: dict[str, tuple[float, str]] = {}
+    for ob in envelope.recipient_obligations.values():
+        hours = _ob_hours(ob)
+        if hours is None or ob.metric_key in _NOT_INCIDENT_NOTICES:
+            continue
+        if ob.regime_id not in found or hours < found[ob.regime_id][0]:
+            found[ob.regime_id] = (hours, ob.node_id)
+    return found
+
+
 def _missing_deadline_redlines(
     envelope: _d.CompositeDeonticEnvelope, *, refused: bool
 ) -> tuple[str, str]:

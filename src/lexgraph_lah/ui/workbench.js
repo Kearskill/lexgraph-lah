@@ -732,7 +732,7 @@ async function downloadRemediatedXlsx() {
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${LAST_UPLOADED_XLSX_FILE.name.replace(/\.xlsx$/i, '')}-remediated.xlsx`;
+    a.download = `${LAST_UPLOADED_XLSX_FILE.name.replace(/\.xlsx$/i, '')}-reviewed.xlsx`;
     document.body.appendChild(a);
     a.click();
     a.remove();

@@ -27,13 +27,13 @@ from lexgraph_lah.runtime import (
     export_obligations_ics,
 )
 from lexgraph_lah.schemas.domain import RiskSeverity
-from lexgraph_lah.spreadsheet import compile_remediated_xlsx, scan_xlsx_schedule
+from lexgraph_lah.spreadsheet import compile_review_workbook, scan_xlsx_schedule
 
 _XLSX_ARGS = """
 file|pos|-|None|-|-
 --as-of|opt|as_of|2026-09-15|-|-
 --regimes|opt|-|@r|-|-
---remediate-out|path|remediate_out|None|-|-
+--review-out,--remediate-out|path|review_out|None|-|write a copy with findings and actions beside the unchanged figures
 --rehydrate-pii|flag|rehydrate_pii|-|-|-
 --format|opt|fmt|json|json,table,markdown,sarif,junit|-
 --fail-on|opt|fail_on|BREACH|BREACH,WARNING,NONE|-
@@ -66,8 +66,8 @@ def run_xlsx_audit_cli(argv: list[str] | None = None) -> int:
     rep = scan_xlsx_schedule(
         raw_bytes, document_id=fp.stem, as_of_date=eff_d, regimes=regs
     )
-    if args.remediate_out is not None:
-        rem_bytes, _ = compile_remediated_xlsx(
+    if args.review_out is not None:
+        review, _ = compile_review_workbook(
             raw_bytes,
             document_id=fp.stem,
             as_of_date=eff_d,
@@ -75,8 +75,8 @@ def run_xlsx_audit_cli(argv: list[str] | None = None) -> int:
             audit_session_id=rep.audit_session_id,
             rehydrate_pii=args.rehydrate_pii,
         )
-        args.remediate_out.parent.mkdir(parents=True, exist_ok=True)
-        args.remediate_out.write_bytes(rem_bytes)
+        args.review_out.parent.mkdir(parents=True, exist_ok=True)
+        args.review_out.write_bytes(review)
     findings = [
         CLIAuditFinding(
             rule_id=f.rule_id,
@@ -85,19 +85,26 @@ def run_xlsx_audit_cli(argv: list[str] | None = None) -> int:
             artifact_uri=fp.name,
             clause_id=f"{f.sheet}:R{f.row}",
             start_line=f.row,
-            message=f.summary,
+            message=f"{f.summary} {f.action}",
         )
         for f in rep.schedule_findings
     ]
-    traps = len(rep.schedule_findings)
+    count = len(findings)
+    lines = [f"[{f.severity.value}] {f.clause_id}: {f.message}" for f in findings]
+    security = "passed" if rep.firewall_passed else "found hidden or active content"
     rendered = render_findings_report(
         fmt=args.fmt,
         findings=findings,
         suite_name="lexgraph-lah-xlsx",
         as_of_date=eff_d,
         regimes=regs,
-        table_text=f"XLSX {fp.name}: firewall={rep.firewall_passed} traps={traps}",
-        markdown_text=f"## XLSX Audit: {fp.name}\n- **Firewall Passed:** `{rep.firewall_passed}` | **Traps:** `{traps}`",
+        table_text="\n".join(
+            [f"{fp.name}: {count} finding(s); security check {security}", *lines]
+        ),
+        markdown_text="\n".join(
+            [f"## {fp.name}: {count} finding(s)", f"Security check: {security}", ""]
+            + [f"- {line}" for line in lines]
+        ),
         json_text=rep.model_dump_json(indent=2),
     )
     emit_cli_output(rendered, args.output)
