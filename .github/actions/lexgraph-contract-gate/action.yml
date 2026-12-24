@@ -3,7 +3,7 @@ description: "Offline, deterministic ($0.00 USD / 0 LLM tokens) Malaysian legal 
 
 inputs:
   paths:
-    description: "Space-separated contract files or directory to audit"
+    description: "Contract files or directories to audit, separated by spaces or newlines"
     required: false
     default: "."
   mode:
@@ -57,7 +57,7 @@ inputs:
 
 outputs:
   exit-code:
-    description: "Gate exit code from lexgraph-lah"
+    description: "Gate exit code from lexgraph-lah (0: pass, 1: findings at the fail-on threshold, 2: usage error)"
     value: ${{ steps.gate.outputs.exit_code }}
   sarif-path:
     description: "Generated SARIF file path"
@@ -69,10 +69,16 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: false
+
     - name: Run LexGraph-Lah Contract Gate (SARIF 2.1.0)
       id: gate
       shell: bash
       env:
+        UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/lexgraph-lah-venv
         INPUT_MODE: ${{ inputs.mode }}
         INPUT_PATHS: ${{ inputs.paths }}
         INPUT_BASELINE: ${{ inputs.baseline }}
@@ -87,61 +93,44 @@ runs:
         INPUT_JUNIT_OUT: ${{ inputs.junit-output }}
       run: |
         set +e
+        # A Python version pinned by the calling workflow must not override this project's.
+        unset UV_PYTHON
+
+        # Runs the CLI from this action's own checkout, so the gate works in any repository.
+        # The working directory stays the caller's workspace, so relative paths resolve there.
+        run_gate() {
+          uv run --project "$GITHUB_ACTION_PATH/../../.." --frozen --no-dev \
+            lexgraph-lah "${ARGS[@]}" "$@"
+        }
+
         if [ "$INPUT_MODE" = "diff-rounds" ]; then
-          CMD=(uv run lexgraph-lah diff-rounds
-               --baseline "$INPUT_BASELINE"
-               --incoming "$INPUT_INCOMING"
-               --as-of "$INPUT_AS_OF"
-               --territory "$INPUT_TERRITORY"
-               --fail-on "$INPUT_FAIL_ON"
-               --format sarif
-               --output "$INPUT_SARIF_OUT")
-          if [ "$INPUT_FAIL_EVASION" = "true" ]; then
-            CMD+=(--fail-on-evasion)
-          fi
+          ARGS=(diff-rounds --baseline "$INPUT_BASELINE" --incoming "$INPUT_INCOMING")
         else
-          CMD=(uv run lexgraph-lah "$INPUT_MODE" "$INPUT_PATHS"
-               --as-of "$INPUT_AS_OF"
-               --territory "$INPUT_TERRITORY"
-               --fail-on "$INPUT_FAIL_ON"
-               --format sarif
-               --output "$INPUT_SARIF_OUT")
+          if [ -e "$INPUT_PATHS" ]; then
+            PATHS=("$INPUT_PATHS")
+          else
+            read -r -d '' -a PATHS <<< "$INPUT_PATHS"
+          fi
+          ARGS=("$INPUT_MODE" "${PATHS[@]}")
           if [ -n "$INPUT_BASELINE_SARIF" ]; then
-            CMD+=(--baseline-sarif "$INPUT_BASELINE_SARIF")
+            ARGS+=(--baseline-sarif "$INPUT_BASELINE_SARIF")
           fi
         fi
+        ARGS+=(--as-of "$INPUT_AS_OF" --territory "$INPUT_TERRITORY")
         if [ -n "$INPUT_REGIMES" ]; then
-          CMD+=(--regimes "$INPUT_REGIMES")
+          ARGS+=(--regimes "$INPUT_REGIMES")
         fi
-        "${CMD[@]}"
+
+        SARIF_ARGS=(--fail-on "$INPUT_FAIL_ON" --format sarif --output "$INPUT_SARIF_OUT")
+        if [ "$INPUT_MODE" = "diff-rounds" ] && [ "$INPUT_FAIL_EVASION" = "true" ]; then
+          SARIF_ARGS+=(--fail-on-evasion)
+        fi
+        run_gate "${SARIF_ARGS[@]}"
         GATE_EXIT=$?
         echo "exit_code=${GATE_EXIT}" >> "$GITHUB_OUTPUT"
 
         if [ -n "$INPUT_JUNIT_OUT" ]; then
-          if [ "$INPUT_MODE" = "diff-rounds" ]; then
-            JCMD=(uv run lexgraph-lah diff-rounds
-                  --baseline "$INPUT_BASELINE"
-                  --incoming "$INPUT_INCOMING"
-                  --as-of "$INPUT_AS_OF"
-                  --territory "$INPUT_TERRITORY"
-                  --fail-on NONE
-                  --format junit
-                  --output "$INPUT_JUNIT_OUT")
-          else
-            JCMD=(uv run lexgraph-lah "$INPUT_MODE" "$INPUT_PATHS"
-                  --as-of "$INPUT_AS_OF"
-                  --territory "$INPUT_TERRITORY"
-                  --fail-on NONE
-                  --format junit
-                  --output "$INPUT_JUNIT_OUT")
-            if [ -n "$INPUT_BASELINE_SARIF" ]; then
-              JCMD+=(--baseline-sarif "$INPUT_BASELINE_SARIF")
-            fi
-          fi
-          if [ -n "$INPUT_REGIMES" ]; then
-            JCMD+=(--regimes "$INPUT_REGIMES")
-          fi
-          "${JCMD[@]}"
+          run_gate --fail-on NONE --format junit --output "$INPUT_JUNIT_OUT"
         fi
         exit "${GATE_EXIT}"
 

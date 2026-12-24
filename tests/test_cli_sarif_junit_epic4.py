@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,7 +14,9 @@ import pytest
 import yaml
 from lxml import etree
 
+from lexgraph_lah import __version__
 from lexgraph_lah.cli import build_sarif_210_log, run_cli_audit
+from lexgraph_lah.cli.commands import SUBCOMMAND_HANDLERS
 from lexgraph_lah.drafting import validate_ooxml_package
 from lexgraph_lah.main import main as root_main
 from lexgraph_lah.schemas.domain import TerritorialScope
@@ -206,6 +212,137 @@ def test_cli_subcommands_deal_room_diff_statute_regpack_and_bare_server(
         mock_otel.assert_called_once()
         mock_uvicorn.assert_called_once()
     assert callable(build_sarif_210_log)
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--help"], "\n  ".join(["commands:", *SUBCOMMAND_HANDLERS])),
+        (["--version"], f"lexgraph-lah {__version__}"),
+        *(([c, "--help"], f"usage: lexgraph-lah {c}") for c in SUBCOMMAND_HANDLERS),
+    ],
+)
+def test_every_cli_command_runs_instead_of_starting_the_server(
+    argv: list[str], expected: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        patch("lexgraph_lah.main.uvicorn.run") as server,
+        pytest.raises(SystemExit) as exit_info,
+    ):
+        root_main(argv)
+    assert exit_info.value.code == 0
+    assert expected in capsys.readouterr().out
+    server.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["audti"], "unknown command 'audti'"),
+        (["audit", "missing.txt"], "missing.txt"),
+        (["audit", "."], "No .docx, .pdf or .txt contracts found"),
+    ],
+)
+def test_cli_usage_errors_exit_2(
+    argv: list[str],
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with (
+        patch("lexgraph_lah.main.uvicorn.run") as server,
+        pytest.raises(SystemExit) as exit_info,
+    ):
+        root_main(argv)
+    assert exit_info.value.code == 2
+    assert message in capsys.readouterr().err
+    server.assert_not_called()
+
+
+ACTION_DIR = Path(__file__).parents[1] / ".github/actions/lexgraph-contract-gate"
+
+
+def _run_action_gate(
+    cwd: Path, *, exit_code: int = 0, **inputs: str
+) -> tuple[int, list[list[str]]]:
+    """Runs the action's gate script with a recording `uv`; returns its exit code and calls."""
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        # The first bash on a Windows PATH may be WSL, which cannot see these paths.
+        git = Path(shutil.which("git") or "")
+        bash = next(
+            (str(b) for p in git.parents if (b := p / "bin/bash.exe").is_file()), None
+        )
+    if bash is None:
+        pytest.skip("needs bash")
+
+    action = yaml.safe_load((ACTION_DIR / "action.yml").read_text(encoding="utf-8"))
+    gate = next(s for s in action["runs"]["steps"] if s.get("id") == "gate")
+    values = {name: spec["default"] for name, spec in action["inputs"].items()}
+    values |= {name.replace("_", "-"): value for name, value in inputs.items()}
+    script = cwd / "gate.sh"
+    script.write_text(
+        'uv() { printf "%s\\n" "$@" "" >> uv_calls; return "$UV_EXIT"; }\n'
+        + gate["run"],
+        encoding="utf-8",
+        newline="\n",
+    )
+    result = subprocess.run(
+        [bash, "--noprofile", "--norc", "-eo", "pipefail", script.name],
+        check=False,
+        cwd=cwd,
+        env=os.environ
+        | {
+            name: re.sub(r"\$\{\{ inputs\.([\w-]+) \}\}", lambda m: values[m[1]], value)
+            for name, value in gate["env"].items()
+        }
+        | {
+            "GITHUB_ACTION_PATH": ACTION_DIR.as_posix(),
+            "GITHUB_OUTPUT": "github_output",
+            "UV_EXIT": str(exit_code),
+        },
+        timeout=60,
+    )
+    assert (cwd / "github_output").read_text().strip() == f"exit_code={exit_code}"
+    calls = (cwd / "uv_calls").read_text(encoding="utf-8").strip().split("\n\n")
+    return result.returncode, [call.split("\n") for call in calls]
+
+
+def test_github_action_installs_and_runs_from_its_own_checkout(tmp_path: Path) -> None:
+    """Workflows in other repositories have neither uv nor this project."""
+    steps = yaml.safe_load((ACTION_DIR / "action.yml").read_text(encoding="utf-8"))[
+        "runs"
+    ]["steps"]
+    assert steps[0]["uses"].startswith("astral-sh/setup-uv@")
+
+    _, [call] = _run_action_gate(tmp_path)
+    project = Path(call[call.index("--project") + 1])
+    assert (project / "pyproject.toml").is_file()
+    assert call[call.index("lexgraph-lah") + 1 :][:2] == ["audit", "."]
+
+
+def test_github_action_accepts_several_paths_and_reports_the_gate_result(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "my contracts").mkdir()
+
+    code, [audit, junit] = _run_action_gate(
+        tmp_path, exit_code=1, paths="a.docx  b\nc.txt", junit_output="junit.xml"
+    )
+    assert code == 1
+    start = audit.index("audit")
+    assert audit[start : start + 5] == ["audit", "a.docx", "b", "c.txt", "--as-of"]
+    assert audit[audit.index("--fail-on") + 1] == "BREACH"
+    assert junit[junit.index("--fail-on") + 1] == "NONE"
+    assert junit[-2:] == ["--output", "junit.xml"]
+
+    (tmp_path / "uv_calls").unlink()
+    (tmp_path / "github_output").unlink()
+    code, [audit] = _run_action_gate(tmp_path, paths="my contracts")
+    assert code == 0
+    assert audit[audit.index("audit") + 1] == "my contracts"
 
 
 def test_github_composite_action_yml_valid_and_complete() -> None:

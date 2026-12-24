@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from lexgraph_lah import __version__
 from lexgraph_lah.cli.audit_cli import (
     _discover_target_files,
     _dr_conflict_to_finding,
@@ -475,3 +476,34 @@ def dispatch_cli_subcommand(subcommand: str, args: list[str]) -> int:
     if (h := SUBCOMMAND_HANDLERS.get(subcommand)) is None:
         raise ValueError(f"Unknown CLI subcommand: {subcommand}")
     return int(h(args))
+
+
+def run_cli(argv: list[str]) -> int:
+    """Runs `lexgraph-lah <argv>` and returns its exit code (2 means a usage error)."""
+    command, *args = argv
+    usage = "\n".join(
+        [
+            "usage: lexgraph-lah [command] [options]",
+            "",
+            "Without a command, starts the API server on port 8000.",
+            "",
+            "commands:",
+            *(f"  {name}" for name in SUBCOMMAND_HANDLERS),
+            "",
+            "Run 'lexgraph-lah <command> --help' for the options of a command.",
+        ]
+    )
+    if command in {"-h", "--help"}:
+        print(usage)
+        return 0
+    if command == "--version":
+        print(f"lexgraph-lah {__version__}")
+        return 0
+    if command not in SUBCOMMAND_HANDLERS:
+        print(f"lexgraph-lah: unknown command '{command}'\n\n{usage}", file=sys.stderr)
+        return 2
+    try:
+        return dispatch_cli_subcommand(command, args)
+    except FileNotFoundError as exc:
+        print(f"lexgraph-lah {command}: error: {exc}", file=sys.stderr)
+        return 2

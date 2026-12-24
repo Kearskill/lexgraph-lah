@@ -347,6 +347,10 @@ def run_cli_audit(
         Path.cwd(),
         store or get_default_temporal_store(),
     )
+    if not tfiles:
+        raise FileNotFoundError(
+            f"No .docx, .pdf or .txt contracts found in: {', '.join(paths)}"
+        )
     all_f, dr_in, uris = (
         list[CLIAuditFinding](),
         list[_d.DealRoomDocumentInput](),

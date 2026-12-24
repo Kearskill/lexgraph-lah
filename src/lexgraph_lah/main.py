@@ -142,22 +142,11 @@ app = create_app()
 
 
 def main(argv: list[str] | None = None) -> None:
-    cli_args = list(sys.argv[1:] if argv is None else argv)
-    if cli_args and cli_args[0] in {
-        "audit",
-        "deal-room",
-        "diff-rounds",
-        "diff-statute",
-        "horizon",
-        "regulatory-pack",
-        "exposure",
-        "xlsx-audit",
-        "obligations",
-        "lsp",
-    }:
-        from lexgraph_lah.cli.commands import dispatch_cli_subcommand
+    """Runs a CLI command, or starts the API server when called without arguments."""
+    if cli_args := list(sys.argv[1:] if argv is None else argv):
+        from lexgraph_lah.cli.commands import run_cli
 
-        raise SystemExit(dispatch_cli_subcommand(cli_args[0], cli_args[1:]))
+        raise SystemExit(run_cli(cli_args))
 
     telemetry_registry.init_otel(endpoint=settings.phoenix_collector_endpoint)
     uvicorn.run(
