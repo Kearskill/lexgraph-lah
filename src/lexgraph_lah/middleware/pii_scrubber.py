@@ -16,28 +16,102 @@ from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from lexgraph_lah.config import settings
-from lexgraph_lah.core.rules import parse_dsl_rows
 from lexgraph_lah.schemas.domain import PIIScrubSummary
 from lexgraph_lah.storage.codec import AESGCMJSONCodec, load_redis_client
 from lexgraph_lah.storage.codec import resolve_aes256_key as _resolve_aes256_key
 from lexgraph_lah.storage.sql import SQLAdapter
 
-_PATTERN_DSL = r"""
-EMAIL;;0;;\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b
-MY_BANK;;I;;((?<![A-Za-z0-9_])(?:Maybank|CIMB|Public\s+Bank|RHB|Hong\s+Leong(?:\s+Bank)?|AmBank|Bank\s+Islam|Bank\s+Rakyat|BSN|Affin\s+Bank|Alliance\s+Bank|OCBC|UOB|HSBC|Standard\s+Chartered|DuitNow|Bank\s+Account|Account|No\.?\s+Akaun|Akaun\s+Bank)(?:\s+(?:Account|Acc\.?|Akaun|No\.?|Number|Nombor|ID|Ref(?:erence)?)){0,3}\s*[:#-]?\s*)(\d(?:[ -]?\d){8,16})\b
-MY_NRIC;;0;;(?<![A-Za-z0-9_])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-\d{2}-\d{4}\b
-MY_SSM;;0;;(?<![A-Za-z0-9_])(?:19|20)\d{2}0[1-6]\d{6}(?:\s*\(\d{5,7}-[A-HJ-NP-Z]\)|\b)
-MY_SSM;;0;;(?<![A-Za-z0-9_-])\d{6,7}-[A-HJ-NP-Z]\b
-MY_TIN;;0;;(?<![A-Za-z0-9_])(?:(?:IG|CS|SG|OG|TC|TP|TA|TF|TN|TR|PT|LE)[ -]?\d{9,12}|[CDEFJ](?:\d{9,12}|[ -]\d{9,12}))\b
-MY_KWSP;;I;;((?<![A-Za-z0-9_])(?:KWSP|EPF)(?:\s+(?:No\.?|Number|Nombor|Account|Acc\.?|Akaun|Member|Ahli|ID|Ref(?:erence)?)){0,3}\s*[:#-]?\s*)(\d{7,9}(?:-\d{1,2})?)\b
-MY_PERKESO;;I;;((?<![A-Za-z0-9_])(?:PERKESO|SOCSO)(?:\s+(?:No\.?|Number|Nombor|Account|Acc\.?|Akaun|Employer|Employee|Majikan|ID|Ref(?:erence)?)){0,3}\s*[:#-]?\s*)([A-Z]?\d{8,12}[A-Z]?)\b
-MY_PASSPORT;;0;;(?<![A-Za-z0-9_])[AHK]\d{8}\b
-MY_PHONE;;0;;(?<![A-Za-z0-9_])(?:\+?60|0)(?:1\d[-\s]?\d{3,4}[-\s]?\d{4}|[3-9][-\s]?\d{3,4}[-\s]?\d{4})\b
-"""
-_PATTERN_SPECS: list[tuple[str, re.Pattern[str]]] = [
-    (lbl, re.compile(pat, (re.IGNORECASE if fl == "I" else 0) | re.ASCII))
-    for lbl, fl, pat in parse_dsl_rows(_PATTERN_DSL, 3, sep=";;")
-]
+
+def _any_case(*words: str) -> str:
+    """One of these words in any case.
+
+    The first letter is a plain character set, so that Python can reject the word at once.
+    """
+    return "|".join(f"[{w[0].upper()}{w[0].lower()}](?i:{w[1:]})" for w in words)
+
+
+_DASH = r"[-\u2010-\u2015\u2212]"  # Word turns " - " into a longer dash
+_GAP = rf"(?:[ \u00a0]?(?:{_DASH}|/)[ \u00a0]?|[ \u00a0])"
+_BIRTHDAY = r"\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"
+_BIRTHPLACE = r"(?:0[1-9]|1[0-6]|2[1-9]|[345]\d|6[0-8]|7[124-9]|8[2-9]|9[0-389])"
+_ID_LABEL = _any_case(
+    "NRIC",
+    "MyKad",
+    "MyPR",
+    "MyKAS",
+    r"I[./]?C",
+    r"K[./]?P",
+    r"Kad\s+Pengenalan",
+    r"Identity\s+Card",
+)
+_ID_NO = (
+    r"(?i:\s*(?:No\b\.?|Numbers?|Nombor|Num\b\.?|Bil\b\.?|Baru|New|Lama|Old"
+    r"|\([A-Za-z /.]{1,16}\))){0,3}\s*[:#.-]?\s*"
+)
+_BANK_LABEL = _any_case(
+    "Maybank",
+    "CIMB",
+    r"Public\s+Bank",
+    "RHB",
+    r"Hong\s+Leong(?:\s+Bank)?",
+    "AmBank",
+    r"Bank\s+Islam",
+    r"Bank\s+Rakyat",
+    "BSN",
+    r"Affin\s+Bank",
+    r"Alliance\s+Bank",
+    "OCBC",
+    "UOB",
+    "HSBC",
+    r"Standard\s+Chartered",
+    "DuitNow",
+    r"Bank\s+Account",
+    "Account",
+    r"No\.?\s+Akaun",
+    r"Akaun\s+Bank",
+)
+
+
+def _label_no(*more: str) -> str:
+    words = ("Account", r"Acc\.?", "Akaun", r"No\.?", "Number", "Nombor", "ID", *more)
+    return rf"(?i:\s+(?:{'|'.join(words)}|Ref(?:erence)?)){{0,3}}\s*[:#-]?\s*"
+
+
+def _phone(area: str, rest: str) -> str:
+    """'+60 12-345 6789', '(+60) 12...', '+60 (0)12...', '012...', '(012) ...'"""
+    country = r"(?:\((?:\+\s?)?60\)|(?:\+\s?)?60)[ .-]{0,3}(?:\(0\)\s?)?"
+    start = rf"(?:{country}(?:\({area}\)|{area})|\(0{area}\)|0{area})"
+    return rf"{start}[ .-]{{0,3}}{rest}"
+
+
+# Each pattern ends with the group that is masked; a label before it stays readable.
+# "MY_NRIC__2" is another way of writing MY_NRIC. At the same place the first one wins.
+_NUMBERS = "|".join(
+    [
+        # 880101-14-5521 after "NRIC", "IC No." or "No. K/P", also without dashes, and
+        # the old, police and army numbers (A1234567, T/123456)
+        rf"(?:{_ID_LABEL})(?![A-Za-z]){_ID_NO}(?P<MY_NRIC>\d{{6}}{_GAP}\d{{2}}{_GAP}\d{{4}}|[A-Z]{{0,3}}[ /-]?\d{{5,12}})\b",
+        rf"(?:{_BANK_LABEL}){_label_no()}(?P<MY_BANK>\d(?:[ -]?\d){{8,16}})\b",
+        rf"(?:{_any_case('KWSP', 'EPF')}){_label_no('Member', 'Ahli')}(?P<MY_KWSP>\d{{7,9}}(?:-\d{{1,2}})?)\b",
+        rf"(?:{_any_case('PERKESO', 'SOCSO')}){_label_no('Employer', 'Employee', 'Majikan')}(?P<MY_PERKESO>[A-Za-z]?\d{{8,12}}[A-Za-z]?)\b",
+        rf"(?:{_any_case('Passport', 'Pasport')}){_ID_NO}(?P<MY_PASSPORT>[A-Z]{{0,2}}\d{{6,9}}[A-Z]?)\b",
+        # Without a label: a birthday, a place of birth, then four digits
+        rf"(?P<MY_NRIC__2>{_BIRTHDAY}(?:{_DASH}\d{{2}}{_DASH}|{_GAP}{_BIRTHPLACE}{_GAP})\d{{4}})\b",
+        r"(?P<MY_SSM>(?:19|20)\d{2}0[1-6]\d{6}(?:\s*\(\d{5,7}-[A-HJ-NP-Z]\)|\b))",
+        r"(?<!-)(?P<MY_SSM__2>\d{6,7}-[A-HJ-NP-Z])\b",
+        rf"(?P<MY_NRIC__3>{_BIRTHDAY}{_BIRTHPLACE}\d{{4}})\b",
+        r"(?P<MY_TIN>(?:IG|CS|SG|OG|TC|TP|TA|TF|TN|TR|PT|LE|FA)[ -]?\d{9,12}|[CDEFJ](?:\d{9,12}|[ -]\d{9,12}))\b",
+        r"(?P<MY_PASSPORT__2>[AHK]\d{8})\b",
+        r"(?P<PAYMENT_CARD>(?:4\d{3}|5[1-5]\d{2}|2[2-7]\d{2})(?:[ -]?\d{4}){3})\b",
+        rf"(?P<MY_PHONE>{_phone('(?:1[0-9]|[3-79])', '[0-9]{3,4}[ .-]?[0-9]{4}')}|{_phone('8[0-9]', '[0-9]{3}[ .-]?[0-9]{3}')})\b",
+    ]
+)
+_NUMBER_RE = re.compile(rf"(?<![A-Za-z0-9_])(?=[A-Za-z0-9+(])(?:{_NUMBERS})", re.ASCII)
+_EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+-])(?P<EMAIL>[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b",
+    re.ASCII,
+)
+_DIGIT_RE = re.compile(r"\d", re.ASCII)
 _VAULT_TOKEN_LABELS: dict[str, str] = {
     "MY_NRIC": "MYKAD",
     "MY_SSM": "SSM_REG",
@@ -48,6 +122,7 @@ _VAULT_TOKEN_LABELS: dict[str, str] = {
     "MY_PHONE": "PHONE_MY",
     "EMAIL": "EMAIL",
     "MY_BANK": "BANK_MY",
+    "PAYMENT_CARD": "CARD",
 }
 _TOKEN_LABEL_TO_ENTITY = {v: k for k, v in _VAULT_TOKEN_LABELS.items()}
 _VAULT_TOK_PARSE_RE = re.compile(r"^\[([A-Z0-9_]+)_(\d+)\]$", re.ASCII)
@@ -87,75 +162,52 @@ class ReversiblePIIVault:
 
     def scrub(self, text: str) -> tuple[str, PIIScrubSummary]:
         t0, masked = time.perf_counter(), text
-        counts, seen, ph = dict[str, int](), set[tuple[str, str]](), dict[str, str]()
-        has_at = "@" in masked
-        has_digit = any(ch.isdigit() for ch in masked)
-        if not has_at and not has_digit:
-            return masked, PIIScrubSummary(
-                original_length=len(text),
-                masked_text=masked,
-                redaction_count=0,
-                placeholders=ph,
-                entity_counts=counts,
-                scrub_latency_ms=round((time.perf_counter() - t0) * 1000.0, 4),
-            )
-        low = masked.lower()
-        has_dash = "-" in masked
+        seen: dict[str, str] = {}
+        counts: dict[str, int] = {}
+
+        def mask(m: re.Match[str]) -> str:
+            group = m.lastgroup or ""
+            entity, raw = group.partition("__")[0], m[group]
+            token = self._token_for(entity, raw, text)
+            if token not in seen:
+                seen[token] = raw
+                counts[entity] = counts.get(entity, 0) + 1
+            return m[0][: -len(raw)] + token
+
         with self._lock:
-            for lbl, pat in _PATTERN_SPECS:
-                if lbl == "EMAIL":
-                    if not has_at:
-                        continue
-                elif (
-                    not has_digit
-                    or lbl == "MY_NRIC"
-                    and not has_dash
-                    or lbl == "MY_KWSP"
-                    and "kwsp" not in low
-                    and "epf" not in low
-                    or (
-                        lbl == "MY_PERKESO"
-                        and "perkeso" not in low
-                        and "socso" not in low
-                    )
-                ):
-                    continue
-                tp, hp = _VAULT_TOKEN_LABELS.get(lbl, lbl), pat.groups >= 2
-
-                def _repl(
-                    m: re.Match[str], ent: str = lbl, pfx_n: str = tp, h: bool = hp
-                ) -> str:
-                    pfx, raw = (m[1], m[2]) if h else ("", m[0])
-                    if (tok := self._raw_to_token.get((ent, raw))) is None:
-                        nxt = self._entity_counts.get(ent, 0) + 1
-                        while (
-                            cand := (
-                                f"<{ent}_{nxt}>"
-                                if self._token_style == "legacy"
-                                else f"[{pfx_n}_{nxt:02d}]"
-                            )
-                        ) in text or cand in self._token_to_raw:
-                            nxt += 1
-                        tok = cand
-                        self._entity_counts[ent] = nxt
-                        self._raw_to_token[(ent, raw)] = tok
-                        self._token_to_raw[tok] = raw
-                        self._rehydrate_dirty = True
-                    if (ent, raw) not in seen:
-                        seen.add((ent, raw))
-                        counts[ent] = counts.get(ent, 0) + 1
-                    ph[tok] = raw
-                    return f"{pfx}{tok}"
-
-                masked = pat.sub(_repl, masked)
+            if "@" in masked:
+                masked = _EMAIL_RE.sub(mask, masked)
+            if _DIGIT_RE.search(masked):
+                masked = _NUMBER_RE.sub(mask, masked)
         return masked, PIIScrubSummary(
             original_length=len(text),
             masked_text=masked,
-            redaction_count=sum(counts.values()),
-            placeholders=ph,
+            redaction_count=len(seen),
+            placeholders=seen,
             entity_counts=counts,
             scrub_latency_ms=round((time.perf_counter() - t0) * 1000.0, 4),
         )
+
+    def _token_for(self, entity: str, raw: str, text: str) -> str:
+        """The token that stands for `raw`; a new one never repeats what `text` contains."""
+        if token := self._raw_to_token.get((entity, raw)):
+            return token
+        label = _VAULT_TOKEN_LABELS.get(entity, entity)
+        number = self._entity_counts.get(entity, 0)
+        while True:
+            number += 1
+            token = (
+                f"<{entity}_{number}>"
+                if self._token_style == "legacy"
+                else f"[{label}_{number:02d}]"
+            )
+            if token not in text and token not in self._token_to_raw:
+                break
+        self._entity_counts[entity] = number
+        self._raw_to_token[(entity, raw)] = token
+        self._token_to_raw[token] = raw
+        self._rehydrate_dirty = True
+        return token
 
     def rehydrate(self, text: str) -> str:
         """Restores original PII locally from ephemeral vault tokens in one pass."""

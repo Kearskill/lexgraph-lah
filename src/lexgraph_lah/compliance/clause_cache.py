@@ -49,6 +49,8 @@ _PII_TOKEN_KINDS = (
     "PHONE_MY",
     "EMAIL",
     "BANK_MY",
+    "CARD",
+    "PAYMENT_CARD",
     "MY_NRIC",
     "MY_SSM",
     "MY_TIN",
