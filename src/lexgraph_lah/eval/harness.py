@@ -97,7 +97,7 @@ def get_golden_legal_scenarios() -> list[GoldenLegalScenario]:
             scenario_id="EVAL-2024-PDPA-BASELINE",
             description=(
                 "2024 Master Data Processing Agreement evaluated under the 2010 PDPA baseline "
-                "(prior to the 2025-01-01 mandatory 72-hour breach notification amendment)."
+                "(before breach notification became mandatory on 2025-06-01)."
             ),
             reference_date=date(2024, 6, 15),
             act_filter="Personal Data Protection Act 2010",
@@ -133,9 +133,9 @@ def get_golden_legal_scenarios() -> list[GoldenLegalScenario]:
         GoldenLegalScenario(
             scenario_id="EVAL-2026-PDPA-AMENDMENT",
             description=(
-                "2026 Cloud Services Agreement evaluated under the PDPA (Amendment) Act 2024 "
-                "(effective 2025-01-01) where 72-hour breach notification and direct processor "
-                "liability are mandatory."
+                "2026 Cloud Services Agreement evaluated under the PDPA (Amendment) Act 2024, "
+                "where direct processor liability (from 2025-04-01) and 72-hour breach "
+                "notification (from 2025-06-01) are mandatory."
             ),
             reference_date=date(2026, 2, 1),
             act_filter="Personal Data Protection Act 2010",
@@ -175,14 +175,14 @@ def get_golden_legal_scenarios() -> list[GoldenLegalScenario]:
                     ),
                     severity=RiskSeverity.HIGH,
                     rationale=(
-                        "Violates the mandatory 72-hour Commissioner notification window under "
-                        "Section 12B (PDPA-2010-SEC-9-V2)."
+                        "Exceeds the 72-hour Commissioner notification limit set under Section 12B "
+                        "(PDPA-2010-SEC-12B-V1) by PDPD Guideline No. 02/2025."
                     ),
                     recommended_redline=(
                         "Notification of a personal data breach shall be provided within 24 hours "
                         "to enable the Data User to meet the 72-hour statutory deadline."
                     ),
-                    violated_statute_ids=["PDPA-2010-SEC-9-V2"],
+                    violated_statute_ids=["PDPA-2010-SEC-12B-V1"],
                 ),
             ],
         ),

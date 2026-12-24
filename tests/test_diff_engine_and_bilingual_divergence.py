@@ -33,7 +33,7 @@ def test_diff_statute_lineage_amended_newly_enacted_repealed_and_unchanged():
     """
     Verifies zero-token bi-temporal statutory diffing across:
       - AMENDED (PDPA-2010-SEC-9-V1 -> V2 across 2024-06-15 to 2026-03-15)
-      - NEWLY_ENACTED (PDPA-2010-SEC-12B-V1 / P.U. (A) 342/2024 commencing 2025-01-01)
+      - NEWLY_ENACTED (PDPA-2010-SEC-12B-V1 / P.U. (B) 522/2024 commencing 2025-06-01)
       - UNCHANGED (PDPA-2010-SEC-130-V1)
       - REPEALED (REPEALED_BY transition on custom store)
       - ValueError when from_date > to_date
@@ -50,7 +50,7 @@ def test_diff_statute_lineage_amended_newly_enacted_repealed_and_unchanged():
     assert diff_sec9.change_status == "AMENDED"
     assert diff_sec9.from_node_id == "PDPA-2010-SEC-9-V1"
     assert diff_sec9.to_node_id == "PDPA-2010-SEC-9-V2"
-    assert date(2025, 1, 1) in diff_sec9.transition_dates
+    assert diff_sec9.transition_dates == [date(2025, 4, 1)]
     assert any(
         t.edge_type == TemporalEdgeType.AMENDED_BY for t in diff_sec9.transitions
     )
@@ -61,7 +61,7 @@ def test_diff_statute_lineage_amended_newly_enacted_repealed_and_unchanged():
     assert diff_sec9.telemetry.estimated_cost_usd == 0.0
     assert diff_sec9.telemetry.estimated_cost_myr == 0.0
 
-    # 2. NEWLY_ENACTED transition: Section 12B & P.U. (A) 342/2024
+    # 2. NEWLY_ENACTED transition: Section 12B, commenced by P.U. (B) 522/2024
     diff_12b = diff_statute_lineage(
         provision_id="PDPA-2010-SEC-12B-V1",
         from_date=date(2024, 6, 15),
@@ -72,7 +72,7 @@ def test_diff_statute_lineage_amended_newly_enacted_repealed_and_unchanged():
     assert diff_12b.from_node_id is None
     assert diff_12b.to_node_id == "PDPA-2010-SEC-12B-V1"
     assert len(diff_12b.added_clauses) >= 1
-    assert "P.U. (A) 342/2024" in diff_12b.related_gazettes
+    assert any("P.U. (B) 522/2024" in g for g in diff_12b.related_gazettes)
     assert diff_12b.telemetry.total_tokens == 0
 
     # 3. UNCHANGED transition
@@ -143,7 +143,7 @@ def test_diff_statute_lineage_amended_newly_enacted_repealed_and_unchanged():
 def test_contract_delta_audit_detects_pdpa_and_act854_gazette_regressions_with_pii_scrub():
     """
     Verifies Contract Delta-Audit flags a 2024-compliant agreement that becomes non-compliant
-    in 2026 (Act A1727 / P.U. (A) 342/2024) and across Act 854 P.U. (A) 220/2024 commencement,
+    in 2026 (Act A1727 / P.U. (B) 522/2024) and across Act 854 P.U. (A) 220/2024 commencement,
     scrubbing Malaysian PII at $0.00 cost.
     """
     store = get_default_temporal_store()

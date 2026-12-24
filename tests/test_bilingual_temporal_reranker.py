@@ -36,11 +36,11 @@ def test_structural_hierarchy_and_strict_source_span_provenance():
     assert len(sub_node.source_spans) >= 1
     span = sub_node.source_spans[0]
     assert span.act_number == "Act 709"
-    assert span.section_id == "SEC-9(1A)"
+    assert span.section_id == "SEC-5(1A)"
     assert span.language == "en"
     assert span.pdf_page == 6
     assert span.char_offset_start == 375
-    assert span.char_offset_end == 568
+    assert span.char_offset_end == 562
     assert len(span.sha256_hash) == 64
 
     edge_types = {e.edge_type for e in store.edges}
@@ -134,23 +134,34 @@ def test_bitemporal_gazette_pu_a_b_and_amends_repeals_filtering():
     """
     store = get_default_temporal_store()
 
-    # Pre-2025 query: P.U. (A) 342/2024, P.U. (B) 512/2024, Sec 12A, Sec 12B must NOT appear
-    pre_2025 = store.query_point_in_time(as_of_date=date(2024, 6, 15))
-    pre_ids = {n.node_id for n in pre_2025}
-    assert "PDPA-2010-SEC-9-V1" in pre_ids
-    assert "PDPA-2010-SEC-9-V2" not in pre_ids
-    assert "PDPA-2010-SEC-12B-V1" not in pre_ids
-    assert "PUA-342-2024-REG-3" not in pre_ids
-    assert "PUB-512-2024-APPT" not in pre_ids
+    def active_on(as_of: date) -> set[str]:
+        return {n.node_id for n in store.query_point_in_time(as_of_date=as_of)}
 
-    # Post-2025 query: 2024 Amendment & P.U. Gazettes are active
-    post_2025 = store.query_point_in_time(as_of_date=date(2025, 3, 1))
-    post_ids = {n.node_id for n in post_2025}
-    assert "PDPA-2010-SEC-9-V2" in post_ids
-    assert "PDPA-2010-SEC-9-V1" not in post_ids
-    assert "PDPA-2010-SEC-12B-V1" in post_ids
-    assert "PUA-342-2024-REG-3" in post_ids
-    assert "PUB-512-2024-APPT" in post_ids
+    # Before 2025 only the original Act applies: no gazette phase, s. 12A or s. 12B.
+    before = active_on(date(2024, 6, 15))
+    assert "PDPA-2010-SEC-9-V1" in before
+    assert before.isdisjoint(
+        {
+            "PDPA-2010-SEC-9-V2",
+            "PDPA-2010-SEC-12A-V1",
+            "PDPA-2010-SEC-12B-V1",
+            "PUB-522-2024-P1",
+        }
+    )
+
+    # P.U. (B) 522/2024 Phase 2 replaces s. 9 on 2025-04-01, not a day earlier.
+    assert "PDPA-2010-SEC-9-V1" in active_on(date(2025, 3, 31))
+    phase_2 = active_on(date(2025, 4, 1))
+    assert {"PDPA-2010-SEC-9-V2", "PUB-522-2024-P2"} <= phase_2
+    assert phase_2.isdisjoint({"PDPA-2010-SEC-9-V1", "PDPA-2010-SEC-12B-V1"})
+
+    # Phase 3 adds the breach notification duty and its guideline on 2025-06-01.
+    assert {
+        "PDPA-2010-SEC-12A-V1",
+        "PDPA-2010-SEC-12B-V1",
+        "PDPD-DBN-2025-02",
+        "PUB-522-2024-P3",
+    } <= active_on(date(2025, 6, 1))
 
     # Verify AMENDS edge recorded alongside AMENDED_BY
     assert any(

@@ -217,25 +217,20 @@ def _scan_single_file(
         )
     )
     nb = env.resolved_bounds.get("incident_notice_max_hours")
-    th = (
-        float(nb.strictest_value)
-        if nb
-        and isinstance(nb.strictest_value, (int, float))
-        and not isinstance(nb.strictest_value, bool)
-        else 72.0
-    )
-    dnid, dcit = (
-        (nb.dominating_node_id, nb.dominating_citation)
-        if nb
-        else ("PDPA-2010-SEC-12B-V1", "Act 709 s. 12B")
-    )
+    lb = env.resolved_bounds.get("processor_direct_liability")
     for cn in ast_g.clauses:
         m, nh, sl = (
             cn.extracted_metrics,
             cn.extracted_metrics.get("incident_notice_max_hours"),
             _estimate_start_line(scr.masked_text, cn.text),
         )
-        if isinstance(nh, (int, float)) and not isinstance(nh, bool) and float(nh) > th:
+        if (
+            nb
+            and isinstance(nh, (int, float))
+            and not isinstance(nh, bool)
+            and float(nh) > (th := float(nb.strictest_value))
+        ):
+            dnid, dcit = nb.dominating_node_id, nb.dominating_citation
             findings.append(
                 CLIAuditFinding(
                     rule_id=_make_rule_id([dnid], "INCIDENT-NOTICE-SLA"),
@@ -250,19 +245,27 @@ def _scan_single_file(
                     recommended_redline=f"Notify Client and relevant regulators strictly within <= {th:g} hours of incident discovery pursuant to {dcit}.",
                 )
             )
-        if m.get("processor_direct_liability") == "zero_statutory_liability_waiver":
+        if (
+            lb
+            and m.get("processor_direct_liability") == "zero_statutory_liability_waiver"
+        ):
+            # The PDPA duty binds every data processor, so it leads the citations.
+            breached = sorted(
+                lb.provenance_chain, key=lambda c: c.regime_id != "ACT_709"
+            )
+            cites = ", ".join(f"{c.act_number} {c.section_code}" for c in breached)
             findings.append(
                 CLIAuditFinding(
-                    rule_id="LEX-PDPA-2010-SEC-9-V2",
+                    rule_id=_make_rule_id([breached[0].node_id], "LIABILITY-WAIVER"),
                     category="Unlawful Data Processor Statutory Liability Exclusion",
                     severity=_d.RiskSeverity.CRITICAL,
                     artifact_uri=artifact_uri,
                     clause_id=cn.clause_id,
                     start_line=sl,
                     deontic_modality="PROHIBITION",
-                    statutory_node_ids=["PDPA-2010-SEC-9-V2"],
-                    message=f"{cn.clause_id} excludes direct Data Processor statutory liability contrary to PDPA 2010 [Act 709 / Act A1727] Section 9.",
-                    recommended_redline="Data Processor shall comply directly with PDPA 2010 [Act 709 / Act A1727] s. 9 security safeguards and bear direct statutory accountability.",
+                    statutory_node_ids=[c.node_id for c in breached],
+                    message=f"{cn.clause_id} excludes direct Data Processor statutory liability contrary to {cites}.",
+                    recommended_redline=f"Data Processor shall comply directly with its security duties under {cites} and bear direct statutory accountability.",
                 )
             )
     return findings, scr.masked_text

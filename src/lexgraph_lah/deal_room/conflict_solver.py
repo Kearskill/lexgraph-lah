@@ -67,7 +67,7 @@ _REMED_MAP = {
     for r in _rl.parse_dsl_rows(
         """
 prec|Order of Precedence Amendment: Notwithstanding anything in the MSA or any side letter, the Malaysian DPA and mandatory Malaysian statutory obligations (including Act 709 PDPA RM1,000,000 exposure and non-waivable breach SLAs) shall prevail over any inconsistent MSA liability cap, foreign governing-law clause, or notice delay.|Pindaan Keutamaan Dokumen: Walau apa pun yang terkandung dalam MSA atau surat sampingan, Perjanjian Pemprosesan Data (DPA) Malaysia dan obligasi berkanun mandatori Malaysia (termasuk pendedahan RM1,000,000 Akta 709) hendaklah mengatasi sebarang had liabiliti atau undang-undang asing.
-flow|Sub-Processor Flow-Down Mandate: {sub} must enforce incident notification within <= {max_h:g}h (preserving >= 25% triage buffer ahead of {sdesc}), PDPA s. 129 / CBPDT No. 03/2025 cross-border adequacy safeguards, BNM right-of-audit & Client BYOK key ownership, and Act 864 s. 17(1) contractor obligations.|Mandat Aliran Turun Sub-Pemproses: {sub} wajib menetapkan notis insiden <= {max_h:g} jam (penampan triaj >= 25%), pematuhan pemindahan rentas sempadan APDP s. 129 / CBPDT 03/2025, hak audit BNM & pemilikan kunci BYOK, serta obligasi Akta 864 s. 17(1).
+flow|Sub-Processor Flow-Down Mandate: {sub} must enforce {notice_en}PDPA s. 129 / CBPDT No. 03/2025 cross-border adequacy safeguards, BNM right-of-audit & Client BYOK key ownership, and Act 864 s. 17(1) contractor obligations.|Mandat Aliran Turun Sub-Pemproses: {sub} wajib menetapkan {notice_bm}pematuhan pemindahan rentas sempadan APDP s. 129 / CBPDT 03/2025, hak audit BNM & pemilikan kunci BYOK, serta obligasi Akta 864 s. 17(1).
 term|Harmonized Statutory Definitions: Align '{term}' across all deal-room instruments with Act 709 / Act A1727 (explicitly including biometric data as Sensitive Personal Data and banning silent incident/confidentiality carve-outs).|Penyelarasan Tafsiran Berkanun: Selaraskan takrifan '{term}' merentasi semua dokumen mengikut Akta 709 / Akta A1727 (termasuk data biometrik serta tanpa pengecualian insiden).
 bio|Harmonized Statutory Definitions: Align 'Personal Data' across all deal-room instruments with Act 709 / Act A1727 (explicitly including biometric data as Sensitive Personal Data).|Penyelarasan Tafsiran Berkanun: Selaraskan takrifan 'Data Peribadi' merentasi semua dokumen mengikut Akta 709 / Akta A1727 (termasuk data biometrik).
 fisc|Fiscal Compliance Schedule: Supplier shall issue individual validated LHDN MyInvois e-invoices with full buyer TIN for any single or split commercial consideration exceeding RM 10,000 (Act 53 s. 82C) and file SDSAS stamp duty returns/payments for both principal and subsidiary instruments within 30 days of execution (Act 378 s. 52).|Jadual Pematuhan Fiskal: Pembekal hendaklah mengeluarkan e-Invois MyInvois LHDN individu bagi sebarang transaksi atau nilai kontrak melebihi RM 10,000 (Akta 53 s. 82C) serta menyerahkan duti setem SDSAS bagi instrumen prinsipal dan subsidiari dalam tempoh 30 hari (Akta 378).
@@ -158,33 +158,20 @@ def _span_ids_for(store: TemporalGraphStore, node_ids: list[str]) -> list[str]:
 
 
 def _strictest_notice_obligation(
-    regimes: list[str], bounds: dict[str, Any]
-) -> tuple[float, list[str], str]:
-    rs = set(regimes)
-    if "BNM_RMIT" in rs:
-        return (
-            1.0,
-            ["BNM-RMIT-SEC-10-32-V1"],
-            "BNM RMiT s. 10.32 (1-hour critical incident notice)",
-        )
-    if "ACT_854" in rs:
-        return (
-            6.0,
-            ["CSA-2024-SEC-23-V1", "PUA-220-2024-REG-4"],
-            "Cyber Security Act 2024 [Act 854] P.U. (A) 220/2024 (6-hour NCII floor)",
-        )
-    b = bounds.get("incident_notice_max_hours")
-    if b and isinstance(b.strictest_value, (int, float)):
-        return (
-            float(b.strictest_value),
-            [b.dominating_node_id],
-            f"{b.dominating_citation} ({b.strictest_value:g}h floor)",
-        )
-    return (
-        72.0,
-        ["PDPA-2010-SEC-12B-V1", "PDPD-DBN-2025-02"],
-        "PDPA 2010 [Act 709 / Act A1727] s. 12B & PDPD Guideline No. 02/2025 (72h floor)",
-    )
+    bounds: dict[str, _d.ResolvedMetricBound],
+) -> tuple[float, list[str], str] | None:
+    """Returns the shortest incident-notice limit in force with its sources, if any."""
+    bound = bounds.get("incident_notice_max_hours")
+    if bound is None:
+        return None
+    sources = [
+        c
+        for c in bound.provenance_chain
+        if c.constraint.threshold_value == bound.strictest_value
+    ]
+    cites = " & ".join(f"{c.act_number} {c.section_code}" for c in sources)
+    hours = float(bound.strictest_value)
+    return hours, [c.node_id for c in sources], f"{cites} ({hours:g}h limit)"
 
 
 def _build_packet(pid: str) -> _d.DealRoomVerifyRequest:
@@ -268,6 +255,7 @@ def verify_deal_room_coherence(
             chain_fb: bool = True,
             **fmt: Any,
         ) -> None:
+            nodes = graph_store.in_force(nodes, eff_date)
             steps = dag.find_witness_chain(
                 w_src, w_tgt, source_clause_ref=src_ref, target_clause_ref=tgt_ref
             )
@@ -463,10 +451,8 @@ def verify_deal_room_coherence(
 
         # 2. CROSS_CONTRACT_FLOWDOWN_GAP
         up_docs, up_anchor = dpas + msas, (dpas[0] if dpas else msas[0])
-        strict_h, strict_nodes, strict_desc = _strictest_notice_obligation(
-            eff_regimes, envelope.resolved_bounds
-        )
-        max_sub_h = round(strict_h * 0.75, 2)
+        strictest = _strictest_notice_obligation(envelope.resolved_bounds)
+        max_sub_h = round(strictest[0] * 0.75, 2) if strictest else None
 
         def _eval_flow(
             sub: AnalyzedDealDoc, ups: list[AnalyzedDealDoc]
@@ -476,10 +462,11 @@ def verify_deal_room_coherence(
             sl = canonicalize_legal_text(sub.scrubbed_text).lower()
             ev = f"{sl}\n{cur}" if cur else sl
             sh = dag.effective_terms[sub.doc_id].notice_hours
-            gaps, nodes = [], list(strict_nodes)
-            if sh is None or sh > max_sub_h:
+            gaps, nodes = list[str](), list[str]()
+            if strictest and max_sub_h and (sh is None or sh > max_sub_h):
+                nodes.extend(strictest[1])
                 gaps.append(
-                    f"downstream notice window ({f'{sh:g}h' if sh is not None else 'unspecified SLA'}) violates upstream {strict_desc} 25% triage buffer (must be <= {max_sub_h:g}h)"
+                    f"downstream notice window ({f'{sh:g}h' if sh is not None else 'unspecified SLA'}) violates upstream {strictest[2]} 25% triage buffer (must be <= {max_sub_h:g}h)"
                 )
             if _rl.has_any(
                 up_blob,
@@ -566,7 +553,7 @@ def verify_deal_room_coherence(
                 "DR-FLOW",
                 "CROSS_CONTRACT_FLOWDOWN_GAP",
                 _d.RiskSeverity.CRITICAL,
-                f"Downstream {sub.doc_id} fails mandatory upstream SLA (<= {max_sub_h:g}h) / CBPDT / BNM / Act 864 flow-down",
+                f"Downstream {sub.doc_id} fails mandatory upstream {f'SLA (<= {max_sub_h:g}h) / ' if max_sub_h else ''}CBPDT / BNM / Act 864 flow-down",
                 gnodes,
                 msas[0].doc_id if msas else up_anchor.doc_id,
                 sub.doc_id,
@@ -577,8 +564,12 @@ def verify_deal_room_coherence(
                 "flow",
                 c_src=up_anchor.doc_id,
                 sub=sub.doc_id,
-                max_h=max_sub_h,
-                sdesc=strict_desc,
+                notice_en=f"incident notification within <= {max_sub_h:g}h (preserving >= 25% triage buffer ahead of {strictest[2]}), "
+                if strictest
+                else "",
+                notice_bm=f"notis insiden <= {max_sub_h:g} jam (penampan triaj >= 25%), "
+                if strictest
+                else "",
             )
 
         # 3. DEFINED_TERM_DRIFT

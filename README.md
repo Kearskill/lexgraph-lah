@@ -24,7 +24,7 @@
 
 **`lexgraph-lah`** is a deterministic multi-agent regulatory compliance, bi-temporal statutory redline diffing, Act 388 bilingual divergence auditing, contract AST trap-detection, and Track-Changes `.docx` redline compiler engineered for overlapping 2025–2026 Malaysian statutory regimes:
 
-- **PDPA 2010 [Act 709], PDPA (Amendment) Act 2024 [Act A1727] & 2025 PDPD Guidelines:** All three phased commencement tranches via `P.U. (B) 522/2024` (`2025-01-01`, `2025-04-01`, `2025-06-01`), including direct Data Processor s. 9 obligations (`RM1M / 3y`), biometric sensitive personal data, s. 129 adequacy/CBPDT Guidelines `No. 03/2025`, s. 43A data portability, mandatory DPO (`No. 01/2025`), **72-hour Commissioner breach notice**, **7-day affected data-subject notice**, and **2-year breach register** (`No. 02/2025`).
+- **PDPA 2010 [Act 709], PDPA (Amendment) Act 2024 [Act A1727] & 2025 PDPD Guidelines:** All three phased commencement tranches via `P.U. (B) 522/2024` (`2025-01-01`, `2025-04-01`, `2025-06-01`), including direct Data Processor liability under s. 5(1A) (`RM1M / 3y`), biometric sensitive personal data, s. 129 adequacy/CBPDT Guidelines `No. 03/2025`, s. 43A data portability, mandatory DPO (`No. 01/2025`), **72-hour Commissioner breach notice**, **7-day affected data-subject notice**, and **2-year breach register** (`No. 02/2025`).
 - **Cyber Security Act 2024 [Act 854] Full Subsidiary Suite:** `P.U. (A) 219/2024` (annual NCII risk assessment / biennial independent audit), `P.U. (A) 220/2024` (`6h` initial / `14d` full NCII incident reporting), `P.U. (A) 221/2024` (mandatory NACSA MSSP SOC & penetration testing licensing), `P.U. (A) 222/2024` (compounding of offences), and the **Cyber Security (Exemption) Order 2025** (`P.U. (A) 47/2025`) temporal carve-out metadata.
 - **Bank Negara Malaysia RMiT** (`1h` critical incident notice, cloud exit plan & regulator audit rights).
 - **Enacted 2025–2026 & Companion Malaysian Statutes:**
@@ -56,7 +56,7 @@
    - Zero-token inspection (`$0.00 USD`) of `.docx` (including `word/comments.xml`, `word/commentsExtended.xml`, `word/footnotes.xml`, `word/endnotes.xml`, and `DOCX_MAX_XML_PART_BYTES` per-part ceilings), `.pdf`, and raw text **before** AST parsing: enforces `validate_zip_archive_safety`, quarantines `<w:vanish/>`, `<w:webHidden/>`, micro/near-white fonts, macros, `customXml`, PDF `3 Tr` / off-page `Tm`/`Td` layers, and bilingual EN/BM IPI/statutory-spoofing directives.
    - Parses counterparty OOXML track-changes (`<w:ins>`, `<w:del>`, `<w:moveFrom>`, `<w:moveTo>`) and comment threads (`<w:commentRangeStart>`, `word/comments.xml`) into `CounterpartyRedlineDiff`, classifying baseline-vs-proposed clauses against `DeonticEnvelopeResolver` as `COMPLIANT_ACCEPT`, `DEONTIC_REGRESSION`, `COMMENT_CONFLICT`, or `NEUTRAL_EDIT` with PII vaulting and Ed25519 attestation in `0` LLM tokens.
 3. **Dual-Backend Temporal Graph Store & Gazette CLI (`temporal_store.py`, `commercial_statutes.py`, `bo_statutes.py`, `cybercrimes_statutes.py`, `gazette_ingestor.py`):**
-   - Zero-dependency `InMemoryGraphBackend` (`GRAPH_BACKEND=memory`, seeding `256` statutory nodes — `149` EN, `105` BM — and `1052` edges across `26` regimes, including `2026-12-01` Act A1800/A1801, Act 777 Div. 8A, and passed-pending-commencement Cybercrimes Bill 2026 Clause 61 transition) alongside parameterized Cypher `Neo4jGraphBackend` (`GRAPH_BACKEND=neo4j` against Neo4j 5), plus idempotent JSON/XML Federal Gazette validation & CLI ingestion.
+   - Zero-dependency `InMemoryGraphBackend` (`GRAPH_BACKEND=memory`, seeding `251` statutory nodes — `144` EN, `107` BM — and `1046` edges across `26` regimes, including `2026-12-01` Act A1800/A1801, Act 777 Div. 8A, and passed-pending-commencement Cybercrimes Bill 2026 Clause 61 transition) alongside parameterized Cypher `Neo4jGraphBackend` (`GRAPH_BACKEND=neo4j` against Neo4j 5), plus idempotent JSON/XML Federal Gazette validation & CLI ingestion.
 4. **Structured OOXML Table Schedules, Sub-Processor SLA Cascade Verifier, Incident Playbooks & Expanded PII Vault:**
    - Parses `<w:tbl>` schedules (`Jadual` / `Lampiran`) into structured `SCHEDULE` `ContractClauseNode`s with `table_rows` and evaluates 2026 Act 378/Act 53/AIGE/BNM Outsourcing rules in `0` tokens (`fiscal_aige_scanner.py`).
    - Verifies upstream-vs-downstream sub-processor notice windows across `DATA_USER_CONTROLLER`, `NCII_ENTITY`, `BNM_FINANCIAL_INSTITUTION`, and `PUBLIC_SECTOR_AGENCY_ACT_864` (`sla_cascade.py`), flagging `SLA_CASCADE_BREACH` on impossible windows or `< 25%` operational triage buffers, generating bilingual EN/BM redlines, and compiling chronological UTC + `Asia/Kuala_Lumpur` incident deadline playbooks with `Act 388 s. 54` metadata.
@@ -194,6 +194,26 @@ uv run lexgraph-lah pareto --file contract.txt --as-of 2026-09-15 --tcv-myr 5000
 uv run lexgraph-lah myinvois-audit --invoice ubl.json --contract contract.txt --schedule pricing.xlsx --as-of 2026-09-15 --format sarif
 uv run lexgraph-lah lsp --stdio
 # VS Code / Cursor zero-build extension: open/sideload ./editors/vscode-lexgraph-lah/
+```
+
+Run `uv run lexgraph-lah --help` for every command. `audit`, `deal-room` and `diff-rounds` exit with `0` when the gate passes, `1` when findings reach the gate, and `2` when the command could not run (for example, an unknown command or no contracts found).
+
+The same gate is available as a GitHub Action in any repository. It installs its own Python and dependencies:
+
+```yaml
+jobs:
+  contract-gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # only for upload-sarif
+    steps:
+      - uses: actions/checkout@v4
+      - uses: <owner>/lexgraph-lah/.github/actions/lexgraph-contract-gate@main
+        with:
+          paths: contracts # space- or newline-separated
+          fail-on: BREACH # or NONE to report only
+          upload-sarif: "true" # show findings under Security > Code scanning
 ```
 
 ---

@@ -82,23 +82,40 @@ def test_pdpa_act_a1727_three_commencement_phases_and_multi_recipient_breach_dut
     # Phase 1 only (2025-02-01): Phase 2 & 3 not active yet
     p1_ids = {n.node_id for n in store.query_point_in_time(as_of_date=date(2025, 2, 1))}
     assert "PUB-522-2024-P1" in p1_ids
-    assert "PDPA-2010-SEC-129-V1" in p1_ids
-    assert "PDPA-2010-SEC-129-V2" not in p1_ids
-    assert "PDPA-2010-SEC-4-BIOMETRIC-V1" not in p1_ids
-    assert "PDPA-2010-SEC-43A-V1" not in p1_ids
+    assert {"PDPA-2010-SEC-9-V1", "PDPA-2010-SEC-129-V1"} <= p1_ids
+    assert p1_ids.isdisjoint(
+        {
+            "PDPA-2010-SEC-9-V2",
+            "PDPA-2010-SEC-9-V2-SUB-1A",
+            "PDPA-2010-SEC-129-V2",
+            "PDPA-2010-SEC-4-BIOMETRIC-V1",
+            "PDPA-2010-SEC-12A-V1",
+            "PDPA-2010-SEC-12B-V1",
+            "PDPA-2010-SEC-43A-V1",
+        }
+    )
 
     # Phase 2 active (2025-05-01): s. 9 P2 processor fine, biometric data, s. 129 V2, CBPDT 03/2025; Phase 3 still inactive
     p2_ids = {n.node_id for n in store.query_point_in_time(as_of_date=date(2025, 5, 1))}
     assert {
         "PUB-522-2024-P2",
+        "PDPA-2010-SEC-9-V2",
+        "PDPA-2010-SEC-9-V2-SUB-1A",
         "PDPA-2010-SEC-9-P2-PROC",
         "PDPA-2010-SEC-4-BIOMETRIC-V1",
         "PDPA-2010-SEC-129-V2",
         "PDPD-CBPDT-2025-03",
     } <= p2_ids
-    assert "PDPA-2010-SEC-129-V1" not in p2_ids
-    assert "PDPA-2010-SEC-43A-V1" not in p2_ids
-    assert "PDPD-DBN-2025-02" not in p2_ids
+    assert p2_ids.isdisjoint(
+        {
+            "PDPA-2010-SEC-9-V1",
+            "PDPA-2010-SEC-129-V1",
+            "PDPA-2010-SEC-12A-V1",
+            "PDPA-2010-SEC-12B-V1",
+            "PDPA-2010-SEC-43A-V1",
+            "PDPD-DBN-2025-02",
+        }
+    )
 
     # Phase 3 active (2025-06-15+): s. 43A Data Portability, DPO 01/2025, DBN 02/2025 (72h + 7d + 2y)
     p3_ids = {
@@ -106,6 +123,8 @@ def test_pdpa_act_a1727_three_commencement_phases_and_multi_recipient_breach_dut
     }
     assert {
         "PUB-522-2024-P3",
+        "PDPA-2010-SEC-12A-V1",
+        "PDPA-2010-SEC-12B-V1",
         "PDPA-2010-SEC-43A-V1",
         "PDPD-DPO-2025-01",
         "PDPD-DBN-2025-02",

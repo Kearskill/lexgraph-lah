@@ -309,27 +309,38 @@ def _build_audit_persona_blocks(
                 plain_summary_bm="Perjanjian ini mematuhi piawaian keselamatan data peribadi dan tempoh pemberitahuan kebocoran data Malaysia bagi tarikh ini.",
                 gov_my_checklist=[
                     "Keep your bilingual Bahasa Melayu and English privacy notice updated.",
-                    "Verify your Data Protection Officer (DPO) contact details at https://portal.pdp.gov.my.",
+                    "Verify your Data Protection Officer (DPO) contact details at https://portal.pdp.gov.my (required from 1 June 2025).",
                     "Retain signed compliance records for inspection by JPDP (https://www.pdp.gov.my).",
                 ],
                 official_portals=list(_OFFICIAL_PORTALS),
             ),
         )
+    kinds = ", ".join(dict.fromkeys(c.category for c in hr))
+    checklist = [
+        f"Ask the other party to replace {', '.join(dict.fromkeys(c.clause_id for c in hr))} with the recommended wording before you sign."
+    ]
+    if any(
+        sid.startswith(("PDPA-2010-SEC-12B", "PDPD-DBN"))
+        for c in hr
+        for sid in c.violated_statute_ids
+    ):
+        checklist.append(
+            "Ensure confirmed personal data breaches must be escalated in <= 24h so JPDP can be notified within 72h at https://portal.pdp.gov.my."
+        )
+    checklist.append(
+        "Check official Malaysian PDPA guidance or file a public complaint at https://www.pdp.gov.my."
+    )
     return (
         _d.IRACAnalysis(
             issue=f"Whether {doc_id} breaches statutory duties under {ss} as of {eff_d.isoformat()}.",
-            rule=f"Malaysian statutory mandates ({ss}) governing data processor security liability and 72-hour breach notification.",
+            rule=f"Malaysian statutory mandates in force on {eff_d.isoformat()}: {ss}.",
             application=f"Identified {len(hr)} exposed clause(s) across {', '.join(c.category for c in hr)}.",
             conclusion=f"Overall Risk: {risk.value}. Adopt the recommended redlines prior to contract execution.",
         ),
         _d.RakyatGuidance(
-            plain_summary_en=f"Attention ({risk.value} Risk): This contract has {len(hr)} clause(s) that do not protect your personal data properly under Malaysian law (for example, shifting blame away from the vendor or delaying data leak alerts past 72 hours).",
-            plain_summary_bm=f"Perhatian (Risiko {risk.value}): Kontrak ini mengandungi {len(hr)} klausa berisiko di bawah undang-undang Malaysia, seperti mengecualikan liabiliti pemproses data atau melambatkan notis kebocoran data.",
-            gov_my_checklist=[
-                "Ask the vendor to remove any clause saying they have 'zero liability' if your data leaks.",
-                "Ensure confirmed personal data breaches must be escalated in <= 24h so JPDP can be notified within 72h at https://portal.pdp.gov.my.",
-                "Check official Malaysian PDPA guidance or file a public complaint at https://www.pdp.gov.my.",
-            ],
+            plain_summary_en=f"Attention ({risk.value} Risk): This contract has {len(hr)} clause(s) that may not protect you properly under Malaysian law: {kinds}.",
+            plain_summary_bm=f"Perhatian (Risiko {risk.value}): Kontrak ini mengandungi {len(hr)} klausa berisiko di bawah undang-undang Malaysia: {kinds}.",
+            gov_my_checklist=checklist,
             official_portals=list(_OFFICIAL_PORTALS),
         ),
     )

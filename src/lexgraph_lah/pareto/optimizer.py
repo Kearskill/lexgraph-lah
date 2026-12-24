@@ -149,8 +149,12 @@ def synthesize_pareto_frontier(req: ParetoSynthesisRequest) -> ParetoFrontierRep
             unsat_core=ParetoUnfeasibleCore(
                 blocking_constraint_ids=core_ids,
                 blocking_statute_node_ids=nodes,
-                explanation_en=f"Locked anchors conflict with active Malaysian statutes: {', '.join(nodes)}.",
-                explanation_bm=f"Tuntutan terkunci bercanggah dengan statut Malaysia aktif: {', '.join(nodes)}.",
+                explanation_en=f"Locked anchors conflict with limits based on Malaysian law in force: {', '.join(nodes)}."
+                if nodes
+                else f"Locked anchors conflict with the default negotiation limits: {', '.join(core_ids)}.",
+                explanation_bm=f"Tuntutan terkunci bercanggah dengan had berdasarkan undang-undang Malaysia yang berkuat kuasa: {', '.join(nodes)}."
+                if nodes
+                else f"Tuntutan terkunci bercanggah dengan had rundingan lalai: {', '.join(core_ids)}.",
             ),
             telemetry=tel,
         )

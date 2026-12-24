@@ -2,6 +2,17 @@
 
 All notable changes to `lexgraph-lah` are documented in this file using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [Unreleased]
+
+### Fixed
+- **PDPA commencement dates:** The amended s. 9 and direct processor liability (s. 5(1A), up to RM 1,000,000) now apply from `2025-04-01`, and the DPO and breach-notification duties (ss. 12A and 12B) from `2025-06-01`, as gazetted in `P.U. (B) 522/2024`. All of them previously applied from `2025-01-01`. No engine now claims one of these duties, or the 72-hour limit, on an earlier date.
+- **72-hour limit:** Now attributed to PDPD Guideline No. 02/2025. Section 12B itself says "as soon as practicable".
+- **Removed authorities that could not be traced to any official source:** three court decisions (`CASE-HC-2021-004`, `CASE-COA-2024-002`, `CASE-FC-2025-001`), `P.U. (A) 342/2024` and `P.U. (B) 512/2024`.
+- **Offline contract check:** Clauses are judged by what they say, not by their number. An ordinary clause numbered 8.1, 8.2, 4.2 or 4.3 is no longer reported as a violation, and a harmful clause is reported once, under its own number.
+- **Production installs:** `httpx` and `z3-solver` are now runtime dependencies, `docker-compose.prod.yml` installs the database drivers it needs, and requests no longer wait for an unreachable trace collector.
+- **CLI:** `pareto`, `myinvois-audit`, `--help` and mistyped commands no longer start the web server. An audit that finds nothing to scan exits with `2` instead of passing.
+- **GitHub Action:** Works from any repository, accepts several paths, and fails when the audit cannot run.
+
 ## [2.1.0] - 2026-12-21
 
 ### Added

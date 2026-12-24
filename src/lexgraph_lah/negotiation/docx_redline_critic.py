@@ -462,18 +462,18 @@ def _evaluate_text_deontic_breaches(
         vn.append(bd.dominating_node_id)
         sug.append(f"deliver full post-incident report within {int(ld)} days")
     for kws, lbl, bk, fb, red in _KEYWORD_BREACH_RULES:
-        if any(kw in low for kw in kws):
-            vn.append(
-                envelope.resolved_bounds[bk].dominating_node_id
-                if (bk and bk in envelope.resolved_bounds)
-                else fb
-            )
+        bound = envelope.resolved_bounds.get(bk) if bk else None
+        nids = [c.node_id for c in bound.provenance_chain] if bound else [fb]
+        # A rule applies only if a provision behind it is in force and in scope.
+        nids = [n for n in nids if n in envelope.active_node_ids]
+        if nids and any(kw in low for kw in kws):
+            vn.extend(nids)
             br.append(lbl)
             sug.append(red)
-    dom_nid = (
-        envelope.resolved_bounds["incident_notice_max_hours"].dominating_node_id
+    dom_nids = (
+        [envelope.resolved_bounds["incident_notice_max_hours"].dominating_node_id]
         if "incident_notice_max_hours" in envelope.resolved_bounds
-        else "PDPA-2010-SEC-9-V2"
+        else store.in_force(["PDPA-2010-SEC-9-V2"], as_of_date)
     )
     if _NOTWITHSTANDING_RE.search(low) and any(
         kw in low for kw in _SHADOW_OVERRIDE_KWS
@@ -481,7 +481,7 @@ def _evaluate_text_deontic_breaches(
         br.append(
             "shadow_override_trap ('Notwithstanding' carve-out overriding compliance duties)"
         )
-        vn.append(dom_nid)
+        vn.extend(dom_nids)
         sug.append(
             "expressly preserve mandatory statutory compliance duties notwithstanding any limitation or cap"
         )
@@ -492,7 +492,7 @@ def _evaluate_text_deontic_breaches(
             br.append(
                 f"shadow_override_trap ({st.trigger_phrase} -> {st.target_clause_id})"
             )
-            vn.append(dom_nid)
+            vn.extend(dom_nids)
             sug.append(
                 "remove overriding 'Notwithstanding' carve-out over statutory compliance clauses"
             )
@@ -501,7 +501,7 @@ def _evaluate_text_deontic_breaches(
             nt.contract_definition and nt.contract_definition in text
         ):
             br.append(f"narrow_definition_trap ('{nt.term_name}')")
-            vn.append("PDPA-2010-SEC-12B-V1")
+            vn.extend(store.in_force(["PDPA-2010-SEC-12B-V1"], as_of_date))
             sug.append(f"align '{nt.term_name}' definition with statutory scope")
     for ff in evaluate_fiscal_aige_clauses(
         ast_graph=ast_graph,

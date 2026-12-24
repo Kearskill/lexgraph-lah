@@ -322,7 +322,7 @@ def test_ooxml_track_changes_docx_compiler_and_reversible_rehydration():
             category="Statutory Liability",
             exact_quote=quote_8_1,
             severity=RiskSeverity.CRITICAL,
-            rationale="Violates Act 709 s. 9(1A).",
+            rationale="Violates Act 709 s. 5(1A) & s. 9.",
             recommended_redline="SEC-8.1 Liability: Customer [MYKAD_01] Data Processor shall comply fully with Act 709 Section 9.",
             violated_statute_ids=["PDPA-2010-SEC-9-V2"],
         )

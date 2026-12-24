@@ -558,6 +558,7 @@ body {
   padding: var(--space-2);
   font-size: 11px;
   z-index: 50;
+  pointer-events: none; /* never block the buttons underneath */
 }
 
 .tp-spin {

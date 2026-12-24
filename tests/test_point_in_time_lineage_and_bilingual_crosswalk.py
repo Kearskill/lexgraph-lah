@@ -122,15 +122,15 @@ def test_structure_aware_ingestion_exact_offsets_and_bilingual_crosswalk():
 def test_point_in_time_before_and_after_amendment_with_timeline():
     """
     Verifies:
-    - Querying with as_of_date BEFORE the 2025-01-01 amendment returns V1 as active.
+    - Querying with as_of_date BEFORE the 2025-04-01 amendment returns V1 as active.
     - Querying AFTER the amendment returns V2 as active while exposing V1 in
-      amendment_timeline with effective_to == 2024-12-31 and SUPERSEDED_BY/AMENDS edges.
+      amendment_timeline with effective_to == 2025-03-31 and SUPERSEDED_BY/AMENDS edges.
     """
     store = load_lineage_fixture_store(FIXTURE_PATH)
 
     # Verify amendment transition metadata on V1 -> V2
     v1_en = store.nodes["FIX-PDPA-SEC-9-V1-EN"]
-    assert v1_en.effective_to == date(2024, 12, 31)
+    assert v1_en.effective_to == date(2025, 3, 31)
     assert v1_en.is_in_force is False
     assert v1_en.status == StatutoryStatus.AMENDED
 
@@ -262,7 +262,7 @@ def test_api_endpoints_and_provenance_ui_end_to_end():
     """
     Verifies:
     1. POST /api/v1/research/point-in-time handles BM queries, cross-lingual statute aliases
-       (Akta Kontrak 1950 / Kanun Keseksaan), 7-tier ranking (FC > COA > HC), and refusal.
+       (Akta Kontrak 1950 / Kanun Keseksaan), judicial treatments, and refusal.
     2. GET /api/v1/provisions/{provision_id}/lineage returns full chronological lineage & 404.
     3. GET / and GET /demo render the As-Of Date selector, BM | EN | Side-by-Side toggle,
        and interactive Citation & Lineage Inspector panel.
@@ -295,14 +295,13 @@ def test_api_endpoints_and_provenance_ui_end_to_end():
         for e in body["amendment_timeline"]
     )
 
-    case_order = [
+    # The corpus holds no court decision on s. 9, so none may be cited here.
+    # Court ranking is covered above with the synthetic fixture cases.
+    assert not [
         item["node_id"]
         for item in body["authority_breakdown"]
         if item["hierarchy_level"] == "Case"
     ]
-    assert "CASE-FC-2025-001" in case_order
-    assert "CASE-HC-2021-004" in case_order
-    assert case_order.index("CASE-FC-2025-001") < case_order.index("CASE-HC-2021-004")
 
     # Cross-lingual statute alias test: Akta Kontrak 1950 -> Contracts Act 1950 + Federal Court Cubic Electronics
     ca_res = client.post(
@@ -347,7 +346,16 @@ def test_api_endpoints_and_provenance_ui_end_to_end():
         lineage_data["bilingual_equivalent"]["bm_node"]["node_id"]
         == "PDPA-2010-SEC-9-V1-BM"
     )
-    assert len(lineage_data["judicial_treatments"]) >= 1
+    assert lineage_data["judicial_treatments"] == []
+
+    s75_res = client.get(
+        "/api/v1/provisions/ACT-136-SEC-75-V1/lineage",
+        params={"as_of_date": "2026-03-15"},
+    )
+    assert s75_res.status_code == 200
+    assert [t["case_node_id"] for t in s75_res.json()["judicial_treatments"]] == [
+        "CASE-FC-2019-CUBIC"
+    ]
 
     missing_lineage = client.get("/api/v1/provisions/UNKNOWN-PROVISION/lineage")
     assert missing_lineage.status_code == 404

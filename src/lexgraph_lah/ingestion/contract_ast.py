@@ -151,7 +151,7 @@ _NARROW_DEF_RULES = tuple(
         """
 security incident,insiden keselamatan,breach|excluding,shall not include,only if confirmed,proven malice,tidak termasuk,kecuali,exceeding 48 hours,confirmed exfiltration,without unauthorized|Narrow definition of '{t}' excludes statutory breach/incident triggers mandated by Act 709 s. 12B and Act 854 s. 23.
 personal data,data peribadi|excluding business,excluding ip,excluding metadata,shall not include nric,tidak termasuk|Narrow definition of '{t}' carves out personal data categories protected under Act 709 Section 4.
-sub-processor,subprocessor,sub-pemproses|excluding affiliates,excluding cloud,tidak termasuk|Narrow definition of '{t}' exempts cloud/affiliate processors from Act 709 s. 9(1A) and BNM RMiT vendor accountability.
+sub-processor,subprocessor,sub-pemproses|excluding affiliates,excluding cloud,tidak termasuk|Narrow definition of '{t}' exempts cloud/affiliate processors from Act 709 s. 5(1A) and BNM RMiT vendor accountability.
 """,
         3,
     )

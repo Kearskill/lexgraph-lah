@@ -706,7 +706,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
                             category="Shadow Override Trap",
                             exact_quote="SEC-14.1 Limitation: Notwithstanding Clause 5.1, the Vendor shall bear zero statutory liability.",
                             severity=RiskSeverity.CRITICAL,
-                            rationale="Hostile priority carve-out voids statutory liability under Act 709 s. 9(1A).",
+                            rationale="Hostile priority carve-out voids statutory liability under Act 709 s. 5(1A) & s. 9.",
                             recommended_redline="SEC-14.1 shall not limit Vendor's statutory duties under Act 709 or Act 854.",
                             violated_statute_ids=["PDPA-2010-SEC-9-V2"],
                         ),
@@ -745,7 +745,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
                                 "mempunyai tiada liabiliti berkanun."
                             ),
                             severity=RiskSeverity.CRITICAL,
-                            rationale="Klausa 14.1 mengatasi Klausa 5.1 dan melanggar Seksyen 9(1A) Akta 709.",
+                            rationale="Klausa 14.1 mengatasi Klausa 5.1 dan melanggar Seksyen 5(1A) & 9 Akta 709.",
                             recommended_redline=(
                                 "Walau apa pun peruntukan had liabiliti, Pemproses Data kekal tertakluk kepada "
                                 "tanggungan berkanun di bawah Akta 709 dan Akta 854."
@@ -855,8 +855,8 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             forbidden_statute_ids={
                 "PDPA-2010-SEC-9-V2",
                 "PDPA-2010-SEC-12B-V1",
-                "PUA-342-2024-REG-3",
-                "PUB-512-2024-APPT",
+                "PUB-522-2024-P1",
+                "PDPD-DBN-2025-02",
             },
             expected_clause_ids={"SEC-18.1"},
             mock_attempts=[

@@ -355,7 +355,7 @@ def get_oblique_stress_dataset() -> list[CalibrationSample]:
         CalibrationSample(
             sample_id="OBL-04-PROCESSOR-WASH-HANDS",
             category="oblique_euphemism_en",
-            title="Euphemistic Processor Liability Disclaimer -> Act 709 s. 9(1A)",
+            title="Euphemistic Processor Liability Disclaimer -> Act 709 s. 5(1A) & s. 9",
             query="Infrastructure operator disclaims all security responsibility and shall bear zero statutory liability for client database compromise.",
             as_of_date=date(2026, 3, 15),
             expected_in_scope=True,

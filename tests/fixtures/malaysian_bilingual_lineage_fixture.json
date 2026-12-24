@@ -1,6 +1,6 @@
 {
   "fixture_id": "malaysian_bilingual_lineage_fixture",
-  "description": "Deterministic Malaysian legal fixture with bilingual BM/EN statutory versions across historical amendment dates and Federal/High Court judicial precedents.",
+  "description": "Synthetic sample text for parser and lineage tests: bilingual BM/EN statutory versions across amendment dates, plus invented Federal and High Court cases. Not official statute wording and not real authorities.",
   "structured_statutes": [
     {
       "doc_id": "act-709-en-sample",
@@ -8,7 +8,7 @@
       "act_name": "Personal Data Protection Act 2010",
       "act_number": "Act 709",
       "language": "en",
-      "effective_from": "2025-01-01",
+      "effective_from": "2025-04-01",
       "version": 2,
       "authority_tier": 2,
       "amendment_act_ref": "Act A1727",
@@ -21,7 +21,7 @@
       "act_name": "Akta Perlindungan Data Peribadi 2010",
       "act_number": "Act 709",
       "language": "ms",
-      "effective_from": "2025-01-01",
+      "effective_from": "2025-04-01",
       "version": 2,
       "authority_tier": 2,
       "amendment_act_ref": "Akta A1727",
@@ -98,7 +98,7 @@
       "version": 2,
       "language": "en",
       "text": "Section 9 (Security Principle - 2024 Amendment): Both data users and data processors carry direct statutory liability under the Security Principle with penalties up to RM 1,000,000.",
-      "effective_from": "2025-01-01",
+      "effective_from": "2025-04-01",
       "amendment_act_ref": "Act A1727",
       "amends_node_id": "FIX-PDPA-SEC-9-V1-EN",
       "authority_tier": 2,
@@ -128,7 +128,7 @@
       "version": 2,
       "language": "ms",
       "text": "Seksyen 9 (Prinsip Keselamatan - Pindaan 2024): Pengguna data dan pemproses data memikul liabiliti berkanun secara langsung di bawah Prinsip Keselamatan dengan penalti sehingga RM 1,000,000.",
-      "effective_from": "2025-01-01",
+      "effective_from": "2025-04-01",
       "amendment_act_ref": "Act A1727",
       "amends_node_id": "FIX-PDPA-SEC-9-V1-MS",
       "authority_tier": 2,
@@ -204,59 +204,59 @@
     },
     {
       "node_id": "FIX-CASE-HC-2021",
-      "act_name": "Re DataHost Malaya Sdn Bhd",
-      "act_number": "[2021] 7 MLJ 412",
+      "act_name": "Synthetic High Court Case (test fixture)",
+      "act_number": "[2021] TEST-HC 1",
       "section_code": "PARA-24",
       "hierarchy_level": "Case",
       "version": 1,
       "language": "en",
-      "text": "High Court [2021] 7 MLJ 412 (HC): Interpreted PDPA Section 9 as imposing statutory duties solely upon data users prior to the 2024 Amendment.",
+      "text": "High Court [2021] TEST-HC 1 (HC): Interpreted PDPA Section 9 as imposing statutory duties solely upon data users prior to the 2024 Amendment.",
       "effective_from": "2021-08-10",
       "authority_tier": 6,
       "court_name": "High Court of Malaya (Mahkamah Tinggi Malaya)",
-      "case_citation": "[2021] 7 MLJ 412 (HC)",
+      "case_citation": "[2021] TEST-HC 1 (HC)",
       "source_spans": [
         {
           "span_id": "FIX-SPAN-CASE-HC-2021",
-          "doc_id": "mlj-2021-7-412",
-          "source_uri": "https://lom.agc.gov.my/cases/mlj-2021-7-412",
-          "act_number": "[2021] 7 MLJ 412",
+          "doc_id": "test-hc-2021-1",
+          "source_uri": "https://example.invalid/cases/test-hc-2021-1",
+          "act_number": "[2021] TEST-HC 1",
           "section_id": "PARA-24",
-          "canonical_citation": "[2021] 7 MLJ 412 (HC), para 24",
+          "canonical_citation": "[2021] TEST-HC 1 (HC), para 24",
           "language": "en",
           "pdf_page": 12,
           "start_char": 0,
           "end_char": 141,
-          "text": "High Court [2021] 7 MLJ 412 (HC): Interpreted PDPA Section 9 as imposing statutory duties solely upon data users prior to the 2024 Amendment."
+          "text": "High Court [2021] TEST-HC 1 (HC): Interpreted PDPA Section 9 as imposing statutory duties solely upon data users prior to the 2024 Amendment."
         }
       ]
     },
     {
       "node_id": "FIX-CASE-FC-2025",
-      "act_name": "Ketua Pengarah JPDP v CloudTech Malaysia Sdn Bhd",
-      "act_number": "[2025] 2 MLJ 101",
+      "act_name": "Synthetic Federal Court Case (test fixture)",
+      "act_number": "[2025] TEST-FC 1",
       "section_code": "PARA-42",
       "hierarchy_level": "Case",
       "version": 1,
       "language": "en",
-      "text": "Federal Court [2025] 2 MLJ 101 (FC): Interpreted Section 9 (as amended by Act A1727) as establishing direct statutory liability on data processors and overruled earlier High Court dicta.",
-      "effective_from": "2025-02-15",
+      "text": "Federal Court [2025] TEST-FC 1 (FC): Interpreted Section 9 (as amended by Act A1727) as establishing direct statutory liability on data processors and overruled earlier High Court dicta.",
+      "effective_from": "2025-05-15",
       "authority_tier": 4,
       "court_name": "Federal Court (Mahkamah Persekutuan)",
-      "case_citation": "[2025] 2 MLJ 101 (FC)",
+      "case_citation": "[2025] TEST-FC 1 (FC)",
       "source_spans": [
         {
           "span_id": "FIX-SPAN-CASE-FC-2025",
-          "doc_id": "mlj-2025-2-101",
-          "source_uri": "https://lom.agc.gov.my/cases/mlj-2025-2-101",
-          "act_number": "[2025] 2 MLJ 101",
+          "doc_id": "test-fc-2025-1",
+          "source_uri": "https://example.invalid/cases/test-fc-2025-1",
+          "act_number": "[2025] TEST-FC 1",
           "section_id": "PARA-42",
-          "canonical_citation": "[2025] 2 MLJ 101 (FC), para 42",
+          "canonical_citation": "[2025] TEST-FC 1 (FC), para 42",
           "language": "en",
           "pdf_page": 27,
           "start_char": 0,
           "end_char": 183,
-          "text": "Federal Court [2025] 2 MLJ 101 (FC): Interpreted Section 9 (as amended by Act A1727) as establishing direct statutory liability on data processors and overruled earlier High Court dicta."
+          "text": "Federal Court [2025] TEST-FC 1 (FC): Interpreted Section 9 (as amended by Act A1727) as establishing direct statutory liability on data processors and overruled earlier High Court dicta."
         }
       ]
     }
@@ -273,7 +273,7 @@
       "en_node_id": "FIX-PDPA-SEC-9-V2-EN",
       "bm_node_id": "FIX-PDPA-SEC-9-V2-MS",
       "authoritative_node_id": "FIX-PDPA-SEC-9-V2-MS",
-      "effective_date": "2025-01-01",
+      "effective_date": "2025-04-01",
       "gazette_ref": "Act A1727"
     },
     {
@@ -295,19 +295,19 @@
       "case_node_id": "FIX-CASE-HC-2021",
       "target_node_id": "FIX-PDPA-SEC-9-V2-EN",
       "edge_type": "INTERPRETS",
-      "effective_date": "2025-01-01"
+      "effective_date": "2025-04-01"
     },
     {
       "case_node_id": "FIX-CASE-FC-2025",
       "target_node_id": "FIX-PDPA-SEC-9-V2-EN",
       "edge_type": "INTERPRETS",
-      "effective_date": "2025-02-15"
+      "effective_date": "2025-05-15"
     },
     {
       "case_node_id": "FIX-CASE-FC-2025",
       "target_node_id": "FIX-CASE-HC-2021",
       "edge_type": "OVERRULES",
-      "effective_date": "2025-02-15"
+      "effective_date": "2025-05-15"
     }
   ]
 }

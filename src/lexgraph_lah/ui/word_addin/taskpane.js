@@ -193,8 +193,8 @@
           }) ||
           pairs[0];
 
-        const enText = matchingPair ? matchingPair.english_text : 'Section 9 PDPA 2010 / Act A1727 mandates technical safeguards and 72-hour Commissioner breach reporting.';
-        const bmText = matchingPair ? matchingPair.bm_text : 'Seksyen 9 APDP 2010 / Akta A1727 mewajibkan kawalan keselamatan serta pelaporan pelanggaran data dalam tempoh 72 jam (Teks Sahih BM, Akta 388 s. 63).';
+        const enText = matchingPair ? matchingPair.english_text : 'PDPA 2010 [Act 709] Section 9 requires practical security steps. Section 12B requires personal data breaches to be reported to the Commissioner, within 72 hours under PDPD Guideline No. 02/2025.';
+        const bmText = matchingPair ? matchingPair.bm_text : 'Seksyen 9 Akta 709 menghendaki langkah keselamatan praktikal. Seksyen 12B menghendaki pelanggaran data peribadi dilaporkan kepada Pesuruhjaya, dalam tempoh 72 jam menurut Garis Panduan PDPD No. 02/2025.';
         const rationaleText =
           currentPersona === 'RAKYAT' && data.rakyat_summary
             ? (currentLang === 'bm' ? data.rakyat_summary.plain_summary_bm : data.rakyat_summary.plain_summary_en)

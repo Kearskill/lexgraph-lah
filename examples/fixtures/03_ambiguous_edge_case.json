@@ -1,7 +1,7 @@
 {
   "fixture_id": "03_ambiguous_edge_case",
   "title": "03 — 2024 Pre-Amendment Legacy Contract & Discretionary Incident Escalation (Edge Case)",
-  "description": "Point-in-time audit as of 2024-06-15 (prior to the 2025-01-01 PDPA Amendment) demonstrating temporal statutory routing (PDPA-2010-SEC-9-V1) and multi-agent audit escalation.",
+  "description": "Point-in-time audit as of 2024-06-15 (before the PDPA Amendment took effect in 2025) demonstrating temporal statutory routing (PDPA-2010-SEC-9-V1) and multi-agent audit escalation.",
   "document_id": "MY-PDPA-2024-LEGACY-EDGE-03",
   "reference_date": "2024-06-15",
   "act_filter": "Personal Data Protection Act 2010",

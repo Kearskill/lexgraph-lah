@@ -196,15 +196,19 @@ def test_pareto_notice_units_playbook_lad_and_audit_floors() -> None:
     assert f_bnm.max_retention_days == 180
     assert f_bnm.node_map["FLOOR_AUDIT_NOTICE_DAYS"] == ["BNM-OUTSOURCING-2019-V1"]
 
-    # Voluntary-only regime (MOSTI_AIGE) => fallback ACT-709 node map & default 72h
+    # Voluntary-only regime (MOSTI_AIGE) => no fine or notice limit in force: cite nothing
+    # and use 72h as a reference only
     f_vol = derive_statutory_floors(
         regimes=["MOSTI_AIGE"],
         as_of_date=date(2026, 9, 15),
         territorial_scope=TerritorialScope.ALL_MALAYSIA,
         total_contract_value_myr=Decimal("100000.00"),
     )
-    assert f_vol.node_map["FLOOR_SUPERCAP_MYR"] == ["ACT-709-SEC-9-V2"]
+    assert f_vol.min_supercap_cents == 0
+    assert f_vol.node_map["FLOOR_SUPERCAP_MYR"] == []
+    assert f_vol.node_map["FLOOR_INCIDENT_NOTICE_MIN"] == []
     assert f_vol.max_notice_minutes == 3240
+    assert "none in force" in f_vol.summary["statutory_incident_window_minutes"]
 
     # infer_counterparty_proposal: LAD rate > 0.5% TCV => 100 bps, <= 0.5% => 30 bps
     cp_hi = infer_counterparty_proposal(

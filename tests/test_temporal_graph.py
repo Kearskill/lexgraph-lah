@@ -52,7 +52,7 @@ def test_amendment_supersedes_predecessor_and_point_in_time_routing():
     """
     store = get_default_temporal_store()
 
-    # 1. Point-in-time query for 2024-06-15 (before 2025-01-01 amendment)
+    # 1. Point-in-time query for 2024-06-15 (before the 2025-04-01 amendment)
     active_2024 = store.query_point_in_time(as_of_date=date(2024, 6, 15))
     node_ids_2024 = {n.node_id for n in active_2024}
 
@@ -61,7 +61,7 @@ def test_amendment_supersedes_predecessor_and_point_in_time_routing():
     # Multi-hop CITES target should also be resolved
     assert "PDPA-2010-SEC-130-V1" in node_ids_2024
 
-    # 2. Point-in-time query for 2026-03-01 (after 2025-01-01 amendment)
+    # 2. Point-in-time query for 2026-03-01 (after the 2025-04-01 amendment)
     active_2026 = store.query_point_in_time(as_of_date=date(2026, 3, 1))
     node_ids_2026 = {n.node_id for n in active_2026}
 
@@ -72,7 +72,7 @@ def test_amendment_supersedes_predecessor_and_point_in_time_routing():
     # Check AMENDED_BY edge creation
     v1_node = store.nodes["PDPA-2010-SEC-9-V1"]
     assert v1_node.status == StatutoryStatus.AMENDED
-    assert v1_node.valid_to == date(2025, 1, 1)
+    assert v1_node.valid_to == date(2025, 4, 1)
     assert any(
         e.source_id == "PDPA-2010-SEC-9-V1"
         and e.target_id == "PDPA-2010-SEC-9-V2"

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
+
+from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
@@ -70,6 +73,23 @@ def test_markdown_relative_links_resolve() -> None:
                     rel = md_path.relative_to(_REPO_ROOT)
                     broken.append(f"{rel}:{line_no}: {href}")
     assert broken == [], f"Broken relative Markdown links: {broken}"
+
+
+def test_readme_corpus_counts_match_the_seeded_corpus() -> None:
+    store = get_default_temporal_store()
+    languages = Counter(n.normalized_language for n in store.nodes.values())
+    readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    claimed = re.search(
+        r"seeding `(\d+)` statutory nodes — `(\d+)` EN, `(\d+)` BM — and `(\d+)` edges",
+        readme,
+    )
+    assert claimed is not None
+    assert [int(n) for n in claimed.groups()] == [
+        len(store.nodes),
+        languages["en"],
+        languages["ms"],
+        len(store.edges),
+    ]
 
 
 def test_redundant_documentation_dir_removed() -> None:

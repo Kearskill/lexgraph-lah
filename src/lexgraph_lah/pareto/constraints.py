@@ -11,6 +11,7 @@ from lexgraph_lah.exposure.cap_parser import parse_liability_cap
 from lexgraph_lah.exposure.fx import DEFAULT_FX_RATES_TO_MYR, quantize_myr
 from lexgraph_lah.exposure.penalty_lattice import evaluate_penalty_lattice
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
+from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.pareto.models import NegotiationIssueBounds
 from lexgraph_lah.schemas.domain import TerritorialScope
 
@@ -83,9 +84,11 @@ def derive_statutory_floors(
         {p.statute_citation for p in penalties if p.modality == "ACTIVE_STATUTE"}
     )
 
+    in_force = get_default_temporal_store().in_force
     notice_bound = env.resolved_bounds.get("incident_notice_max_hours")
-    stat_minutes = 4320  # default 72h PDPA reference if unspecified
-    notice_nodes: list[str] = ["PDPA-2010-SEC-12B-V1"]
+    # With no notice limit in force, 72h serves as a reference and cites no provision.
+    stat_minutes, notice_nodes = 4320, list[str]()
+    stat_window = "none in force (4320 used as reference)"
     if (
         notice_bound is not None
         and notice_bound.modality != "PRE_COMMENCEMENT_ADVISORY"
@@ -93,6 +96,7 @@ def derive_statutory_floors(
         val = float(notice_bound.strictest_value)
         if val > 0:
             stat_minutes = max(4, round(val * 60))
+            stat_window = str(stat_minutes)
             notice_nodes = [notice_bound.dominating_node_id]
             citations.append(notice_bound.dominating_citation)
 
@@ -102,20 +106,20 @@ def derive_statutory_floors(
     max_ret_d = 90 if "ACT_709" in eff_regimes else 180
 
     node_map = {
-        "FLOOR_SUPERCAP_MYR": cap_nodes or ["ACT-709-SEC-9-V2"],
+        "FLOOR_SUPERCAP_MYR": cap_nodes,
         "FLOOR_INCIDENT_NOTICE_MIN": notice_nodes,
         "FLOOR_LAD_DAILY_BPS": ["ACT-136-SEC-75-V1"],
         "FLOOR_LAD_CAP_PCT": ["ACT-136-SEC-75-V1"],
         "FLOOR_AUDIT_NOTICE_DAYS": (
             ["BNM-OUTSOURCING-2019-V1"]
             if "BNM_RMIT" in eff_regimes
-            else ["PDPA-2010-SEC-9-V2"]
+            else in_force(["PDPA-2010-SEC-9-V2"], as_of_date)
         ),
         "FLOOR_RETENTION_DAYS": ["PDPA-2010-SEC-10-V1"],
     }
     summary = {
         "min_effective_supercap_myr": str(min_cap_myr),
-        "statutory_incident_window_minutes": str(stat_minutes),
+        "statutory_incident_window_minutes": stat_window,
         "max_vendor_notice_minutes_25pct_slack": str(max_vendor_min),
         "max_lad_daily_rate_bps": "50",
         "max_lad_cap_pct_tcv": "15.00",
