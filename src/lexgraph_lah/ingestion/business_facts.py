@@ -22,6 +22,7 @@ from lexgraph_lah.ingestion.business_wording import (
 from lexgraph_lah.ingestion.clause_facts import sentences
 from lexgraph_lah.ingestion.clause_patterns import HOURS_IN, PERIOD_RE, VAGUE_NUMBERS
 from lexgraph_lah.ingestion.clause_statements import plain_words
+from lexgraph_lah.ingestion.contract_law_facts import read_contract_law
 from lexgraph_lah.ingestion.text_canonicalizer import (
     canonicalize_legal_text,
     is_consolidated_einvoice_prohibited,
@@ -427,6 +428,7 @@ def _read(text: str, topics: frozenset[str]) -> Mapping[str, float | str | bool]
     ):
         facts["bnm_crypto_key_owned_by_vendor"] = True
     _read_security_service(whole, plain, facts)
+    read_contract_law(whole_sentences, plain, facts)
     if "social_media_present" in facts:
         _read_users_age(said, facts)
     _read_shareholders(

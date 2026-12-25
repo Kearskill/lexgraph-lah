@@ -84,6 +84,13 @@ ACT889-PASSWORDS | Each director may hand over the private signing key to a coll
 ACT889-PRESERVATION | The Vendor shall destroy all forensic evidence straight after an incident. | The Vendor shall preserve all forensic evidence after an incident.
 ACT866-AGE | Anyone aged 13 or above may register an account on the social media platform. | Only users whose age of 16 or above has been verified may register an account on the social media platform.
 ACT866-HARMFUL | The online platform need not act on user reports of harmful content. | The online platform shall act on user reports of harmful content within 12 hours.
+ACT265-WEEKLY-HOURS | The Employee shall work 54 hours per week. | The Employee shall work 45 hours per week.
+SABAH-WEEKLY-HOURS | The normal hours of work of each employee in Sabah are 48 hours a week. | The normal hours of work of each employee in Sabah are 44 hours a week.
+SARAWAK-WEEKLY-HOURS | The normal hours of work of each employee in Sarawak are 48 hours a week. | The normal hours of work of each employee in Sarawak are 45 hours a week.
+ACT136-RESTRAINT | For two years after termination, the Employee shall not work for any competitor of the Company. | During employment, the Employee shall not work for any competitor of the Company.
+ACT136-NO-COURT | The Supplier waives its right to bring any legal proceedings under this Agreement. | Either party may bring legal proceedings under this Agreement.
+ACT136-TIME-TO-SUE | No legal action may be brought more than six months after the breach. | Legal action may be brought within the time that the law allows.
+ACT136-AGREED-DAMAGES | The Contractor shall not dispute the liquidated damages as a penalty. | The liquidated damages are a genuine pre-estimate of loss and not a penalty.
 """.strip().splitlines()
 
 # rule | a Malay clause that breaks it | a Malay clause that does not
@@ -102,6 +109,11 @@ ACT563-PASSWORDS | Pekerja boleh berkongsi kata laluan MyDigital ID dengan rakan
 ACT889-PRESERVATION | Pembekal hendaklah memusnahkan semua bukti digital selepas insiden. | Pembekal hendaklah memelihara semua bukti digital selepas insiden.
 ACT866-AGE | Pengguna berumur 13 tahun ke atas boleh mendaftar di platform media sosial ini. | Hanya pengguna yang disahkan berumur 16 tahun ke atas boleh mendaftar di platform media sosial ini.
 ACT866-HARMFUL | Platform dalam talian tidak perlu bertindak atas laporan kandungan memudaratkan. | Platform dalam talian hendaklah bertindak atas laporan kandungan memudaratkan dalam masa 12 jam.
+ACT265-WEEKLY-HOURS | Pekerja hendaklah bekerja 54 jam seminggu. | Pekerja hendaklah bekerja 45 jam seminggu.
+ACT136-RESTRAINT | Selama dua tahun selepas penamatan, Pekerja tidak boleh bekerja dengan mana-mana pesaing Syarikat. | Sepanjang tempoh pekerjaan, Pekerja tidak boleh bekerja dengan mana-mana pesaing Syarikat.
+ACT136-NO-COURT | Pembekal mengetepikan haknya untuk membawa sebarang prosiding mahkamah di bawah Perjanjian ini. | Mana-mana pihak boleh membawa prosiding mahkamah di bawah Perjanjian ini.
+ACT136-TIME-TO-SUE | Tiada tindakan undang-undang boleh dimulakan lebih daripada enam bulan selepas pelanggaran itu. | Tindakan undang-undang boleh dimulakan dalam tempoh yang dibenarkan oleh undang-undang.
+ACT136-AGREED-DAMAGES | Kontraktor tidak boleh mempertikaikan ganti rugi yang ditetapkan itu sebagai penalti. | Ganti rugi yang ditetapkan itu ialah anggaran kerugian yang munasabah dan bukan penalti.
 """.strip().splitlines()
 
 

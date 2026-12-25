@@ -100,6 +100,16 @@ _IN_CONSUMER_CASES = (
     " or void (s. 24G), and using one is an offence (s. 24I)."
 )
 
+_HOURS_WORDING = (
+    "The Employee's normal hours of work shall not exceed 45 hours a week and 8 hours a day."
+    " Work beyond them is overtime and is paid at one and a half times the hourly rate."
+    " | BM: Waktu kerja biasa Pekerja tidak boleh melebihi 45 jam seminggu dan 8 jam sehari."
+    " Kerja yang melebihi waktu itu ialah kerja lebih masa dan dibayar pada satu setengah kali"
+    " kadar gaji sejam."
+)
+# The Limitation Act 1953 gives six years for claims under a contract.
+_YEARS_TO_SUE = 6
+
 RULES: tuple[ClauseRule, ...] = (
     # --- Personal data (the other duties are in `clause_checks`) --------------------------
     ClauseRule(
@@ -1341,6 +1351,129 @@ RULES: tuple[ClauseRule, ...] = (
         depends_on=(
             "licensed_online_service",
             "This applies only to a licensed online service provider.",
+        ),
+    ),
+    # --- Working hours ----------------------------------------------------------------------
+    ClauseRule(
+        "ACT265-WEEKLY-HOURS",
+        "ACT_265",
+        "More Than 45 Working Hours A Week",
+        _HIGH,
+        lambda f: f.over("weekly_hours", 45),
+        rests_on=("EA-1955-SEC-60A-V1",),
+        why=(
+            "Sets {weekly_hours:g} hours of work a week. An employer may not require more than 45"
+            " hours a week, overtime not counted (Employment Act 1955 s. 60A(1)), unless the"
+            " Director General of Labour permits it. In Sabah and Sarawak the limit is the same"
+            " since 1 May 2025."
+        ),
+        wording=_HOURS_WORDING,
+        limit=("weekly_hours", 45, "hours", "of work a week"),
+    ),
+    ClauseRule(
+        "SABAH-WEEKLY-HOURS",
+        "SABAH_CAP67",
+        "More Than 45 Working Hours A Week",
+        _HIGH,
+        lambda f: f.over("weekly_hours", 45),
+        rests_on=("SABAH-CAP67-SEC-104-V2",),
+        why=(
+            "Sets {weekly_hours:g} hours of work a week. An employer in Sabah may not require more"
+            " than 45 hours a week, overtime not counted (Sabah Labour Ordinance s. 104(1))."
+        ),
+        wording=_HOURS_WORDING,
+        limit=("weekly_hours", 45, "hours", "of work a week"),
+        from_this_version=True,
+    ),
+    ClauseRule(
+        "SARAWAK-WEEKLY-HOURS",
+        "SARAWAK_CAP76",
+        "More Than 45 Working Hours A Week",
+        _HIGH,
+        lambda f: f.over("weekly_hours", 45),
+        rests_on=("SARAWAK-CAP76-SEC-105-V2",),
+        why=(
+            "Sets {weekly_hours:g} hours of work a week. An employer in Sarawak may not require"
+            " more than 45 hours a week, overtime not counted (Sarawak Labour Ordinance s. 105(1))."
+        ),
+        wording=_HOURS_WORDING,
+        limit=("weekly_hours", 45, "hours", "of work a week"),
+        from_this_version=True,
+    ),
+    # --- Contracts Act 1950 --------------------------------------------------------------------
+    ClauseRule(
+        "ACT136-RESTRAINT",
+        "ACT_136",
+        "Ban On Competing After The Contract Ends",
+        _MEDIUM,
+        _says("competing_banned_after_end"),
+        rests_on=("ACT-136-SEC-28-V1",),
+        why=(
+            "Bans a party from competing or working for a competitor after the contract ends. Such"
+            " a ban is void (Contracts Act 1950 s. 28), and the Act makes no exception for a short"
+            " or local one. The exceptions are the sale of the goodwill of a business and"
+            " agreements between partners. Confidential information can still be protected."
+        ),
+        wording=(
+            "After this Agreement ends, each party is free to compete. It shall keep the other"
+            " party's confidential information secret and shall not use it."
+            " | BM: Selepas Perjanjian ini tamat, setiap pihak bebas untuk bersaing. Pihak itu"
+            " hendaklah merahsiakan maklumat sulit pihak yang satu lagi dan tidak menggunakannya."
+        ),
+    ),
+    ClauseRule(
+        "ACT136-NO-COURT",
+        "ACT_136",
+        "No Access To The Courts",
+        _MEDIUM,
+        _says("court_barred"),
+        rests_on=("ACT-136-SEC-29-V1",),
+        why=(
+            "Stops a party from going to court. A term that does so absolutely is void to that"
+            " extent (Contracts Act 1950 s. 29). An agreement to settle disputes by arbitration is"
+            " allowed."
+        ),
+        wording=(
+            "The parties shall try to settle a dispute by negotiation for 30 days. After that,"
+            " either party may go to the courts of Malaysia."
+            " | BM: Pihak-pihak hendaklah cuba menyelesaikan pertikaian melalui rundingan selama 30"
+            " hari. Selepas itu, mana-mana pihak boleh pergi ke mahkamah di Malaysia."
+        ),
+    ),
+    ClauseRule(
+        "ACT136-TIME-TO-SUE",
+        "ACT_136",
+        "Time To Sue Cut Short",
+        _MEDIUM,
+        lambda f: f.under("time_to_sue_years", _YEARS_TO_SUE),
+        rests_on=("ACT-136-SEC-29-V1",),
+        why=(
+            "Leaves a party only {time_to_sue} to go to court. A term that limits the time for"
+            " doing so is void to that extent (Contracts Act 1950 s. 29)."
+        ),
+        wording=(
+            "A party may bring a claim under this Agreement within the time that the law allows."
+            " | BM: Sesuatu pihak boleh membawa tuntutan di bawah Perjanjian ini dalam tempoh yang"
+            " dibenarkan oleh undang-undang."
+        ),
+    ),
+    ClauseRule(
+        "ACT136-AGREED-DAMAGES",
+        "ACT_136",
+        "Agreed Damages That Cannot Be Questioned",
+        _MEDIUM,
+        _says("agreed_damages_beyond_question"),
+        rests_on=("ACT-136-SEC-75-V1",),
+        why=(
+            "Makes a named sum payable even if it is unreasonable, or stops a party from disputing"
+            " it. The sum is only a ceiling: a court awards reasonable compensation up to it,"
+            " whatever the contract calls it (Contracts Act 1950 s. 75)."
+        ),
+        wording=(
+            "If a party breaks this Agreement, it shall pay reasonable compensation that does not"
+            " exceed the agreed sum."
+            " | BM: Jika sesuatu pihak memecahkan Perjanjian ini, pihak itu hendaklah membayar"
+            " pampasan munasabah yang tidak melebihi jumlah yang dipersetujui."
         ),
     ),
 )
