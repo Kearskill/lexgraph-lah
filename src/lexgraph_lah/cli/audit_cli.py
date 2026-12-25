@@ -327,7 +327,10 @@ def _scan_single_file(
             message=f"{cn.clause_id}: {issue.texts[0]}",
             recommended_redline=issue.redline_for(cn.text),
             replacements=_replacements(
-                file_text, cn.text, edits_for([issue], cn.text), scr.placeholders
+                file_text,
+                cn.text,
+                edits_for([issue], cn.text, context=cn.context),
+                scr.placeholders,
             ),
             persona_summary=f"[Plain Language] {issue.texts[1]}",
         )

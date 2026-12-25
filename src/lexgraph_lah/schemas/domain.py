@@ -747,6 +747,7 @@ class ContractClauseNode(BaseModel):
         "DEFINITION", "OPERATIVE", "PRIORITY_OVERRIDE", "SCHEDULE", "GENERAL"
     ] = "OPERATIVE"
     text: str
+    context: str = ""  # the heading of the clause it is part of
     paragraph_idx: int = 0
     pdf_page: int = 1
     start_char: int = 0

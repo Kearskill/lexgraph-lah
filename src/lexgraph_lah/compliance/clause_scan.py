@@ -25,8 +25,9 @@ from lexgraph_lah.graph.temporal_store import (
     get_default_temporal_store,
 )
 from lexgraph_lah.ingestion.business_facts import business_facts, contract_topics
+from lexgraph_lah.ingestion.clause_context import in_context, topics_with
 from lexgraph_lah.ingestion.clause_facts import clause_metrics
-from lexgraph_lah.ingestion.clause_split import split_clauses
+from lexgraph_lah.ingestion.clause_split import ClauseSpan, split_clauses
 from lexgraph_lah.schemas import domain as _d
 
 PDPA_72H = 72.0
@@ -98,16 +99,16 @@ def scan_clauses(
     Without `regimes`, against every law that fits what the text talks about.
     """
     store = store or get_default_temporal_store()
-    clauses = [(first, last) for _, first, last in split_clauses(text) if last > first]
+    clauses = [c for c in split_clauses(text) if c.end > c.start]
     laws = laws_to_check(text, regimes)
     yield from _business(text, clauses, laws, as_of, store)
     env = _envelope(laws, as_of, scope, store)
-    for first, last in clauses:
+    for _, first, last, context in clauses:
         clause = text[first:last]
-        if not (metrics := clause_metrics(clause)):
+        if not (metrics := clause_metrics(in_context(clause, context))):
             continue
         for issue in clause_issues(metrics, env, as_of, store):
-            start, end, _ = place(issue, clause)
+            start, end, _ = place(issue, clause, context=context)
             if period := new_period(issue, clause, start, end):
                 start, end = period.start, period.end  # the period itself is at fault
             code = _CODES.get(issue.metric) or (
@@ -125,13 +126,13 @@ def scan_clauses(
                 issue.texts[1],
                 issue.node_ids,
                 " | BM: ".join(issue.redlines),
-                _moved(edits_for([issue], clause), first),
+                _moved(edits_for([issue], clause, context=context), first),
             )
 
 
 def _business(
     text: str,
-    clauses: Sequence[tuple[int, int]],
+    clauses: Sequence[ClauseSpan],
     laws: Collection[str],
     as_of: date,
     store: TemporalGraphStore,
@@ -139,12 +140,17 @@ def _business(
     """Checks the clauses against the tax, work, credit, competition and company laws."""
     topics = contract_topics(text)
     said = [
-        ClauseText(str(i), clause, business_facts(clause, topics=topics))
-        for i, (first, last) in enumerate(clauses)
-        if (clause := text[first:last])
+        ClauseText(
+            c.clause_id,
+            clause,
+            business_facts(clause, topics=topics_with(topics, c.context)),
+        )
+        for c in clauses
+        if (clause := text[c.start : c.end])
     ]
+    places = {c.clause_id: (c.start, c.end) for c in clauses}
     for rule_id, found in business_breaches(said, laws, as_of, store):
-        first, last = clauses[int(found.clause_id)]
+        first, last = places[found.clause_id]
         edits = found.edits or []
         changed = next((e for e in edits if e.end > e.start), None)
         yield ClauseFinding(
