@@ -16,6 +16,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from lexgraph_lah import __version__
 from lexgraph_lah.agents.graph import _DEFAULT_TEMPORAL_STORE
 from lexgraph_lah.api.routes import router
 from lexgraph_lah.config import settings
@@ -124,6 +125,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         bootstrap_configured_backends()
     for problem in read_api_keys(settings.resolved_api_keys_raw())[1]:
         logger.error("Configured API keys: %s", problem)
+    if settings.app_env.strip().lower() != "test":
+        telemetry_registry.init_otel(endpoint=settings.phoenix_collector_endpoint)
     yield
     backend = getattr(_DEFAULT_TEMPORAL_STORE, "backend", None)
     if backend is not None and hasattr(backend, "close"):
@@ -157,7 +160,7 @@ def create_app() -> FastAPI:
             "Point-in-Time Legal Graph-RAG, Automated Entity/Citation Verification, "
             "and FinOps-Instrumented Compliance Engine"
         ),
-        version="2.1.0",
+        version=__version__,
         lifespan=lifespan,
     )
     app.add_exception_handler(RequestValidationError, _refuse_invalid_request)
@@ -180,7 +183,6 @@ def main(argv: list[str] | None = None) -> None:
 
         raise SystemExit(run_cli(cli_args))
 
-    telemetry_registry.init_otel(endpoint=settings.phoenix_collector_endpoint)
     uvicorn.run(
         "lexgraph_lah.main:app",
         host="0.0.0.0",

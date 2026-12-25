@@ -106,6 +106,41 @@ jobs:
       - name: Run Live PostgreSQL & Neo4j Integration Parity Suite
         run: uv run --with "psycopg[binary]" --with neo4j pytest -v -m integration tests/test_live_backends_integration.py
 
+  production-image:
+    name: Build the Production Image & Ask for /health
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build the image as docker-compose.prod.yml does
+        run: docker build --build-arg INSTALL_EXTRAS="--extra enterprise" --tag lexgraph-lah:ci .
+
+      - name: Start it read-only and without privileges
+        run: >
+          docker run --detach --name lexgraph --publish 127.0.0.1:8000:8000
+          --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true
+          --env ENV=production --env APP_ENV=production --env AUTH_MODE=api_key
+          --env LEXGRAPH_API_KEYS=ci-key:ci-tenant:auditor:ci
+          --env PHOENIX_COLLECTOR_ENDPOINT=
+          lexgraph-lah:ci
+
+      - name: Wait for /health, then check a contract with and without a key
+        run: |
+          curl --silent --show-error --fail --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/health
+          check() {
+            curl --silent --output /dev/null --write-out '%{http_code}' "$@" --json \
+              '{"document_id": "CI", "raw_text": "Clause 1: Vendor keeps personal data."}' \
+              http://127.0.0.1:8000/compliance/check
+          }
+          test "$(check)" = 401
+          test "$(check --header 'X-API-Key: ci-key')" = 200
+
+      - name: Show the log of the container
+        if: always()
+        run: docker logs lexgraph
+
   visual-regression:
     name: Anti-Vibe Geometry & Visual Regression Gate
     runs-on: ubuntu-latest

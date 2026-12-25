@@ -8,6 +8,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, BinaryIO
 
+from lexgraph_lah import __version__
 from lexgraph_lah.compliance.clause_scan import notice_limit_hours
 from lexgraph_lah.compliance.sectors import laws_to_check
 from lexgraph_lah.core.clock import today
@@ -107,7 +108,7 @@ class ContractLSPServer:
         if method == "initialize":
             if isinstance(io := params.get("initializationOptions"), dict):
                 self._apply_options(io)
-            info = {"name": "lexgraph-lah-lsp", "version": "2.1.0"}
+            info = {"name": "lexgraph-lah-lsp", "version": __version__}
             res: Any = {"capabilities": _CAPABILITIES, "serverInfo": info}
             out.append({"jsonrpc": "2.0", "id": req_id, "result": res})
         elif method in {"initialized", "$/cancelRequest"}:

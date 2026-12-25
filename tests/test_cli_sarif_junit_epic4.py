@@ -209,12 +209,8 @@ def test_cli_subcommands_deal_room_diff_statute_regpack_and_bare_server(
     assert validate_ooxml_package(docx_out.read_bytes())["valid_ooxml"] is True
 
     # Bare invocation preserves launching uvicorn FastAPI server
-    with (
-        patch("lexgraph_lah.main.telemetry_registry.init_otel") as mock_otel,
-        patch("lexgraph_lah.main.uvicorn.run") as mock_uvicorn,
-    ):
+    with patch("lexgraph_lah.main.uvicorn.run") as mock_uvicorn:
         root_main([])
-        mock_otel.assert_called_once()
         mock_uvicorn.assert_called_once()
     assert callable(build_sarif_210_log)
 

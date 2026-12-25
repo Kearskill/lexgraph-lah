@@ -20,6 +20,7 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel, Field, ValidationError
 
+from lexgraph_lah import __version__
 from lexgraph_lah.agents.graph import _DEFAULT_TEMPORAL_STORE, build_compliance_graph
 from lexgraph_lah.api import transport as _tr
 from lexgraph_lah.api.offload import apart, iterate_apart
@@ -2148,7 +2149,7 @@ async def get_health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "lexgraph-lah",
-        "version": "2.1.0",
+        "version": __version__,
         "model_name": settings.model_name,
         "usd_to_myr_rate": settings.usd_to_myr_rate,
         "phoenix_collector_endpoint": settings.phoenix_collector_endpoint,

@@ -57,7 +57,7 @@ def test_every_post_handler_runs_apart() -> None:
         route
         for router in routers
         for route in router.routes
-        if isinstance(route, APIRoute) and "POST" in route.methods
+        if isinstance(route, APIRoute) and "POST" in (route.methods or ())
     ]
 
     assert {"/compliance/check", "/api/v1/myinvois/reconcile"} < {r.path for r in posts}
