@@ -19,7 +19,7 @@ import httpx
 from lexgraph_lah.compliance import clause_cache as _cc
 from lexgraph_lah.config import settings
 from lexgraph_lah.core.text_files import UNREADABLE_SUFFIXES, decode_text_file
-from lexgraph_lah.graph.deontic_solver import normalize_regimes
+from lexgraph_lah.graph.deontic_solver import named_regimes
 from lexgraph_lah.graph.diff_engine import (
     compute_statutory_window_context,
     evaluate_contract_delta_impact,
@@ -77,7 +77,7 @@ def _window_cache_key(
     def_sc: _d.TerritorialScope,
 ) -> tuple[tuple[str, ...] | None, _d.TerritorialScope, list[str] | None]:
     raw = c.regimes if c.regimes is not None else def_regs
-    er = normalize_regimes(raw) if raw else None
+    er = named_regimes(raw) if raw else None
     return (tuple(er) if er else None), (c.territorial_scope or def_sc), er
 
 

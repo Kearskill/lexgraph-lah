@@ -10,7 +10,7 @@ from lexgraph_lah.core.rules import parse_dsl_rows, span_ids_for
 from lexgraph_lah.exposure.fx import quantize_myr
 from lexgraph_lah.exposure.models import RegimePenaltyEntry
 from lexgraph_lah.exposure.rule78 import compute_rule_of_78_overcharge
-from lexgraph_lah.graph.deontic_solver import normalize_regimes
+from lexgraph_lah.graph.deontic_solver import named_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 
 ZERO = Decimal("0.00")
@@ -150,7 +150,7 @@ def evaluate_penalty_lattice(
     """The highest fine of each law on `as_of_date`, with the quotations behind it."""
     store = get_default_temporal_store()
     out: list[RegimePenaltyEntry] = []
-    for regime in normalize_regimes(regimes):
+    for regime in named_regimes(regimes):
         found = _eval_one(
             regime,
             as_of=as_of_date,

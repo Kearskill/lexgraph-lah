@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from lexgraph_lah.graph.deontic_solver import ALL_SUPPORTED_REGIMES, normalize_regimes
+from lexgraph_lah.graph.deontic_solver import ALL_SUPPORTED_REGIMES, named_regimes
 
 _FINANCIAL = (
     r"\b(?:bnm|bank\s+negara|financial\s+institutions?|core[- ]banking"
@@ -108,9 +108,9 @@ def applicable_regimes(text: str, regimes: Iterable[str]) -> list[str]:
 
 def laws_to_check(text: str, named: Iterable[str] | None) -> list[str]:
     """The laws the caller named, or else all that fit what the text talks about."""
-    chosen = [r for r in named or () if r.strip()]
-    if chosen:
-        return normalize_regimes(chosen)
+    names = named.split(",") if isinstance(named, str) else list(named or ())
+    if any(name.strip() for name in names):
+        return named_regimes(names)
     return applicable_regimes(text, ALL_SUPPORTED_REGIMES)
 
 

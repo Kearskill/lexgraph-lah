@@ -75,6 +75,7 @@ from lexgraph_lah.graph.bilingual_critic import (
 from lexgraph_lah.graph.deontic_solver import (
     DeonticEnvelopeResolver,
     infer_node_regime,
+    named_regimes,
     normalize_regime_key,
     normalize_regimes,
 )
@@ -1290,6 +1291,8 @@ async def api_v1_submit_portfolio_job(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
         jr = await _tr.validate_body_422(request, _d.PortfolioAsyncJobRequest)
+    for laws in (jr.regimes, *(c.regimes for c in jr.contracts)):
+        named_regimes(laws or [])  # refuses a typo now, not in every retry of the job
     try:
         jres, is_dup = default_portfolio_job_manager.submit_job_with_meta(
             jr, tenant_id=tid, store=_DEFAULT_TEMPORAL_STORE, idempotency_key=ik

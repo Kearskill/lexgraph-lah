@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
-from lexgraph_lah.cli.audit_cli import add_args_dsl
+from lexgraph_lah.cli.audit_cli import add_args_dsl, parse_regimes
 from lexgraph_lah.cli.diff_rounds_formatters import render_diff_rounds_output
 from lexgraph_lah.deal_room.models import DealRoomDocRole
 from lexgraph_lah.deal_room.round_diff import DealRoomRoundDiffSolver
@@ -85,11 +85,6 @@ def run_diff_rounds_cli(argv: Sequence[str] | None = None) -> int:
             print(f"Error: {lbl} path not found: {p}", file=sys.stderr)
             return 2
     try:
-        regs = (
-            [r.strip() for r in (args.regimes or "").split(",") if r.strip()]
-            if (args.regimes or "").strip()
-            else None
-        )
         store = get_default_temporal_store()
         report = DealRoomRoundDiffSolver(
             store=store,
@@ -100,7 +95,7 @@ def run_diff_rounds_cli(argv: Sequence[str] | None = None) -> int:
             args.incoming,
             as_of_date=args.as_of,
             territory=args.territory,
-            regimes=regs,
+            regimes=parse_regimes(args.regimes),
             tenant_id="cli-offline",
             baseline_label=args.baseline.name,
             incoming_label=args.incoming.name,

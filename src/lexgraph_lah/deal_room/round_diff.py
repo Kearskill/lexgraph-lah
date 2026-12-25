@@ -21,7 +21,7 @@ from lexgraph_lah.deal_room.round_diff_report import (
     score_round_convergence,
 )
 from lexgraph_lah.deal_room.signoff_gate import SignOffMatrixResolver
-from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
+from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, named_regimes
 from lexgraph_lah.graph.temporal_store import (
     TemporalGraphStore,
     get_default_temporal_store,
@@ -92,7 +92,7 @@ class DealRoomRoundDiffSolver:
             (tenant_playbook if tenant_playbook is not None else self._playbook),
         )
         eff_d = as_of_date or today()
-        chosen = normalize_regimes(regimes) if regimes else None
+        chosen = named_regimes(regimes) if regimes else None
         sess = audit_session_id or f"rdiff-{uuid.uuid4().hex[:10]}"
         with measure_latency_ms() as el:
             base_v, inc_v = (

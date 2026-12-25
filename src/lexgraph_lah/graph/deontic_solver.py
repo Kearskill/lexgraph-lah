@@ -16,6 +16,8 @@ _REGIMES_RAW = (
     "ACT_889"
 )
 ALL_SUPPORTED_REGIMES: tuple[str, ...] = tuple(_REGIMES_RAW.split())
+# In the corpus and the search, but without rules for contracts.
+SEARCH_ONLY_REGIMES = ("ACT_32", "ACT_388", "ACT_574", "FEDERAL_CONSTITUTION")
 _REGIME_ALIAS_TABLE = """
 ACT_709|act_709;act 709;act709;pdpa;pdpa 2010;personal data protection act 2010;akta 709;p.u.(b) 522/2024;p.u. (b) 522/2024;cbpdt
 ACT_854|act_854;act 854;act854;csa;csa 2024;cyber security act 2024;akta 854;p.u.(a) 220/2024;p.u. (a) 220/2024;p.u.(a) 219/2024;p.u. (a) 219/2024;p.u.(a) 221/2024;p.u. (a) 221/2024;p.u.(a) 222/2024;p.u. (a) 222/2024;p.u.(a) 47/2025;p.u. (a) 47/2025
@@ -132,6 +134,26 @@ def normalize_regimes(regimes: list[str] | None) -> list[str]:
                 seen.add(code)
                 out.append(code)
     return out or ["ACT_709"]
+
+
+class UnknownLawError(ValueError):
+    """Someone named a law that is not in the corpus."""
+
+
+def named_regimes(names: list[str]) -> list[str]:
+    """The codes of the laws that a user named for a check.
+
+    An unknown name, such as a typo, is refused: a check against no law finds nothing,
+    and that looks like a pass.
+    """
+    known = {*ALL_SUPPORTED_REGIMES, *SEARCH_ONLY_REGIMES}
+    for name in names:
+        if name.strip() and not known.issuperset(normalize_regimes([name])):
+            raise UnknownLawError(
+                f"'{name.strip()[:60]}' is not a known law. "
+                f"Use one of: {', '.join(ALL_SUPPORTED_REGIMES)}."
+            )
+    return normalize_regimes([n for n in names if n.strip()])
 
 
 @lru_cache(maxsize=512)

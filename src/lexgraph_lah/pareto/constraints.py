@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from lexgraph_lah.exposure.fx import quantize_myr
 from lexgraph_lah.exposure.penalty_lattice import evaluate_penalty_lattice
-from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
+from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, named_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.pareto.models import NegotiationIssueBounds
 from lexgraph_lah.schemas.domain import TerritorialScope
@@ -40,7 +40,7 @@ def derive_statutory_floors(
     playbook_min_cap_myr: Decimal = ZERO,
 ) -> StatutoryFloorSpec:
     """Translates DeonticEnvelopeResolver + penalty lattice into exact Z3 integer floors."""
-    eff_regimes = normalize_regimes(regimes)
+    eff_regimes = named_regimes(regimes)
     env = DeonticEnvelopeResolver().resolve(eff_regimes, as_of_date, territorial_scope)
     penalties = evaluate_penalty_lattice(
         regimes=eff_regimes, as_of_date=as_of_date, non_compliant_invoice_count=0

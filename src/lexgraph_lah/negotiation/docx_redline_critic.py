@@ -39,7 +39,7 @@ from lexgraph_lah.core.rules import (
     record_zero_token_attestation,
     span_ids_for,
 )
-from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
+from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, named_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.ingestion.business_facts import topics_in
 from lexgraph_lah.ingestion.clause_facts import (
@@ -903,7 +903,7 @@ def analyze_counterparty_docx_redlines(
             token_style="vault",
         )
         eff_r = (
-            normalize_regimes(regimes)
+            named_regimes(regimes)
             if regimes
             else applicable_regimes(
                 f"{b_full}\n{p_full}", ("ACT_709", "ACT_854", "BNM_RMIT")

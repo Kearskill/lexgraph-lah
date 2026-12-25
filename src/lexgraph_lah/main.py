@@ -21,6 +21,7 @@ from lexgraph_lah.agents.graph import _DEFAULT_TEMPORAL_STORE
 from lexgraph_lah.api.routes import router
 from lexgraph_lah.config import settings
 from lexgraph_lah.db.bootstrap import bootstrap_configured_backends
+from lexgraph_lah.graph.deontic_solver import UnknownLawError
 from lexgraph_lah.middleware.pii_scrubber import PIIScrubberMiddleware
 from lexgraph_lah.middleware.request_size import RequestSizeMiddleware
 from lexgraph_lah.security.auth import EnterpriseSecurityMiddleware, read_api_keys
@@ -153,6 +154,10 @@ async def _refuse_half_characters(_request: Request, exc: Exception) -> Response
     )
 
 
+async def _refuse_unknown_law(_request: Request, exc: Exception) -> Response:
+    return JSONResponse({"detail": str(exc)}, status_code=422)
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="lexgraph-lah",
@@ -165,6 +170,7 @@ def create_app() -> FastAPI:
     )
     app.add_exception_handler(RequestValidationError, _refuse_invalid_request)
     app.add_exception_handler(PydanticSerializationError, _refuse_half_characters)
+    app.add_exception_handler(UnknownLawError, _refuse_unknown_law)
     app.add_middleware(PIIScrubberMiddleware)
     app.add_middleware(EnterpriseSecurityMiddleware)
     app.add_middleware(RequestSizeMiddleware)

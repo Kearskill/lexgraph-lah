@@ -31,7 +31,7 @@ from lexgraph_lah.core.text_files import UNREADABLE_SUFFIXES
 from lexgraph_lah.graph.deontic_solver import (
     ALL_SUPPORTED_REGIMES,
     DeonticEnvelopeResolver,
-    normalize_regimes,
+    named_regimes,
 )
 from lexgraph_lah.graph.temporal_store import (
     TemporalGraphStore,
@@ -220,7 +220,7 @@ def _make_rule_id(sids: list[str], fallback: str) -> str:
 def parse_regimes(raw: str | None) -> list[str] | None:
     """The laws named on the command line, or None to choose them from the contracts."""
     named = [code.strip() for code in (raw or "").split(",") if code.strip()]
-    return normalize_regimes(named) if named else None
+    return named_regimes(named) if named else None
 
 
 def _dr_conflict_to_finding(

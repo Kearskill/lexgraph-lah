@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from lexgraph_lah.exposure.models import QuantitativeExposureReport
+from lexgraph_lah.graph.deontic_solver import UnknownLawError, named_regimes
 from lexgraph_lah.ingestion.clause_split import split_clauses
 from lexgraph_lah.lsp.protocol import char_span_to_lsp_range
 from lexgraph_lah.schemas.domain import TerritorialScope
@@ -19,6 +20,14 @@ def parse_lsp_scope(raw: Any) -> TerritorialScope:
         if val in {sc.value.lower(), sc.name.lower()}:
             return sc
     return TerritorialScope.ALL_MALAYSIA
+
+
+def parse_lsp_laws(raw: list[Any]) -> list[str] | None:
+    """The laws set in the editor, or None (all that fit) when one of them is unknown."""
+    try:
+        return named_regimes([str(name) for name in raw])
+    except UnknownLawError:
+        return None
 
 
 def build_code_lenses(

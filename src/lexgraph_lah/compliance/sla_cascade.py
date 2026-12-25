@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.core.clock import today
-from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
+from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, named_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.ingestion.clause_facts import read_clause, read_incident_notice
 from lexgraph_lah.ingestion.clause_patterns import TELLS_REGULATOR_ONLY_RE
@@ -226,7 +226,7 @@ def verify_sla_cascade(
     gs = store or get_default_temporal_store()
     eff_d = as_of_date or today()
     eff_r = (
-        normalize_regimes(regimes)
+        named_regimes(regimes)
         if regimes
         else list(PARTY_ROLE_DEFAULT_REGIMES[party_role])
     )
@@ -369,7 +369,7 @@ def compile_incident_playbook(
     disc_u, disc_m = _parse_discovery_timestamp(req.discovery_timestamp)
     eff_d = req.as_of_date or disc_m.date()
     eff_r = (
-        normalize_regimes(req.triggered_regimes)
+        named_regimes(req.triggered_regimes)
         if req.triggered_regimes
         else list(PARTY_ROLE_DEFAULT_REGIMES[req.party_role])
     )

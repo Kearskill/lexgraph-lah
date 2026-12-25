@@ -14,7 +14,7 @@ from lexgraph_lah.compliance.sectors import laws_to_check
 from lexgraph_lah.core.clock import today
 from lexgraph_lah.exposure.models import QuantitativeExposureReport
 from lexgraph_lah.lsp.actions import build_code_actions, build_hover_response
-from lexgraph_lah.lsp.codelens import build_code_lenses, parse_lsp_scope
+from lexgraph_lah.lsp.codelens import build_code_lenses, parse_lsp_laws, parse_lsp_scope
 from lexgraph_lah.lsp.definition import resolve_definition
 from lexgraph_lah.lsp.diagnostics import analyze_document
 from lexgraph_lah.lsp.protocol import (
@@ -56,7 +56,7 @@ class ContractLSPServer:
         if opts.get("territory"):
             self.territory = parse_lsp_scope(opts["territory"])
         if isinstance(opts.get("regimes"), list) and opts["regimes"]:
-            self.regimes = [str(r) for r in opts["regimes"]]
+            self.regimes = parse_lsp_laws(opts["regimes"])
         if opts.get("tcvMyr") is not None:
             with suppress(InvalidOperation, ValueError):
                 self.tcv_myr = max(Decimal("0.00"), Decimal(str(opts["tcvMyr"])))

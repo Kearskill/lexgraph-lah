@@ -21,7 +21,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ValidationError
 
 from lexgraph_lah.core.text_files import decode_text_file
-from lexgraph_lah.graph.deontic_solver import normalize_regimes
+from lexgraph_lah.graph.deontic_solver import named_regimes
 from lexgraph_lah.schemas import domain as _d
 from lexgraph_lah.security.auth import get_request_tenant_id
 
@@ -88,10 +88,10 @@ def parse_regimes_field(
     if t.startswith("["):
         try:
             if isinstance(loaded := json.loads(t), list):
-                return normalize_regimes([str(x) for x in loaded])
+                return named_regimes([str(x) for x in loaded])
         except json.JSONDecodeError:
             pass
-    return normalize_regimes([p.strip() for p in t.split(",") if p.strip()])
+    return named_regimes(t.split(","))
 
 
 def normalize_lang_literal(raw: str) -> Literal["bm", "ms", "en", "bilingual"]:

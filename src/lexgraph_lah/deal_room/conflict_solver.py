@@ -20,7 +20,7 @@ from lexgraph_lah.deal_room.precedence_dag import (
     build_precedence_dag,
     is_statutory_remediation_addendum,
 )
-from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
+from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, named_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.ingestion.business_facts import bills_by_consolidated_invoice
 from lexgraph_lah.ingestion.text_canonicalizer import (
@@ -262,7 +262,7 @@ def verify_deal_room_coherence(
             req, tenant_id=tenant_id, session_id=session_id, pii_store=pii_store
         )
         eff_regimes = (
-            normalize_regimes(req.regimes)
+            named_regimes(req.regimes)
             if req.regimes
             else applicable_regimes(
                 "\n".join(d.scrubbed_text for d in analyzed), _DEFAULT_REGIMES
