@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import operator
 import re
+from collections.abc import Callable
 from datetime import date
 from typing import TYPE_CHECKING, Literal
 
+from lexgraph_lah.compliance.clause_edits import addition, edits_where
 from lexgraph_lah.core import rules as _rl
-from lexgraph_lah.ingestion.text_canonicalizer import canonicalize_legal_text
+from lexgraph_lah.ingestion.contract_ast import extract_clause_metrics
+from lexgraph_lah.ingestion.text_canonicalizer import (
+    canonicalize_legal_text,
+    in_language_of,
+)
 from lexgraph_lah.schemas import domain as _d
 
 if TYPE_CHECKING:
@@ -28,6 +34,7 @@ _SEV = {
     "H": _d.RiskSeverity.HIGH,
     "M": _d.RiskSeverity.MEDIUM,
 }
+_Flags = dict[str, float | str | bool]
 _OPS = {"<=": operator.le, ">=": operator.ge, "<": operator.lt, ">": operator.gt}
 _CMP_RE = re.compile(r"^([a-z0-9_]+)(<=|>=|<|>)(-?\d+(?:\.\d+)?)$")
 
@@ -94,7 +101,7 @@ _RULES = [
 _MACC_MISSING = _rl.parse_dsl_rows(_MACC_DSL, 6)
 
 
-def _eval_tok(m: dict[str, float | str | bool], t: str) -> bool:
+def _eval_tok(m: _Flags, t: str) -> bool:
     if t.startswith("!"):
         return m.get(t[1:]) is False
     if t.startswith("="):
@@ -109,7 +116,7 @@ def _eval_tok(m: dict[str, float | str | bool], t: str) -> bool:
     return bool(m.get(t))
 
 
-def _eval_expr(m: dict[str, float | str | bool], expr: str) -> bool:
+def _eval_expr(m: _Flags, expr: str) -> bool:
     return any(all(_eval_tok(m, t) for t in br.split("&")) for br in expr.split(";"))
 
 
@@ -152,12 +159,20 @@ def evaluate_fiscal_aige_clauses(
         red: str,
         mod: _Mod = "OBLIGATION",
         *,
+        causes: Callable[[_Flags], bool] | None = None,
         is_pending: bool = False,
         pending_ids: set[str] | None = None,
         is_vol: bool = False,
     ) -> None:
         if rid in fired:
             return
+        # Wording for something that is missing goes below the clause.
+        red = in_language_of(cn.text, red)
+        edits = (
+            edits_where(cn.text, lambda s: causes(extract_clause_metrics(s)), red, cat)
+            if causes
+            else [addition(cn.text, red, cat)]
+        )
         v_ids = (
             ([c for c in cands if c in pending_ids or c in active_ids] or list(cands))
             if is_pending and pending_ids is not None
@@ -171,6 +186,7 @@ def evaluate_fiscal_aige_clauses(
                 severity=sev,
                 rationale=rat,
                 recommended_redline=red,
+                edits=edits,
                 violated_statute_ids=v_ids,
                 source_span_ids=_rl.span_ids_for(store, v_ids),
                 deontic_modality=mod,
@@ -205,6 +221,7 @@ def evaluate_fiscal_aige_clauses(
                     ["ACT-378-EMP-EXEMPT-V2"],
                     "Clause states the superseded pre-2026 RM 300/month employment stamp duty exemption threshold. Effective 2026-01-01 under Stamp Act 1949 [Act 378] First Schedule Item 4, employment contracts up to RM 3,000/month are exempt.",
                     "Employment contracts with monthly salary not exceeding RM 3,000 shall be exempt from stamp duty pursuant to Stamp Act 1949 [Act 378] effective 1 January 2026.",
+                    causes=lambda m: "stamp_duty_exempt_claimed_myr" in m,
                 )
             if m.get("stamp_duty_excluded") is True:
                 _add(
@@ -215,6 +232,7 @@ def evaluate_fiscal_aige_clauses(
                     s52,
                     "Disclaiming or omitting stamping renders the instrument inadmissible in evidence under Stamp Act 1949 [Act 378] s. 52 and exposes parties to SDSAS penalties.",
                     "Each chargeable instrument shall be duly stamped under Stamp Act 1949 [Act 378] (with SDSAS return and payment completed within 30 days of execution) so it remains admissible in evidence under Section 52.",
+                    causes=lambda m: m.get("stamp_duty_excluded") is True,
                 )
         if ordered and not any(
             bool(c.extracted_metrics.get("stamp_duty_mentioned")) for c in ordered
@@ -255,6 +273,7 @@ def evaluate_fiscal_aige_clauses(
                     f"Billing clause/schedule specifies a single transaction of RM {tx:,.2f} under consolidated e-invoicing. Effective 2026-01-01, Income Tax Act 1967 [Act 53] s. 82C prohibits consolidated e-invoices for single transactions > RM 10,000 (s. 120(1)(d) penalties: RM 200-RM 20,000 fine / 6 months imprisonment).",
                     "Supplier shall issue an individual LHDN MyInvois validated e-Invoice with UIN for every single transaction exceeding RM 10,000 (no consolidated e-invoicing), with full TIN/SST/UBL validation cooperation under Act 53 s. 82C.",
                     "PROHIBITION",
+                    causes=lambda m: bool(m.get("myinvois_consolidated_billing")),
                 )
             cre = m.get("myinvois_claimed_exemption_myr")
             if (
@@ -270,6 +289,7 @@ def evaluate_fiscal_aige_clauses(
                     ["ACT-53-MYINVOIS-EXEMPT-V1"],
                     f"Prior to 2026-08-30, MyInvois micro-enterprise exemption applies only below RM 500,000 (claimed revenue RM {cre:,.2f} is NOT yet exempt on {as_of_date.isoformat()}).",
                     "Entity shall issue LHDN MyInvois validated e-invoices until the RM 3,000,000 revised exemption threshold takes effect on 30 August 2026.",
+                    causes=lambda m: "myinvois_claimed_exemption_myr" in m,
                 )
 
     for reg, min_d, pend_d, rid, expr, cat, bsev, psev, cands, mod, rat, red in _RULES:
@@ -290,6 +310,7 @@ def evaluate_fiscal_aige_clauses(
                     else rat_f,
                     red,
                     "PRE_COMMENCEMENT_ADVISORY" if pend else mod,
+                    causes=lambda m, expr=expr: _eval_expr(m, expr),  # type: ignore[misc]
                     is_pending=pend,
                     pending_ids=_pending_ids_for(reg, envelope) if pend else None,
                     is_vol=mod == "VOLUNTARY_GUIDELINE",
@@ -315,6 +336,7 @@ def evaluate_fiscal_aige_clauses(
                     "Coordinating tender bids, cover bidding, or price collusion constitutes deemed bid-rigging under Competition Act 2010 [Act 712] s. 4(2), cross-linked with Government Procurement Act 2026 [Act 882].",
                     "All tender and procurement bids shall be formulated strictly independently without bid coordination, cover bidding, or price exchange (Act 712 s. 4(2)).",
                     "PROHIBITION",
+                    causes=lambda m: bool(m.get("competition_bid_rigging_clause")),
                 )
     if "ACT_694" in regimes and as_of_date >= date(2020, 6, 1) and ordered:
         anchor = next(

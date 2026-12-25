@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 from lexgraph_lah.ingestion.clause_facts import mentions_personal_data
+from lexgraph_lah.ingestion.clause_split import clause_name
 from lexgraph_lah.ingestion.text_canonicalizer import is_malay
 from lexgraph_lah.schemas import domain as _d
 from lexgraph_lah.schemas.citation import provision_label, short_citation
@@ -384,6 +385,8 @@ def clause_issues(
 
     if trap:
         by, phrase = trap.overriding_clause_id, trap.trigger_phrase
+        name = clause_name(by, trap.overriding_quote)
+        name_bm = clause_name(by, trap.overriding_quote, malay=True)
         issues.append(
             ClauseIssue(
                 "shadow_override",
@@ -397,8 +400,8 @@ def clause_issues(
                     f"Klausa lain ({by}) membatalkan perlindungan yang diberikan oleh klausa ini.",
                 ),
                 (
-                    f"This clause prevails over {by} notwithstanding any limitation or cap.",
-                    f"Klausa ini mengatasi {by} walau apa pun had atau sekatan di dalamnya.",
+                    f"This clause prevails over {name} notwithstanding any limitation or cap.",
+                    f"Klausa ini mengatasi {name_bm} walau apa pun had atau sekatan di dalamnya.",
                 ),
             )
         )

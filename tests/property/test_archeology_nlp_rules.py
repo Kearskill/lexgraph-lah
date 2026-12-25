@@ -38,8 +38,8 @@ from lexgraph_lah.hitl.precedent_playbook import (
     validate_against_statutory_floor,
 )
 from lexgraph_lah.ingestion.contract_ast import (
-    _extract_clause_metrics,
     build_contract_ast,
+    extract_clause_metrics,
     extract_numeric_sla_from_text,
 )
 from lexgraph_lah.ingestion.text_canonicalizer import (
@@ -110,11 +110,11 @@ def test_hist24_sla_word_numbers_and_parenthetical_invariance(
     assert d_val is None
 
     # Stamp duty payment days & MyInvois cancellation hours handle word numbers without ValueError
-    sd_m = _extract_clause_metrics(
+    sd_m = extract_clause_metrics(
         f"Stamp duty must be paid within {word} days of execution."
     )
     assert sd_m["stamp_duty_payment_days"] == expected
-    my_m = _extract_clause_metrics(
+    my_m = extract_clause_metrics(
         f"MyInvois e-invoice cancellation allowed within {word} {unit}."
     )
     assert my_m["myinvois_cancellation_hours"] == expected
@@ -165,12 +165,12 @@ def test_hist25_sla_precedence_lattice_and_non_breach_immunity(
 def test_hist26_incident_vs_commercial_notice_discrimination(
     days: int, comm_kind: str, incident_hdr: str
 ) -> None:
-    comm_m = _extract_clause_metrics(
+    comm_m = extract_clause_metrics(
         f"Either party may give {days} days {comm_kind} notice."
     )
     assert "incident_notice_max_hours" not in comm_m
 
-    inc_m = _extract_clause_metrics(f"{incident_hdr}: notify within {days} days.")
+    inc_m = extract_clause_metrics(f"{incident_hdr}: notify within {days} days.")
     assert inc_m.get("incident_notice_max_hours") == float(days * 24)
 
 
@@ -278,12 +278,12 @@ def test_hist29_consolidated_einvoice_prohibition_soundness(
             )
             is False
         )
-        m = _extract_clause_metrics(txt)
+        m = extract_clause_metrics(txt)
         assert not m.get("myinvois_consolidated_billing")
     else:
         txt = f"Clause 3 MyInvois Billing (RM {amt:,}): {prohib}. Supplier shall issue consolidated monthly e-invoice."
         assert is_consolidated_einvoice_prohibited(txt) is False
-        m = _extract_clause_metrics(txt)
+        m = extract_clause_metrics(txt)
         assert m.get("myinvois_consolidated_billing") is True
 
 
@@ -309,11 +309,11 @@ def test_hist30_act_a1800_mycc_whistleblower_safe_harbor(
 ) -> None:
     if safe_prefix is None:
         clause = f"Vendor strictly prohibits and restricts {target}."
-        m = _extract_clause_metrics(clause)
+        m = extract_clause_metrics(clause)
         assert m.get("competition_mycc_gag_or_whistleblower_ban") is True
     else:
         clause = f"{safe_prefix} {target}."
-        m = _extract_clause_metrics(clause)
+        m = extract_clause_metrics(clause)
         assert not m.get("competition_mycc_gag_or_whistleblower_ban")
 
 

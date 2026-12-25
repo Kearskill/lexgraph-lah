@@ -26,6 +26,9 @@ _CODE_RE = re.compile(
 )
 
 
+# "[PDPA-2010-SEC-9-V2]": where our own number for a provision stands in a sentence.
+_OWN_NUMBERS_RE = re.compile(r"\s\[[A-Z0-9]+(?:-[A-Z0-9]+)+(?:, [A-Z0-9-]+)*\]")
+
 # How a document that is not an Act is called in Malay.
 _MALAY_NAMES = (
     ("Commissioner's Circular No. ", "Pekeliling Pesuruhjaya Bil. "),
@@ -44,6 +47,11 @@ def _malay_number(act_number: str) -> str:
     for english, malay in _MALAY_NAMES:
         act_number = act_number.replace(english, malay)
     return re.sub(r"\bAct (?=A?\d)", "Akta ", act_number)
+
+
+def without_own_numbers(text: str) -> str:
+    """The text without our own numbers for provisions, which mean nothing outside the program."""
+    return _OWN_NUMBERS_RE.sub("", text)
 
 
 def provision_label(section_code: str, *, malay: bool = False) -> str:

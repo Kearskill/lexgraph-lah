@@ -14,15 +14,19 @@ from typing import Any, Literal
 from lexgraph_lah.cli.junit import build_junit_xml
 from lexgraph_lah.cli.sarif import (
     CLIAuditFinding,
+    TextReplacement,
     build_sarif_210_log,
     filter_baseline_findings,
     load_baseline_fingerprints,
 )
 from lexgraph_lah.compliance.clause_checks import clause_issues
+from lexgraph_lah.compliance.clause_edits import edits_for
 from lexgraph_lah.compliance.deal_room_verifier import verify_deal_room_coherence
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.compliance.sectors import applicable_regimes
+from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.core.clock import today
+from lexgraph_lah.core.ooxml_edit import find_copy
 from lexgraph_lah.graph.deontic_solver import (
     ALL_SUPPORTED_REGIMES,
     DeonticEnvelopeResolver,
@@ -171,6 +175,31 @@ def _estimate_start_line(text: str, quote: str) -> int:
     )
 
 
+def _replacements(
+    file_text: str,
+    quote: str,
+    edits: list[_d.ClauseEdit] | None,
+    values: Mapping[str, str],
+) -> list[TextReplacement]:
+    """The changes to a quoted clause as places in the text file that it comes from."""
+    if not edits or not (spot := find_copy(quote, file_text, values)):
+        return []
+    out: list[TextReplacement] = []
+    for edit in edits:
+        places = [spot[0] + at for at in spot[2].span(edit.start, edit.end)]
+        (l1, c1), (l2, c2) = (
+            (file_text.count("\n", 0, at) + 1, at - file_text.rfind("\n", 0, at))
+            for at in places
+        )
+        words = _ox.rehydrate_with_count(edit.new_text, dict(values))[0]
+        out.append(
+            TextReplacement(
+                start_line=l1, start_column=c1, end_line=l2, end_column=c2, text=words
+            )
+        )
+    return out
+
+
 def _make_rule_id(sids: list[str], fallback: str) -> str:
     if sids:
         return f"LEX-{sids[0].upper().replace(' ', '-')}"
@@ -245,6 +274,8 @@ def _scan_single_file(
     if tl := [" | ".join(r) for t in tbls for r in t.rows if r]:
         vis = f"{vis}\n" + "\n".join(tl)
     scr = scrub_malaysian_pii(vis)
+    is_text = file_path.suffix.lower() == ".txt"
+    file_text = raw_b.decode("utf-8-sig", errors="replace") if is_text else ""
     ast_g, _ = build_contract_ast(
         document_id=doc_id,
         raw_text=scr.masked_text or "[EMPTY_DOCUMENT]",
@@ -268,6 +299,9 @@ def _scan_single_file(
             statutory_node_ids=list(fc.violated_statute_ids),
             message=fc.rationale,
             recommended_redline=fc.recommended_redline,
+            replacements=_replacements(
+                file_text, fc.exact_quote, fc.edits, scr.placeholders
+            ),
         )
         for fc in evaluate_fiscal_aige_clauses(
             ast_graph=ast_g,
@@ -293,6 +327,9 @@ def _scan_single_file(
             statutory_node_ids=issue.node_ids,
             message=f"{cn.clause_id}: {issue.texts[0]}",
             recommended_redline=issue.redline_for(cn.text),
+            replacements=_replacements(
+                file_text, cn.text, edits_for([issue], cn.text), scr.placeholders
+            ),
             persona_summary=f"[Plain Language] {issue.texts[1]}",
         )
         for cn in ast_g.clauses

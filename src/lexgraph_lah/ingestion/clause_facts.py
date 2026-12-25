@@ -352,6 +352,26 @@ def mentions_dpo(text: str) -> bool:
     return bool(_p.DPO.words.search(canonicalize_legal_text(text)))
 
 
+@functools.lru_cache(maxsize=4096)
+def protections(text: str) -> Mapping[str, str]:
+    """The duties in a text that protect data, each with the sentence that sets it."""
+    found: dict[str, str] = {}
+    if notice := read_clause(text).get("incident_notice_max_hours"):
+        found["incident_notice"] = notice.quote
+    if promise := security_commitment(text):
+        found["data_security"] = promise
+    for sentence in _sentences(canonicalize_legal_text(text)):
+        low = plain_words(sentence)
+        if (
+            _p.REGULATOR_RE.search(low)
+            and _p.AUDIT.words.search(low)
+            and _p.GRANTS_RE.search(low)
+            and not Statement(low, []).refuses_regulator_audit()
+        ):
+            found.setdefault("regulator_audit", sentence)
+    return MappingProxyType(found)
+
+
 def security_commitment(text: str) -> str:
     """The sentence that commits someone to protecting personal data, if there is one."""
     for sentence in _sentences(canonicalize_legal_text(text)):
@@ -375,6 +395,7 @@ __all__ = [
     "mentions_dpo",
     "mentions_personal_data",
     "overrides_and_weakens",
+    "protections",
     "read_clause",
     "read_incident_notice",
     "security_commitment",

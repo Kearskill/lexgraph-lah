@@ -342,9 +342,16 @@ def test_ooxml_track_changes_docx_compiler_and_reversible_rehydration():
     assert len(inspected["comments"]) == 1
     assert inspected["deletions"][0]["author"] == "lexgraph-lah"
     assert inspected["insertions"][0]["author"] == "lexgraph-lah"
-    assert "900101-14-5678" in inspected["deletions"][0]["text"]
-    assert "900101-14-5678" in inspected["insertions"][0]["text"]
+    # Only the words that differ are marked; the rest of the contract stays as it is.
+    assert inspected["deletions"][0]["text"] == "bear zero statutory liability"
+    assert inspected["insertions"][0]["text"] == "comply fully with Act 709 Section 9"
     assert "PDPA-2010-SEC-9-V2" in inspected["comments"][0]["text"]
+    ((_, text),) = extract_text_from_docx_bytes(docx_bytes)
+    assert text == (
+        "SEC-8.1 Liability: Customer 900101-14-5678 Data Processor shall comply fully "
+        "with Act 709 Section 9. SEC-8.2 Notice: Breach notification shall be provided "
+        "within 10 days."
+    )
 
     # Also verify docx & pdf text extractors round-trip cleanly
     src_docx = _make_simple_docx_bytes(["SEC-5.1 Vendor shall notify within 10 days."])

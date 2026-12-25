@@ -7,6 +7,7 @@ import re
 
 from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.ingestion.text_canonicalizer import (
+    NUMBER_AGAIN,
     SLA_WORD_NUM_REGEX_ALT,
     canonicalize_legal_text,
     parse_word_or_numeric_token,
@@ -31,9 +32,7 @@ follow_up|^(?:of|after|from|following|selepas|dari(?:pada)?)\s+(?:\w+\s+){0,3}?(
     )
 )
 DEFER_FLOOR_RE = _RX["defer_fl"]
-_SLA_NUM_PAT = (
-    rf"\b(?P<num>\d+(?:\.\d+)?|{SLA_WORD_NUM_REGEX_ALT})(?:\s*\(\s*\d+(?:\.\d+)?\s*\))?"
-)
+_SLA_NUM_PAT = rf"\b(?P<num>\d+(?:\.\d+)?|{SLA_WORD_NUM_REGEX_ALT}){NUMBER_AGAIN}"
 HOURS_RE = re.compile(
     rf"{_SLA_NUM_PAT}(?:\s*-\s*|\s+)(?:hour|hours|hr|hrs|jam)\b", re.IGNORECASE
 )
@@ -63,6 +62,15 @@ _REPORT_KWS = (
     "laporan bertulis",
     "maklumat tambahan",
 )
+# "Full incident report", "laporan insiden penuh".
+_REPORT_RE = re.compile(
+    r"\b(?:full|comprehensive|complete|detailed|written|final)\s+(?:\w+\s+){1,2}reports?\b"
+    r"|\blaporan\s+(?:\w+\s+){1,2}(?:penuh|lengkap|terperinci|bertulis|akhir)\b"
+)
+
+
+def _is_about_report(low: str) -> bool:
+    return _rl.has_any(low, _REPORT_KWS) or bool(_REPORT_RE.search(low))
 
 
 def _local_sla_window(low: str, start: int, end: int) -> tuple[str, str]:
@@ -147,7 +155,7 @@ def extract_numeric_sla_from_text(text: str) -> tuple[float | None, float | None
         lw = f"{pre} {post}"
         is_f, is_a, _ = _classify_sla_match(low, dm, vd * 24.0)
         # A period that runs from the first notice is for what follows it.
-        if _rl.has_any(lw, _REPORT_KWS) or _RX["follow_up"].search(post):
+        if _is_about_report(lw) or _RX["follow_up"].search(post):
             (fl_r if is_f else asp_r if is_a else op_r).append(vd)
         elif not _RX["non_br_d"].search(lw):
             if is_f:

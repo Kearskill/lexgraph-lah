@@ -14,6 +14,16 @@ from pydantic import BaseModel, Field
 from lexgraph_lah.schemas.domain import RiskSeverity, TerritorialScope
 
 
+class TextReplacement(BaseModel):
+    """Other words for a stretch of a text file. Lines and columns count from 1."""
+
+    start_line: int
+    start_column: int
+    end_line: int
+    end_column: int  # the column after the last character
+    text: str
+
+
 class CLIAuditFinding(BaseModel):
     """Unified zero-token finding emitted across audit, deal-room, SARIF, and JUnit."""
 
@@ -29,6 +39,7 @@ class CLIAuditFinding(BaseModel):
     statutory_node_ids: list[str] = Field(default_factory=list)
     message: str
     recommended_redline: str = ""
+    replacements: list[TextReplacement] = Field(default_factory=list)
     persona_summary: str | None = None
 
 
@@ -153,20 +164,26 @@ def build_sarif_210_log(
                 "recommended_redline": f.recommended_redline,
             },
         }
-        if f.recommended_redline:
+        if f.replacements:
             res["fixes"] = [
                 {
                     "description": {
-                        "text": f"Apply Malaysian statutory safe-harbor redline for {f.clause_id}: {f.recommended_redline[:240]}"
+                        "text": f"Suggested wording for {f.clause_id}: {f.recommended_redline[:240]}"
                     },
                     "artifactChanges": [
                         {
                             "artifactLocation": dict(art_loc),
                             "replacements": [
                                 {
-                                    "deletedRegion": {"startLine": line_no},
-                                    "insertedContent": {"text": f.recommended_redline},
+                                    "deletedRegion": {
+                                        "startLine": r.start_line,
+                                        "startColumn": r.start_column,
+                                        "endLine": r.end_line,
+                                        "endColumn": r.end_column,
+                                    },
+                                    "insertedContent": {"text": r.text},
                                 }
+                                for r in f.replacements
                             ],
                         }
                     ],
@@ -200,6 +217,7 @@ def build_sarif_210_log(
                         },
                     }
                 ],
+                "columnKind": "unicodeCodePoints",
                 "results": results,
             }
         ],

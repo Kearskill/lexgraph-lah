@@ -22,7 +22,7 @@ from lexgraph_lah.graph.temporal_store import (
 )
 from lexgraph_lah.hitl.review_store import HITLReviewLedger, default_hitl_review_ledger
 from lexgraph_lah.ingestion.clause_facts import read_clause, read_incident_notice
-from lexgraph_lah.ingestion.contract_ast import _extract_clause_metrics
+from lexgraph_lah.ingestion.contract_ast import extract_clause_metrics
 from lexgraph_lah.schemas import domain as _d
 from lexgraph_lah.security.attestation_ledger import (
     AttestationLedger,
@@ -190,7 +190,7 @@ def infer_clause_archetype(
     metrics = (
         metric_hints
         if metric_hints is not None
-        else _extract_clause_metrics(clause_text)
+        else extract_clause_metrics(clause_text)
     )
     sblob = " ".join(statute_ids or []).upper()
     for arch, s_pats, m_keys, kws in _ARCHETYPE_RULES:
@@ -218,7 +218,7 @@ def compute_clause_ast_fingerprint(
     territorial_scope: str = _d.TerritorialScope.ALL_MALAYSIA.value,
 ) -> str:
     """Compute stable Clause-AST structural fingerprint."""
-    metrics = _extract_clause_metrics(clause_text or "")
+    metrics = extract_clause_metrics(clause_text or "")
     arch = clause_archetype or infer_clause_archetype(clause_text, metric_hints=metrics)
     collapsed = re.sub(
         r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", (clause_text or "").lower())
@@ -349,7 +349,7 @@ def validate_against_statutory_floor(
         return True, None
     low, metrics, bounds = (
         text.lower(),
-        _extract_clause_metrics(text),
+        extract_clause_metrics(text),
         envelope.resolved_bounds,
     )
     if found := _data_protection_violation(

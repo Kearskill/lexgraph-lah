@@ -29,7 +29,10 @@ from lexgraph_lah.hitl.precedent_playbook import (
     default_precedent_playbook_store,
 )
 from lexgraph_lah.hitl.review_store import HITLReviewLedger, default_hitl_review_ledger
-from lexgraph_lah.ingestion.contract_ast import build_contract_ast
+from lexgraph_lah.ingestion.contract_ast import (
+    build_contract_ast,
+    extract_docx_structured,
+)
 from lexgraph_lah.ingestion.ooxml_redliner import inspect_ooxml_docx
 from lexgraph_lah.main import app
 from lexgraph_lah.middleware.pii_scrubber import (
@@ -217,10 +220,11 @@ def test_counter_docx_compiler_in_place_ooxml_pii_playbook_and_zip_safety():
         and "72h" in i["text"]
         for i in inspected["insertions"]
     )
-    assert any(
-        "900101-14-5678" in d["text"] and "IG12345678900" in d["text"]
-        for d in inspected["deletions"]
-    )
+    # Our change touches only the period; the other words of the clause stay as they were.
+    ours = [d for d in inspected["deletions"] if d["author"] == "LexGraph Counsel"]
+    assert not any("900101-14-5678" in d["text"] for d in ours)
+    paragraphs, _ = extract_docx_structured(out_bytes)
+    assert any("900101-14-5678" in p and "IG12345678900" in p for _, p in paragraphs)
     assert any(
         c["author"] == "LexGraph Counsel" and "Act 709" in c["text"]
         for c in inspected["comments"]

@@ -52,10 +52,15 @@ def test_cli_audit_sarif_fixes_logical_locations_baseline_and_junit(
     assert len(run0["results"]) >= 2
     first_res = run0["results"][0]
     assert first_res["locations"][0]["logicalLocations"][0]["kind"] == "clause"
-    assert first_res["fixes"][0]["artifactChanges"][0]["replacements"][0][
-        "insertedContent"
-    ]["text"]
     assert "clauseRuleFingerprint/v1" in first_res["partialFingerprints"]
+    # A fix changes the words that are a problem, not the whole line.
+    late = next(r for r in run0["results"] if "SEC-8.2" in r["message"]["text"])
+    (change,) = late["fixes"][0]["artifactChanges"][0]["replacements"]
+    line = contract_v1.read_text(encoding="utf-8").split("\n")[1]
+    region = change["deletedRegion"]
+    assert (region["startLine"], region["endLine"]) == (2, 2)
+    assert line[region["startColumn"] - 1 : region["endColumn"] - 1] == "10 days"
+    assert change["insertedContent"]["text"] == "24 hours"
 
     # Re-running with --baseline-sarif suppresses existing baseline findings -> exit 0!
     code_base, sarif_suppressed_str = run_cli_audit(

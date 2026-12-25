@@ -22,6 +22,11 @@ _NUMBER_RE = re.compile(
     r"(?:SEC-|Clause\s+|Section\s+|Klausa\s+|Seksyen\s+)(\d+(?:\.\d+)*)|^(\d+(?:\.\d+)+)",
     re.IGNORECASE,
 )
+_NAME_RE = re.compile(
+    r"\s*(Clause|Section|Klausa|Seksyen|Schedule|Jadual|Appendix|Lampiran|Annex|Annexure|Exhibit)"
+    r"\s+([A-Z]\b|\d+[A-Z]?(?:\.\d+[A-Z]?)*)",
+    re.IGNORECASE,
+)
 _MIN_PREAMBLE_CHARS = 10
 
 
@@ -65,4 +70,14 @@ def split_clauses(text: str) -> list[ClauseSpan]:
     return spans
 
 
-__all__ = ["ClauseSpan", "split_clauses"]
+def clause_name(clause_id: str, text: str = "", *, malay: bool = False) -> str:
+    """What the contract itself calls a clause ("Section 5.1", "Jadual 2"), for use in its wording."""
+    if m := _NAME_RE.match(text):
+        return f"{m[1].capitalize()} {m[2].upper()}"
+    if clause_id.startswith("SEC-"):
+        number = clause_id.removeprefix("SEC-").partition("-")[0]
+        return f"{'Klausa' if malay else 'Clause'} {number}"
+    return clause_id
+
+
+__all__ = ["ClauseSpan", "clause_name", "split_clauses"]

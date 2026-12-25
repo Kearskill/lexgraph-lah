@@ -68,24 +68,21 @@ def build_code_actions(
     range_obj: dict[str, Any],
     diagnostics: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Offers the edit that each finding in the range comes with, as a Quick-Fix."""
+    """Offers the edits that each finding in the range comes with, as a Quick-Fix."""
     actions: list[dict[str, Any]] = []
     for diag in diagnostics:
         fix = diag.get("data", {}).get("fix")
         if not fix or not _ranges_overlap(range_obj, diag["range"]):
             continue
-        what = (
-            f'change to "{fix["newText"]}"'
-            if len(fix["newText"]) <= _SHORT_FIX_CHARS
-            else "use compliant wording"
-        )
+        short = len(fix) == 1 and len(fix[0]["newText"]) <= _SHORT_FIX_CHARS
+        what = f'change to "{fix[0]["newText"]}"' if short else "use compliant wording"
         actions.append(
             {
                 "title": f"LexGraph: {what} ({diag['code']})",
                 "kind": "quickfix",
                 "diagnostics": [diag],
                 "isPreferred": True,
-                "edit": {"changes": {uri: [fix]}},
+                "edit": {"changes": {uri: fix}},
             }
         )
     return actions

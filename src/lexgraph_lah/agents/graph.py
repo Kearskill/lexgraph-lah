@@ -17,6 +17,13 @@ from lexgraph_lah.compliance.clause_checks import (
     notice_target,
     phrase_to_review,
 )
+from lexgraph_lah.compliance.clause_edits import (
+    addition,
+    edits_for,
+    edits_where,
+    in_other_words,
+    share,
+)
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
@@ -32,12 +39,16 @@ from lexgraph_lah.graph.temporal_store import (
 )
 from lexgraph_lah.hitl.precedent_playbook import default_precedent_playbook_store
 from lexgraph_lah.ingestion.clause_facts import read_clause
+from lexgraph_lah.ingestion.clause_split import clause_name
 from lexgraph_lah.ingestion.contract_ast import (
     build_contract_ast,
     extract_numeric_sla_from_text,
+    narrowed_term,
 )
+from lexgraph_lah.ingestion.text_canonicalizer import in_language_of, is_malay
 from lexgraph_lah.middleware.pii_scrubber import ReversiblePIIVault
 from lexgraph_lah.schemas import domain as _d
+from lexgraph_lah.schemas.citation import short_citation
 from lexgraph_lah.schemas.state import AgentState
 from lexgraph_lah.security.doc_firewall import scan_document_security
 from lexgraph_lah.telemetry.cost_tracker import (
@@ -188,8 +199,8 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
     ph, pd, dom = notice.hours, notice.report_days, notice.node_id
     eff_d = date.fromisoformat(r) if (r := state.get("reference_date")) else today()
     clauses, cov = list[_d.ClauseAudit](), set[str]()
-    # The problems behind each finding (clause and category), with what settles them.
-    parts: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    # Findings whose wording a tenant's own position may replace.
+    standard: list[_d.ClauseAudit] = []
     sh_tgt: dict[str, _d.ShadowOverrideTrap] = {}
     for tr in ast_g.shadow_override_traps if ast_g else ():
         sh_tgt.setdefault(tr.target_clause_id, tr)
@@ -203,6 +214,7 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
         red: str,
         viol: list[str],
         *,
+        edits: list[_d.ClauseEdit],
         ss: list[str] | None = None,
         trap: _d.ShadowOverrideTrap | None = None,
         oid: str | None = None,
@@ -210,15 +222,16 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
         ash: bool = False,
         p_h: float | None = None,
         p_d: float | None = None,
-    ) -> None:
+    ) -> _d.ClauseAudit:
         clauses.append(
-            _d.ClauseAudit(
+            finding := _d.ClauseAudit(
                 clause_id=cid,
                 category=cat,
                 exact_quote=q,
                 severity=sev,
                 rationale=rat,
                 recommended_redline=red,
+                edits=edits,
                 violated_statute_ids=viol,
                 source_span_ids=_rl.span_ids_for(
                     _DEFAULT_TEMPORAL_STORE, ss if ss is not None else viol
@@ -231,11 +244,18 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
             )
         )
         cov.add(cid)
+        return finding
 
     _fmt = lambda pe, re_, pb, rb: _format_rationale(pe, re_, pb, rb, persona, language)
     evids = [s for s in (dom, pdpa) if s in aids] or [pdpa]
-    laws = " and ".join(
-        dict.fromkeys(_DEFAULT_TEMPORAL_STORE.nodes[s].citation for s in evids)
+    laws, laws_bm = (
+        joint.join(
+            dict.fromkeys(
+                short_citation(n.act_number, n.section_code, malay=malay)
+                for n in (_DEFAULT_TEMPORAL_STORE.nodes[s] for s in evids)
+            )
+        )
+        for joint, malay in ((" and ", False), (" dan ", True))
     )
     if ast_g:
         for tr in ast_g.shadow_override_traps:
@@ -245,10 +265,18 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                 tr.target_clause_id,
                 "foreign venue" in tr.trigger_phrase.lower(),
             )
-            red = (
-                f"Notwithstanding {oid}, this Agreement and all disputes shall remain exclusively governed by the laws of Malaysia with Kuala Lumpur / AIAC venue as specified in {tid}, without displacement by foreign arbitration or forum schedules."
+            malay = is_malay(tr.overriding_quote)
+            by, over = (
+                clause_name(oid, tr.overriding_quote, malay=malay),
+                clause_name(tid, tr.target_quote, malay=malay),
+            )
+            red = in_language_of(
+                tr.overriding_quote,
+                f"Notwithstanding {by}, this Agreement and all disputes shall remain exclusively governed by the laws of Malaysia and heard in the forum specified in {over}."
+                f" | BM: Walau apa pun {by}, Perjanjian ini dan semua pertikaian hendaklah terus ditadbir secara eksklusif oleh undang-undang Malaysia dan didengar di forum yang dinyatakan dalam {over}."
                 if is_fv
-                else f"Notwithstanding anything to the contrary in {oid}, nothing in this Agreement limits, waives or excludes the obligations in {tid} or those under {laws}."
+                else f"Notwithstanding anything to the contrary in {by}, nothing in this Agreement limits, waives or excludes the obligations in {over} or those under {laws}."
+                f" | BM: Walau apa pun yang bercanggah dalam {by}, tiada apa-apa dalam Perjanjian ini mengehadkan, mengetepikan atau mengecualikan kewajipan dalam {over} atau kewajipan di bawah {laws_bm}.",
             )
             _emit(
                 oid,
@@ -265,6 +293,7 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                 ),
                 red,
                 list(evids),
+                edits=[addition(tr.overriding_quote, red, "shadow_override")],
                 oid=oid,
                 oq=tr.overriding_quote,
                 ash=True,
@@ -273,10 +302,13 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
             )
         for nt in ast_g.narrow_definition_traps:
             if nt.definition_clause_id not in cov:
+                term, quote = nt.term_name, nt.contract_definition
+                narrowed = narrowed_term(term, quote)
+                red = in_language_of(quote, narrowed[1] if narrowed else "")
                 _emit(
                     nt.definition_clause_id,
                     "Narrow Definition Trap",
-                    nt.contract_definition,
+                    quote,
                     _d.RiskSeverity.HIGH,
                     _fmt(
                         nt.statutory_conflict,
@@ -284,8 +316,14 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                         f"Takrifan sempit bagi '{nt.term_name}' mengecualikan insiden yang wajib dilapor di bawah undang-undang.",
                         f"Definisi '{nt.term_name}' terlalu sempit dan menyembunyikan insiden kebocoran data.",
                     ),
-                    f'"{nt.term_name}" includes any actual or suspected breach, loss or misuse of, or unauthorized access to, personal data, and any cyber security incident affecting the systems used to provide the services.',
+                    red,
                     list(evids),
+                    edits=edits_where(
+                        quote,
+                        lambda s, term=term: narrowed_term(term, s) is not None,  # type: ignore[misc]
+                        red,
+                        "narrow_definition",
+                    ),
                 )
         rb = env.resolved_bounds if env is not None else {}
         for cn in ast_g.clauses:
@@ -309,36 +347,47 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                 kinds = {i.category for i in issues}
                 late = "Data Breach Notification" in kinds
                 told_late = "Dual-Recipient Data Breach Notification" in kinds
-                fixes = [(i.metric, i.redline_for(cn.text)) for i in issues]
-                parts[cn.clause_id, worst.category] = fixes
-                _emit(
-                    cn.clause_id,
-                    worst.category,
-                    cn.text,
-                    worst.severity,
-                    _fmt(*(" ".join(t) for t in zip(*(i.texts for i in issues)))),
-                    " ".join(redline for _, redline in fixes),
-                    list(dict.fromkeys(n for i in issues for n in i.node_ids)),
-                    trap=trap,
-                    p_h=ph if late else min(ph, 72.0) if told_late else None,
-                    p_d=pd
-                    if late or "Incident Full Report Deadline" in kinds
-                    else None,
+                standard.append(
+                    _emit(
+                        cn.clause_id,
+                        worst.category,
+                        cn.text,
+                        worst.severity,
+                        _fmt(*(" ".join(t) for t in zip(*(i.texts for i in issues)))),
+                        " ".join(i.redline_for(cn.text) for i in issues),
+                        list(dict.fromkeys(n for i in issues for n in i.node_ids)),
+                        edits=edits_for(issues, cn.text),
+                        trap=trap,
+                        p_h=ph if late else min(ph, 72.0) if told_late else None,
+                        p_d=pd
+                        if late or "Incident Full Report Deadline" in kinds
+                        else None,
+                    )
                 )
             elif rb:
                 lc = cn.text.lower()
-                hs = next(
-                    (
-                        (cat, sev, rat, red, [rb[mk].dominating_node_id])
-                        for mk, k1, k2, cat, sev, rat, red in _EXTRA_ENV_SPECS
-                        if mk in rb
+                for mk, k1, k2, cat, sev, rat, red in _EXTRA_ENV_SPECS:
+                    if (
+                        mk in rb
                         and _rl.has_any(lc, k1)
                         and (k2 is None or _rl.has_any(lc, k2))
-                    ),
-                    None,
-                )
-                if hs:
-                    _emit(cn.clause_id, hs[0], cn.text, hs[1], hs[2], hs[3], hs[4])
+                    ):
+                        _emit(
+                            cn.clause_id,
+                            cat,
+                            cn.text,
+                            sev,
+                            rat,
+                            red,
+                            [rb[mk].dominating_node_id],
+                            edits=edits_where(
+                                cn.text,
+                                lambda s, words=k1: _rl.has_any(s.lower(), words),  # type: ignore[misc]
+                                red,
+                                cat,
+                            ),
+                        )
+                        break
         for fg in evaluate_fiscal_aige_clauses(
             ast_graph=ast_g,
             envelope=env,
@@ -348,9 +397,7 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
         ):
             if fg.clause_id not in cov or fg.category.startswith(_FISCAL_CAT_PFX):
                 clauses.append(fg)
-                parts[fg.clause_id, fg.category] = [
-                    (fg.category, fg.recommended_redline)
-                ]
+                standard.append(fg)
                 cov.add(fg.clause_id)
 
     if not clauses:
@@ -374,6 +421,7 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                 f"Contains '{kw}'. No specific statutory conflict was found, so a person should review this clause against {pdpa}.",
                 f"Confirm that this clause does not limit any duty under {pdpa} or {ph:g}-hour incident reporting.",
                 [],
+                edits=[],
                 ss=[pdpa],
             )
         else:
@@ -385,26 +433,36 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                 f"No conflict with {pdpa} or the other limits in force was found in {len(checked)} clause(s).",
                 "No redline required — clause is compliant with active statutes.",
                 [],
+                edits=[],
                 ss=[pdpa],
             )
 
     if env and (tid := str(state.get("tenant_id") or "").strip()):
-        for cl in clauses:
-            fixes = parts.get((cl.clause_id, cl.category), [])
+        for cl in standard:
+            fixes = {k: text for e in cl.edits or () for k, text in e.fixes.items()}
             if not fixes or cl.severity == _d.RiskSeverity.LOW:
                 continue
             house = default_precedent_playbook_store.position_for(
                 tenant_id=tid, clause_text=cl.exact_quote, envelope=env
             )
-            if house and any(house.deals_with(problem) for problem, _ in fixes):
-                cl.recommended_redline = " ".join(
-                    dict.fromkeys(
-                        house.text if house.deals_with(problem) else redline
-                        for problem, redline in fixes
-                    )
+            if house and (ours := {k for k in fixes if house.deals_with(k)}):
+                words = {k: house.text if k in ours else fixes[k] for k in fixes}
+                cl.recommended_redline = " ".join(dict.fromkeys(words.values()))
+                cl.edits = in_other_words(
+                    cl.exact_quote,
+                    cl.edits or [],
+                    lambda k, house=house, ours=ours: house.text if k in ours else None,  # type: ignore[misc]
                 )
                 cl.playbook_rule_id = house.rule.rule_id
                 cl.playbook_tier_applied = house.tier
+    # Two findings may change the same sentence.
+    same_clause: dict[str, list[_d.ClauseAudit]] = {}
+    for cl in clauses:
+        same_clause.setdefault(cl.exact_quote, []).append(cl)
+    for quote, some in same_clause.items():
+        if len(some) > 1:
+            for cl, edits in zip(some, share(quote, [c.edits or [] for c in some])):
+                cl.edits = edits
     return {
         "extracted_clauses": clauses,
         "executive_summary": _build_executive_summary(
@@ -725,6 +783,8 @@ async def cross_clause_risk_assessor_node(state: AgentState) -> dict[str, Any]:
         ],
     )
     clauses = res["parsed"].clauses if res["parsed"] else []
+    for cl in clauses:  # a model quotes well but cannot count characters
+        cl.edits = None
     usage = getattr(res["raw"], "usage_metadata", {}) or {}
     return {
         "extracted_clauses": clauses,

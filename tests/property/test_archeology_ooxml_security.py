@@ -19,12 +19,14 @@ from xml.etree import ElementTree as ET
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from lxml import etree
 
 from lexgraph_lah.attestation.bundle import (
     _REQUIRED_BUNDLE_FILES,
     build_lexpack_bundle,
     verify_lexpack_bundle,
 )
+from lexgraph_lah.core.ooxml_edit import ParagraphEditor, RevisionIds, paragraph_text
 from lexgraph_lah.deal_room.conflict_solver import verify_deal_room_coherence
 from lexgraph_lah.deal_room.store import DealRoomStore, InMemoryDealRoomBackend
 from lexgraph_lah.graph.temporal_store import TemporalGraphStore
@@ -37,16 +39,9 @@ from lexgraph_lah.mcp.round_diff_tools import (
     dispatch_round_diff_mcp_tool,
     resolve_mcp_tenant,
 )
-from lexgraph_lah.negotiation.counter_docx_compiler import (
-    _ensure_clause_prefix,
-    _extract_paragraph_surface,
-    _populate_paragraph_children,
-    _resolve_remediation,
-    compile_counter_redline_docx,
-)
+from lexgraph_lah.negotiation.counter_docx_compiler import compile_counter_redline_docx
 from lexgraph_lah.negotiation.docx_redline_critic import (
     _extract_clause_id_hint,
-    _quick_para_surface,
     _walk_paragraph_revisions,
     analyze_counterparty_docx_redlines,
 )
@@ -201,57 +196,60 @@ def test_hist03_ooxml_layout_separator_homomorphism(hours: int, sep: str) -> Non
         f'<w:p xmlns:w="{_W_NS}"><w:r><w:t>Notify within {hours}</w:t>'
         f"<w:{sep}/><w:t>hours</w:t><w:noBreakHyphen/><w:t>notice.</w:t></w:r></w:p>"
     )
-    p = ET.fromstring(p_xml)
-    s1 = _extract_paragraph_text(p)
-    s2 = _extract_paragraph_surface(p)
-    s3 = _quick_para_surface(p)
+    p = etree.fromstring(p_xml)
     base, prop, _, _ = _walk_paragraph_revisions(p, active_comment_ids=set())
-    for surface in (s1, s2, s3, base, prop):
+    for surface in (
+        _extract_paragraph_text(ET.fromstring(p_xml)),
+        paragraph_text(p),
+        ParagraphEditor(p, author="A", date="", new_id=RevisionIds(p).next).text,
+        base,
+        prop,
+    ):
         assert f"{hours}hours" not in surface
         assert "hours-notice" in surface
         h_val, _ = extract_numeric_sla_from_text(surface)
         assert h_val == float(hours)
 
 
-# --- HIST-04 / HIST-05 / HIST-06: Counter-docx <w:rPr>, nested tbl/sdt, bilingual clamp & prefix ---
+# --- HIST-04 / HIST-05 / HIST-06: Counter-docx <w:rPr>, nested tbl/sdt, wording & number ---
 
 
 @given(
     font=st.sampled_from(["Georgia", "Calibri", "Times New Roman"]),
     sz=st.sampled_from(["20", "22", "24"]),
-    color=st.sampled_from(["112233", "AA0000"]),
     bold=st.booleans(),
-    disposition=st.sampled_from(
-        ["ACCEPT_COUNTERPARTY", "ESCALATE_COMMENT_ONLY", "COUNTER_PROPOSE", "REVERT"]
-    ),
+    words=st.lists(_SAFE_WORD, min_size=3, max_size=8),
+    data=st.data(),
 )
-def test_hist04_counter_docx_rpr_preservation_all_dispositions(
-    font: str, sz: str, color: str, bold: bool, disposition: str
+def test_hist04_new_words_look_like_the_words_they_replace(
+    font: str, sz: str, bold: bool, words: list[str], data: st.DataObject
 ) -> None:
-    b_tag = "<w:b/>" if bold else ""
-    rpr = ET.fromstring(
-        f'<w:rPr xmlns:w="{_W_NS}"><w:rFonts w:ascii="{font}" w:hAnsi="{font}"/>'
-        f'<w:sz w:val="{sz}"/><w:color w:val="{color}"/>{b_tag}</w:rPr>'
+    look = (
+        f'<w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}"/>'
+        f'{"<w:b/>" if bold else ""}<w:sz w:val="{sz}"/></w:rPr>'
     )
-    p_el = ET.fromstring(f'<w:p xmlns:w="{_W_NS}"><w:r><w:t>old</w:t></w:r></w:p>')
-    _populate_paragraph_children(
-        p_el,
-        disposition=disposition,  # type: ignore[arg-type]
-        old_text="old text",
-        counter_text="counter text",
-        accepted_text="accepted text",
-        author="Counsel",
-        rev_date="2026-09-15T00:00:00Z",
-        rev_counter=[1],
-        comment_id=None,
-        rpr_template=rpr,
+    text = " ".join(words)
+    p = etree.fromstring(
+        f'<w:p xmlns:w="{_W_NS}"><w:r><w:t xml:space="preserve">Heading: </w:t></w:r>'
+        f'<w:r>{look}<w:t xml:space="preserve">{text}</w:t></w:r></w:p>'
     )
-    rprs = [r.find(f"{_W}rPr") for r in p_el.iter(f"{_W}r")]
-    assert rprs and all(rp is not None for rp in rprs)
-    assert all(rp is not rpr for rp in rprs)
-    serialized = [ET.tostring(rp, encoding="unicode") for rp in rprs if rp is not None]
-    assert len(set(serialized)) == 1
-    assert font in serialized[0] and sz in serialized[0] and color in serialized[0]
+    start = data.draw(st.integers(0, len(text) - 1))
+    end = data.draw(st.integers(start + 1, len(text)))
+    editor = ParagraphEditor(
+        p, author="Counsel", date="2026-09-15T00:00:00Z", new_id=RevisionIds(p).next
+    )
+    at = len("Heading: ")
+    editor.change(at + start, at + end, "other wording")
+    assert paragraph_text(p) == f"Heading: {text[:start]}other wording{text[end:]}"
+    assert paragraph_text(p, before=True) == f"Heading: {text}"
+    (inserted,) = p.iter(f"{_W}ins")
+    (run,) = inserted.iter(f"{_W}r")
+    props = run.find(f"{_W}rPr")
+    assert props is not None
+    expected = etree.fromstring(look.replace("<w:rPr>", f'<w:rPr xmlns:w="{_W_NS}">'))
+    assert [(e.tag, dict(e.attrib)) for e in props] == [
+        (e.tag, dict(e.attrib)) for e in expected
+    ]
 
 
 @settings(max_examples=25, suppress_health_check=[HealthCheck.too_slow])
@@ -292,32 +290,50 @@ def test_hist05_nested_tbl_sdt_inplace_remediation(
     assert out_bytes.startswith(b"PK")
 
 
+@settings(max_examples=25, suppress_health_check=[HealthCheck.too_slow])
 @given(
     cid_num=st.integers(min_value=1, max_value=99),
     suffix=st.sampled_from(["", "A", "B"]),
-    regimes=st.sampled_from([["BNM_RMIT"], ["ACT_854"], ["BNM_RMIT", "ACT_709"]]),
 )
-def test_hist06_bilingual_remediation_clamp_and_prefix(
+def test_hist06_wording_in_the_contract_and_law_in_the_comment(
     default_store: TemporalGraphStore,
+    memory_ledger: AttestationLedger,
     cid_num: int,
     suffix: str,
-    regimes: list[str],
 ) -> None:
     cid = f"SEC-{cid_num}{suffix}"
-    assert cid in _ensure_clause_prefix(cid, "Notify within 1 hour.")
     delta = ClauseRedlineDelta(
         clause_id=cid,
         classification="DEONTIC_REGRESSION",
         severity=RiskSeverity.CRITICAL,
-        baseline_text=f"{cid}: Notify within 1 hour.",
-        proposed_text=f"{cid}: Notify within 96 hours.",
-        recommended_counter_redline="Notify within 1 hour.",
+        baseline_text=f"{cid}: Notify the Customer of a breach within 1 hour.",
+        proposed_text=f"{cid}: Notify the Customer of a breach within 96 hours.",
+        recommended_counter_redline="Notify the Customer of a breach within 1 hour.",
         violated_statute_ids=["PDPA-2010-SEC-9-V2"],
     )
-    wording, provisions, in_malay = _resolve_remediation(delta, default_store)
-    # The contract gets the wording alone; the Act's text belongs in the comment.
-    assert wording == f"{cid}: Notify within 1 hour."
-    assert provisions and in_malay and in_malay.startswith("Akta 709 s. 9:")
+    diff = analyze_counterparty_docx_redlines(
+        document_id="HIST06",
+        baseline_text=delta.baseline_text,
+        proposed_text=delta.proposed_text,
+        as_of_date=date(2026, 9, 15),
+        regimes=["ACT_709"],
+        store=default_store,
+        ledger=memory_ledger,
+    )
+    out, _ = compile_counter_redline_docx(
+        document_id="HIST06",
+        diff=diff.model_copy(update={"clause_deltas": [delta]}),
+        store=default_store,
+        ledger=memory_ledger,
+        use_tenant_playbook=False,
+    )
+    with zipfile.ZipFile(io.BytesIO(out)) as package:
+        root = etree.fromstring(package.read("word/document.xml"))
+        comments = etree.fromstring(package.read("word/comments.xml"))
+    clause = paragraph_text(list(root.iter(f"{_W}p"))[-1])
+    assert clause == f"{cid}: Notify the Customer of a breach within 1 hour."
+    note = "".join(t.text or "" for t in comments.iter(f"{_W}t"))
+    assert "Act 709 s. 9" in note and "Act 709" not in clause
 
 
 # --- HIST-07 / HIST-08 / HIST-09: ECMA-376 nested revisions, row context, clause hints ---
@@ -365,7 +381,7 @@ def test_hist07_ecma376_nested_revisions_projection_algebra(
     merged_xml = [xml_frag for xml_frag, _ in trees]
     oracle = [item for _, items in trees for item in items]
 
-    p = ET.fromstring(f'<w:p xmlns:w="{_W_NS}">{"".join(merged_xml)}</w:p>')
+    p = etree.fromstring(f'<w:p xmlns:w="{_W_NS}">{"".join(merged_xml)}</w:p>')
     base, prop, _, _ = _walk_paragraph_revisions(p, active_comment_ids=set())
     base_tokens = set(base.split())
     prop_tokens = set(prop.split())

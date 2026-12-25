@@ -129,14 +129,14 @@ competition_mycc_gag_or_whistleblower_ban;;\b(?:prohibit\w*|restrict\w*|bar(?:s|
     )
 )
 _NARROW_DEF_RULES = tuple(
-    (tuple(tk.split(",")), tuple(rk.split(",")), msg)
-    for tk, rk, msg in _rl.parse_dsl_rows(
+    (tuple(tk.split(",")), tuple(rk.split(",")), msg, wording)
+    for tk, rk, msg, wording in _rl.parse_dsl_rows(
         """
-security incident,insiden keselamatan,breach|excluding,shall not include,only if confirmed,proven malice,tidak termasuk,kecuali,exceeding 48 hours,confirmed exfiltration,without unauthorized,dikecualikan,mengecualikan|Narrow definition of '{t}' excludes statutory breach/incident triggers mandated by Act 709 s. 12B and Act 854 s. 23.
-personal data,data peribadi|excluding business,excluding ip,excluding metadata,shall not include nric,tidak termasuk|Narrow definition of '{t}' carves out personal data categories protected under Act 709 Section 4.
-sub-processor,subprocessor,sub-pemproses|excluding affiliates,excluding cloud,tidak termasuk|Narrow definition of '{t}' leaves out cloud or affiliate processors, which Act 709 s. 5(1A) binds directly.
+security incident,insiden keselamatan,breach|excluding,shall not include,only if confirmed,proven malice,tidak termasuk,kecuali,exceeding 48 hours,confirmed exfiltration,without unauthorized,dikecualikan,mengecualikan|Narrow definition of '{t}' excludes statutory breach/incident triggers mandated by Act 709 s. 12B and Act 854 s. 23.|"{t}" includes any actual or suspected breach, loss or misuse of, or unauthorised access to, personal data, and any cyber security incident affecting the systems used to provide the services. | BM: "{t}" termasuk apa-apa pelanggaran, kehilangan atau penyalahgunaan data peribadi atau akses tanpa kebenaran kepadanya, sama ada berlaku atau disyaki, dan apa-apa insiden keselamatan siber yang menjejaskan sistem yang digunakan untuk menyediakan perkhidmatan.
+personal data,data peribadi|excluding business,excluding ip,excluding metadata,shall not include nric,tidak termasuk|Narrow definition of '{t}' carves out personal data categories protected under Act 709 Section 4.|"{t}" has the meaning given to "personal data" in Section 4 of the Personal Data Protection Act 2010, and includes sensitive personal data. | BM: "{t}" mempunyai maksud "data peribadi" dalam Seksyen 4 Akta Perlindungan Data Peribadi 2010, dan termasuk data peribadi sensitif.
+sub-processor,subprocessor,sub-pemproses|excluding affiliates,excluding cloud,tidak termasuk|Narrow definition of '{t}' leaves out cloud or affiliate processors, which Act 709 s. 5(1A) binds directly.|"{t}" means any person, including an affiliate or a cloud service provider, that processes personal data on behalf of the data processor in connection with this Agreement. | BM: "{t}" bermaksud mana-mana orang, termasuk syarikat gabungan atau penyedia perkhidmatan awan, yang memproses data peribadi bagi pihak pemproses data berhubung dengan Perjanjian ini.
 """,
-        3,
+        4,
     )
 )
 _SKIP_RAW = (
@@ -584,6 +584,22 @@ def _segment_scrubbed_text(
     ]
 
 
+def narrowed_term(term: str, text: str) -> tuple[str, str] | None:
+    """What is wrong with a definition that leaves out something the law covers.
+
+    Returns the problem and a definition to use instead ("<English> | BM: <Malay>").
+    """
+    about, low = term.lower(), text.lower()
+    return next(
+        (
+            (problem.format(t=term), wording.format(t=term))
+            for terms, narrowing, problem, wording in _NARROW_DEF_RULES
+            if _rl.has_any(about, terms) and _rl.has_any(low, narrowing)
+        ),
+        None,
+    )
+
+
 def _subcontracts_without_notice(low: str) -> bool:
     """True when a party may bring in sub-contractors and the clause requires no notice."""
     if _MOD_RES["sub_told"].search(low):
@@ -595,7 +611,7 @@ def _subcontracts_without_notice(low: str) -> bool:
     )
 
 
-def _extract_clause_metrics(
+def extract_clause_metrics(
     clause_text: str, table_rows: list[list[str]] | None = None
 ) -> dict[str, float | str | bool]:
     m = clause_metrics(clause_text)
@@ -814,7 +830,7 @@ def _make_clause_node(
         ),
         defined_terms=dterms,
         referenced_clauses=refs,
-        extracted_metrics=_extract_clause_metrics(txt, table_rows=trows),
+        extracted_metrics=extract_clause_metrics(txt, table_rows=trows),
         table_rows=trows or [],
     )
 
@@ -986,15 +1002,8 @@ def build_contract_ast(
     for dc in clauses:
         for term in dc.defined_terms:
             tre = re.compile(rf"\b{re.escape(term.lower())}\b")
-            lt, lx = term.lower(), dc.text.lower()
-            cd = next(
-                (
-                    msg.format(t=term)
-                    for tk, rk, msg in _NARROW_DEF_RULES
-                    if _rl.has_any(lt, tk) and _rl.has_any(lx, rk)
-                ),
-                None,
-            )
+            narrowed = narrowed_term(term, dc.text)
+            cd = narrowed[0] if narrowed else None
             tids = [
                 oc.clause_id
                 for oc in clauses

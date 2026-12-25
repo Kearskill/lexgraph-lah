@@ -7,7 +7,6 @@ import json
 import re
 import zipfile
 from typing import Any, cast
-from xml.etree import ElementTree as ET
 
 from lxml import etree
 
@@ -21,16 +20,31 @@ XML_SPACE = f"{_XML}space"
 FIXED_ZIP_DT = (2026, 1, 1, 0, 0, 0)
 _ILLEGAL_XML_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
-ET.register_namespace("w", W_URI)
-ET.register_namespace("r", R_URI)
-ET.register_namespace("xml", XML_URI)
-
 SAFE_XML_PARSER = etree.XMLParser(
     resolve_entities=False,
     no_network=True,
     huge_tree=False,
     remove_comments=False,
 )
+_PART_PARSER = etree.XMLParser(
+    resolve_entities=False,
+    no_network=True,
+    huge_tree=False,
+    remove_comments=True,
+    remove_pis=True,
+)
+# The settings that Word wants before `w:trackRevisions`.
+_SETTINGS_RAW = (
+    "writeProtection view zoom removePersonalInformation removeDateAndTime "
+    "doNotDisplayPageBoundaries displayBackgroundShape printPostScriptOverText "
+    "printFractionalCharacterWidth printFormsData embedTrueTypeFonts "
+    "embedSystemFonts saveSubsetFonts saveFormsData mirrorMargins "
+    "alignBordersAndEdges bordersDoNotSurroundHeader bordersDoNotSurroundFooter "
+    "gutterAtTop hideSpellingErrors hideGrammaticalErrors activeWritingStyle "
+    "proofState formsDesign attachedTemplate linkStyles stylePaneFormatFilter "
+    "stylePaneSortMethod documentType mailMerge revisionView"
+)
+_SETTINGS_BEFORE = frozenset(f"{_W}{name}" for name in _SETTINGS_RAW.split())
 
 MINIMAL_CONTENT_TYPES_XML = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -68,13 +82,18 @@ def xml_safe(text: str) -> str:
     )
 
 
-def w_el_et(
-    local_name: str, attrib: dict[str, str] | None = None, text: str | None = None
-) -> ET.Element:
-    el = ET.Element(f"{_W}{local_name}", attrib or {})
-    if text is not None:
-        el.text = text
-    return el
+def parse_xml(raw: bytes) -> etree._Element:
+    """Parses a part of an Office file. Raises ValueError when it is not proper XML.
+
+    Office files have no document type definition; one with entities could blow up.
+    """
+    try:
+        root = etree.fromstring(raw, parser=_PART_PARSER)
+    except etree.XMLSyntaxError as exc:
+        raise ValueError(f"Malformed XML: {exc}") from exc
+    if cast(Any, root.getroottree().docinfo).doctype:
+        raise ValueError("Malformed XML: a document type definition is not allowed.")
+    return root
 
 
 def _set_lxml_attrs(elem: etree._Element, attrib: dict[str, str]) -> None:
@@ -137,23 +156,6 @@ def extract_paragraph_surface(p_el: Any) -> str:
     return re.sub(r"[ \t]{2,}", " ", "".join(parts))
 
 
-def collect_all_body_paragraphs(container: Any) -> list[Any]:
-    out: list[Any] = []
-    for child in container:
-        if child.tag == f"{_W}p":
-            out.append(child)
-        elif child.tag == f"{_W}tbl":
-            for tr in child.findall(f"{_W}tr"):
-                for tc in tr.findall(f"{_W}tc"):
-                    out.extend(collect_all_body_paragraphs(tc))
-        elif child.tag == f"{_W}sdt":
-            sc = child.find(f"{_W}sdtContent")
-            out.extend(collect_all_body_paragraphs(sc if sc is not None else child))
-        elif child.tag == f"{_W}sdtContent":
-            out.extend(collect_all_body_paragraphs(child))
-    return out
-
-
 def ensure_content_types(raw_xml: bytes | None) -> bytes:
     if raw_xml is None:
         return MINIMAL_CONTENT_TYPES_XML.encode("utf-8")
@@ -181,12 +183,12 @@ def ensure_doc_rels(raw_xml: bytes | None) -> bytes:
         return MINIMAL_DOC_RELS_XML.encode("utf-8")
     text = raw_xml.decode("utf-8", errors="replace")
     try:
-        root = ET.fromstring(text)
-    except ET.ParseError:
+        root = parse_xml(raw_xml)
+    except ValueError:
         return MINIMAL_DOC_RELS_XML.encode("utf-8")
     rels = [el for el in root.iter() if el.tag.endswith("Relationship")]
-    targets = {str(el.attrib.get("Target") or "").lower() for el in rels}
-    ids = {str(el.attrib.get("Id") or "") for el in rels}
+    targets = {(el.get("Target") or "").lower().removeprefix("/word/") for el in rels}
+    ids = {el.get("Id") or "" for el in rels}
     rid, inserts = 1, []
     for target in ("comments.xml", "settings.xml"):
         if target not in targets:
@@ -211,72 +213,51 @@ def ensure_settings(raw_xml: bytes | None) -> bytes:
     if raw_xml is None:
         return MINIMAL_SETTINGS_XML.encode("utf-8")
     try:
-        root = ET.fromstring(raw_xml)
-    except ET.ParseError:
+        root = parse_xml(raw_xml)
+    except ValueError:
         return MINIMAL_SETTINGS_XML.encode("utf-8")
-    if root.find(f"{_W}trackRevisions") is None:
-        root.append(w_el_et("trackRevisions"))
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    for old in root.findall(f"{_W}trackRevisions"):
+        root.remove(old)  # it may say that tracking is off
+    before = [i for i, el in enumerate(root) if el.tag in _SETTINGS_BEFORE]
+    root.insert(before[-1] + 1 if before else 0, w_lxml_el("trackRevisions"))
+    return lxml_bytes(root)
 
 
 def merge_comments_xml(
     existing_raw: bytes | None,
     new_comments: list[tuple[int, str, str, str, str]],
 ) -> bytes:
-    root: ET.Element | None = None
-    if existing_raw is not None:
-        try:
-            root = ET.fromstring(existing_raw)
-        except ET.ParseError:
-            root = None
-    if root is None:
-        root = ET.Element(f"{_W}comments")
+    try:
+        root = parse_xml(existing_raw or b"")
+    except ValueError:
+        root = etree.Element(f"{_W}comments", nsmap=cast(Any, {"w": W_URI}))
     for cid, author, initials, rev_date, body_text in new_comments:
-        com = w_el_et(
+        com = w_lxml_sub(
+            root,
             "comment",
-            {
-                f"{_W}id": str(cid),
-                f"{_W}author": author,
-                f"{_W}date": rev_date,
-                f"{_W}initials": initials,
-            },
+            id=str(cid),
+            author=author,
+            date=rev_date,
+            initials=initials,
         )
-        p_el, run = w_el_et("p"), w_el_et("r")
-        run.append(w_el_et("t", {XML_SPACE: "preserve"}, body_text))
-        p_el.append(run)
-        com.append(p_el)
-        root.append(com)
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        for line in xml_safe(body_text).split("\n"):
+            run = w_lxml_sub(w_lxml_sub(com, "p"), "r")
+            w_lxml_sub(run, "t", xml_space="preserve").text = line
+    return lxml_bytes(root)
 
 
-def max_existing_ids(
-    doc_root: ET.Element, comments_raw: bytes | None
-) -> tuple[int, int]:
-    rev_tags = {f"{_W}ins", f"{_W}del", f"{_W}moveFrom", f"{_W}moveTo"}
-    com_tags = {
-        f"{_W}commentRangeStart",
-        f"{_W}commentRangeEnd",
-        f"{_W}commentReference",
-    }
-    max_rev = max_com = 0
-    for el in doc_root.iter():
-        raw_id = el.attrib.get(f"{_W}id") or el.attrib.get("id") or ""
-        if not raw_id.isdigit():
-            continue
-        val = int(raw_id)
-        if el.tag in rev_tags:
-            max_rev = max(max_rev, val)
-        elif el.tag in com_tags:
-            max_com = max(max_com, val)
+def last_comment_id(doc_root: etree._Element, comments_raw: bytes | None) -> int:
+    """The highest number of a comment in a document, or 0."""
+    names = ("commentRangeStart", "commentRangeEnd", "commentReference", "comment")
+    tags = [f"{_W}{name}" for name in names]
+    marks = list(doc_root.iter(*tags))
     if comments_raw is not None:
         try:
-            for com in ET.fromstring(comments_raw).iter(f"{_W}comment"):
-                raw_id = com.attrib.get(f"{_W}id") or com.attrib.get("id") or ""
-                if raw_id.isdigit():
-                    max_com = max(max_com, int(raw_id))
-        except ET.ParseError:
+            marks += parse_xml(comments_raw).iter(*tags)
+        except ValueError:
             pass
-    return max_rev, max_com
+    ids = (el.get(f"{_W}id") or "" for el in marks)
+    return max((int(i) for i in ids if i.isascii() and i.isdigit()), default=0)
 
 
 def validate_ooxml_xml_and_rels(zf: zipfile.ZipFile, names: set[str]) -> bool:
@@ -298,10 +279,8 @@ def validate_ooxml_xml_and_rels(zf: zipfile.ZipFile, names: set[str]) -> bool:
     return True
 
 
-def w_attr(elem: ET.Element, local_name: str, ns: str = _W) -> str:
-    return (
-        elem.attrib.get(f"{ns}{local_name}") or elem.attrib.get(local_name) or ""
-    ).strip()
+def w_attr(elem: etree._Element, local_name: str, ns: str = _W) -> str:
+    return (elem.get(f"{ns}{local_name}") or elem.get(local_name) or "").strip()
 
 
 def canonical_json_bytes(payload: Any) -> bytes:

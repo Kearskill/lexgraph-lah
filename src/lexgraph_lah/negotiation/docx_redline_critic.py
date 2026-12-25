@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import io
 import re
@@ -10,13 +11,24 @@ import zipfile
 from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Literal, NamedTuple
-from xml.etree import ElementTree as ET
+
+from lxml import etree
 
 from lexgraph_lah.compliance.clause_checks import clause_issues
+from lexgraph_lah.compliance.clause_edits import (
+    addition,
+    edits_for,
+    edits_where,
+    locate,
+    merge,
+    period_wording,
+    sentence_at,
+)
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.core.clock import today
+from lexgraph_lah.core.ooxml_edit import NO_WORDS, body_paragraphs, text_changes
 from lexgraph_lah.core.rules import (
     compute_envelope_state_hash,
     has_any,
@@ -29,12 +41,15 @@ from lexgraph_lah.ingestion.clause_facts import (
     clause_metrics,
     mentions_personal_data,
     overrides_and_weakens,
+    protections,
 )
-from lexgraph_lah.ingestion.contract_ast import build_contract_ast
+from lexgraph_lah.ingestion.clause_split import clause_name
+from lexgraph_lah.ingestion.contract_ast import build_contract_ast, narrowed_term
 from lexgraph_lah.ingestion.deadlines import extract_numeric_sla_from_text
 from lexgraph_lah.ingestion.text_canonicalizer import (
     canonicalize_legal_text,
     in_language_of,
+    is_malay,
 )
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
@@ -42,6 +57,7 @@ from lexgraph_lah.middleware.pii_scrubber import (
     default_pii_session_store,
 )
 from lexgraph_lah.schemas import domain as _d
+from lexgraph_lah.schemas.citation import short_citation, without_own_numbers
 from lexgraph_lah.security.attestation_ledger import (
     AttestationLedger,
     default_attestation_ledger,
@@ -59,10 +75,6 @@ if TYPE_CHECKING:
 _W_NS = f"{{{_ox.W_URI}}}"
 _W15_NS = "{http://schemas.microsoft.com/office/word/2012/wordml}"
 _W14_PARA_ID = "{http://schemas.microsoft.com/office/word/2010/wordml}paraId"
-_SKIP_RAW = (
-    "rPr pPr rPrChange pPrChange sectPrChange proofErr bookmarkStart bookmarkEnd"
-)
-_SKIP_REV_TAGS = frozenset(f"{_W_NS}{t}" for t in _SKIP_RAW.split())
 _COM_TAGS = frozenset(
     f"{_W_NS}{t}" for t in ("commentRangeStart", "commentRangeEnd", "commentReference")
 )
@@ -117,12 +129,36 @@ _DEADLINES = (
     ("full_report_max_days", "full_report_max_days", "d"),
     ("subject_notice_max_days", "data_subject_breach_notice_max_days", "d"),
 )
+# The number of a clause at the start of its paragraph; "subject to Clause 4" is not one.
 _CLAUSE_HINT_RE = re.compile(
-    r"\b(?:SEC-|Clause\s+|Section\s+|Klausa\s+|Seksyen\s+)(\d+[A-Za-z]?(?:\.\d+[A-Za-z]?)*)\b",
+    r"\s*(?:(?:SEC-|(?:Clause|Section|Article|Klausa|Seksyen|Perkara|Fasal)\s+)(\d+[A-Z]?(?:\.\d+[A-Z]?)*)\b"
+    r"|(\d+[A-Z]?(?:\.\d+[A-Z]?)+|\d+[A-Z]?(?=[.)]))[.)]?(?=\s+[^\W\d_]|\s+[\"“(]|\s*$))",
     re.IGNORECASE,
 )
+# What to say when a revision takes a protective duty out of the contract.
+_DUTIES = {
+    "incident_notice": (
+        "incident_notice_max_hours (duty to report removed)",
+        "This takes out the duty to report data incidents. Without it, the deadline in {law} cannot be met.",
+        "Ini membuang kewajipan melaporkan insiden data. Tanpanya, tempoh dalam {law} tidak dapat dipatuhi.",
+    ),
+    "regulator_audit": (
+        "regulator_audit_access (audit right removed)",
+        "This takes out the regulator's right to audit, which {law} requires.",
+        "Ini membuang hak audit pengawal selia yang dikehendaki oleh {law}.",
+    ),
+    "data_security": (
+        "data_security_guarantee (duty to protect removed)",
+        "This takes out the promise to keep personal data secure. {law} requires that guarantee from whoever processes the data.",
+        "Ini membuang janji untuk menjaga keselamatan data peribadi. {law} menghendaki jaminan itu daripada pihak yang memproses data.",
+    ),
+}
 _RM300_RE = re.compile(r"\brm\s*300\b")
 _WS2_RE = re.compile(r"\s{2,}")
+_WORDS_RE = re.compile(r"\w+")
+# Two clauses with less in common than this are not versions of the same clause.
+_SAME_CLAUSE = 0.6
+_MOST_LINE_PAIRS = 250_000
 
 
 @dataclass(slots=True)
@@ -133,6 +169,7 @@ class _ParsedParagraphDelta:
     revisions: list[_d.RedlineRevisionItem] = field(default_factory=list)
     comment_ids: list[str] = field(default_factory=list)
     context_hint: str = ""
+    index: int | None = None
 
 
 def _parse_comments_parts(
@@ -144,7 +181,7 @@ def _parse_comments_parts(
     ext: dict[str, tuple[str, bool]] = {}
     if "word/commentsExtended.xml" in names:
         try:
-            for it in ET.fromstring(zf.read("word/commentsExtended.xml")).iter():
+            for it in _ox.parse_xml(zf.read("word/commentsExtended.xml")).iter():
                 if it.tag.endswith("commentEx") and (
                     pid := _ox.w_attr(it, "paraId", _W15_NS)
                     or _ox.w_attr(it, "paraId", _W_NS)
@@ -158,11 +195,11 @@ def _parse_comments_parts(
                         )
                         in {"1", "true"},
                     )
-        except ET.ParseError:
+        except ValueError:
             pass
     try:
-        c_root = ET.fromstring(zf.read("word/comments.xml"))
-    except ET.ParseError:
+        c_root = _ox.parse_xml(zf.read("word/comments.xml"))
+    except ValueError:
         return {}, {}
     by_id, para_to_cid = dict[str, _d.CommentAnnotation](), dict[str, str]()
     for com in c_root.iter(f"{_W_NS}comment"):
@@ -178,8 +215,8 @@ def _parse_comments_parts(
                 c.strip()
                 for p_el in com.iter(f"{_W_NS}p")
                 if (
-                    c := p_el.attrib.get(_W14_PARA_ID)
-                    or p_el.attrib.get(f"{_W15_NS}paraId")
+                    c := p_el.get(_W14_PARA_ID)
+                    or p_el.get(f"{_W15_NS}paraId")
                     or _ox.w_attr(p_el, "paraId", _W_NS)
                 )
             ),
@@ -216,7 +253,7 @@ def _parse_comments_parts(
 
 
 def _walk_paragraph_revisions(
-    para: ET.Element, *, active_comment_ids: set[str]
+    para: etree._Element, *, active_comment_ids: set[str]
 ) -> tuple[str, str, list[_d.RedlineRevisionItem], list[str]]:
     base, prop, revs, touched = (
         list[str](),
@@ -225,7 +262,7 @@ def _walk_paragraph_revisions(
         sorted(active_comment_ids),
     )
 
-    def _com_tag(node: ET.Element) -> bool:
+    def _com_tag(node: etree._Element) -> bool:
         if node.tag not in _COM_TAGS:
             return False
         if cid := _ox.w_attr(node, "id", _W_NS):
@@ -237,17 +274,19 @@ def _walk_paragraph_revisions(
                 touched.append(cid)
         return True
 
-    def _tok(node: ET.Element) -> str | None:
+    def _tok(node: etree._Element) -> str | None:
         if node.tag in {f"{_W_NS}t", f"{_W_NS}delText"} and node.text:
             return node.text
         return (
             " "
-            if node.tag in {f"{_W_NS}tab", f"{_W_NS}br", f"{_W_NS}cr"}
+            if node.tag in {f"{_W_NS}{t}" for t in ("tab", "br", "cr", "ptab")}
             else ("-" if node.tag == f"{_W_NS}noBreakHyphen" else None)
         )
 
     def _emit(
-        node: ET.Element, rt: Literal["INS", "MOVE_TO", "DEL", "MOVE_FROM"], txt: str
+        node: etree._Element,
+        rt: Literal["INS", "MOVE_TO", "DEL", "MOVE_FROM"],
+        txt: str,
     ) -> None:
         revs.append(
             _d.RedlineRevisionItem(
@@ -259,8 +298,8 @@ def _walk_paragraph_revisions(
             )
         )
 
-    def _walk(node: ET.Element, *, in_ins: bool, in_del: bool) -> None:
-        if _com_tag(node) or node.tag in _SKIP_REV_TAGS:
+    def _walk(node: etree._Element, *, in_ins: bool, in_del: bool) -> None:
+        if _com_tag(node) or node.tag in NO_WORDS:
             return
         if node.tag in {f"{_W_NS}ins", f"{_W_NS}moveTo"}:
             blen = len(prop)
@@ -272,8 +311,8 @@ def _walk_paragraph_revisions(
         if node.tag in {f"{_W_NS}del", f"{_W_NS}moveFrom"}:
             dbuf: list[str] = []
 
-            def _cdel(sub: ET.Element) -> None:
-                if _com_tag(sub) or sub.tag in _SKIP_REV_TAGS | {
+            def _cdel(sub: etree._Element) -> None:
+                if _com_tag(sub) or sub.tag in NO_WORDS | {
                     f"{_W_NS}ins",
                     f"{_W_NS}moveTo",
                 }:
@@ -312,43 +351,77 @@ def _walk_paragraph_revisions(
     )
 
 
-def _collect_revision_paragraphs(
-    container: ET.Element, *, ctx: str = ""
-) -> list[tuple[ET.Element, str]]:
-    out: list[tuple[ET.Element, str]] = []
-    for ch in container:
-        if ch.tag == f"{_W_NS}p":
-            out.append((ch, ctx))
-        elif ch.tag == f"{_W_NS}tbl":
-            for tr in ch.findall(f"{_W_NS}tr"):
-                tcs = tr.findall(f"{_W_NS}tc")
-                surfs = [
-                    " ".join(
-                        _ox.extract_paragraph_surface(p) for p in tc.iter(f"{_W_NS}p")
-                    ).strip()
-                    for tc in tcs
-                ]
-                for i, tc in enumerate(tcs):
-                    peer = " | ".join(s for j, s in enumerate(surfs) if j != i and s)
-                    out.extend(
-                        _collect_revision_paragraphs(
-                            tc, ctx=f"{ctx} | {peer}".strip(" |") if ctx else peer
-                        )
-                    )
-        elif ch.tag in {f"{_W_NS}sdt", f"{_W_NS}sdtContent"}:
-            tgt = ch.find(f"{_W_NS}sdtContent") if ch.tag == f"{_W_NS}sdt" else None
-            out.extend(
-                _collect_revision_paragraphs(tgt if tgt is not None else ch, ctx=ctx)
-            )
+def _clause_hint(text: str, idx: int) -> str:
+    if m := _CLAUSE_HINT_RE.match(text):
+        return f"SEC-{(m[1] or m[2]).upper()}"
+    return f"PARA-{idx}"
+
+
+def _lines(text: str | None) -> list[str]:
+    return [line.strip() for line in (text or "").splitlines() if line.strip()]
+
+
+def _paired(old: list[str], new: list[str]) -> list[tuple[str, str]]:
+    """Each clause before and after, also when some were added or taken out."""
+    out: list[tuple[str, str]] = []
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    for kind, a1, a2, b1, b2 in matcher.get_opcodes():
+        some, others = old[a1:a2], new[b1:b2]
+        out += zip(some, others) if kind == "equal" else _paired_by_words(some, others)
     return out
 
 
-def _clause_hint(text: str, idx: int) -> str:
-    return (
-        f"SEC-{m.group(1).upper()}"
-        if (m := _CLAUSE_HINT_RE.search(text))
-        else f"PARA-{idx}"
+def _paired_by_words(old: list[str], new: list[str]) -> list[tuple[str, str]]:
+    """Pairs the clauses that have most in common, in their order."""
+
+    def _apart(olds: list[str], news: list[str]) -> list[tuple[str, str]]:
+        if len(olds) == len(news):
+            return list(zip(olds, news))
+        return [(o, "") for o in olds] + [("", n) for n in news]
+
+    if len(old) == len(new) or len(old) * len(new) > _MOST_LINE_PAIRS:
+        return _apart(old, new)
+    olds, news = (
+        [(_clause_hint(t, 0), set(_WORDS_RE.findall(t.lower()))) for t in some]
+        for some in (old, new)
     )
+    # best[i][j]: how much the clauses from old[i] and new[j] on can have in common.
+    best = [[0.0] * (len(news) + 1) for _ in range(len(olds) + 1)]
+
+    def _alike(i: int, j: int) -> float:
+        (number, words), (other, others) = olds[i], news[j]
+        shared = 2 * len(words & others) / (len(words) + len(others) or 1)
+        same_number = number == other and number.startswith("SEC-")
+        score = shared + 0.5 * same_number
+        return score if score >= _SAME_CLAUSE else 0.0
+
+    for i in reversed(range(len(olds))):
+        for j in reversed(range(len(news))):
+            pair = _alike(i, j)
+            best[i][j] = max(
+                best[i + 1][j], best[i][j + 1], pair + best[i + 1][j + 1] if pair else 0
+            )
+    out: list[tuple[str, str]] = []
+    i = j = from_i = from_j = 0
+    while i < len(olds) and j < len(news):
+        if (pair := _alike(i, j)) and best[i][j] == pair + best[i + 1][j + 1]:
+            out += [*_apart(old[from_i:i], new[from_j:j]), (old[i], new[j])]
+            i, j = i + 1, j + 1
+            from_i, from_j = i, j
+        elif best[i][j] == best[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    return out + _apart(old[from_i:], new[from_j:])
+
+
+def _numbered_once(paras: list[_ParsedParagraphDelta]) -> None:
+    """Gives clauses with the same number (in a schedule, for example) their own ID."""
+    seen: dict[str, int] = {}
+    for p in paras:
+        seen[p.clause_hint] = nth = seen.get(p.clause_hint, 0) + 1
+        if nth > 1:
+            p.clause_hint = f"{p.clause_hint}-{nth}"
 
 
 def _parse_docx_revisions(
@@ -361,7 +434,7 @@ def _parse_docx_revisions(
     with zipfile.ZipFile(io.BytesIO(clean_bytes), "r") as zf:
         if "word/document.xml" not in zf.namelist():
             raise ValueError("Invalid .docx archive: missing word/document.xml")
-        doc_root = ET.fromstring(zf.read("word/document.xml"))
+        doc_root = _ox.parse_xml(zf.read("word/document.xml"))
         coms, replies = _parse_comments_parts(zf)
     body, active, paras = (
         doc_root.find(f"{_W_NS}body"),
@@ -369,15 +442,13 @@ def _parse_docx_revisions(
         list[_ParsedParagraphDelta](),
     )
     for idx, (p_el, rctx) in enumerate(
-        _collect_revision_paragraphs(body if body is not None else doc_root), 1
+        body_paragraphs(body if body is not None else doc_root)
     ):
         bt, pt, revs, cids = _walk_paragraph_revisions(p_el, active_comment_ids=active)
         if bt or pt or revs:
-            paras.append(
-                _ParsedParagraphDelta(
-                    _clause_hint(pt or bt, idx), bt, pt, revs, cids, rctx
-                )
-            )
+            hint = _clause_hint(pt or bt, idx + 1)
+            paras.append(_ParsedParagraphDelta(hint, bt, pt, revs, cids, rctx, idx))
+    _numbered_once(paras)
     return paras, coms, replies
 
 
@@ -398,7 +469,11 @@ def _detect_comment_conflict(
     if has_any(low, _COMMENT_EXEMPT_KWS) or (
         "does not apply" in low and mentions_personal_data(low)
     ):
-        return "Counterparty comment proposes non-compliant exclusion or statutory exemption conflicting with active Malaysian regulatory bounds."
+        return in_language_of(
+            comment_text,
+            "The comment asks to be freed from duties that the law imposes, and a contract cannot do that."
+            " | BM: Komen ini meminta pelepasan daripada kewajipan yang dikenakan oleh undang-undang, dan kontrak tidak boleh berbuat demikian.",
+        )
     said = clause_metrics(comment_text)
     on_deadline = clause_metrics(clause_text).keys() & {m for m, _, _ in _DEADLINES}
     if on_deadline and not said:
@@ -412,9 +487,9 @@ def _detect_comment_conflict(
             )
             if v is not None
         }
-    for metric, noun, unit in (
-        ("incident_notice_max_hours", "incident notice", "h"),
-        ("full_report_max_days", "report window", "d"),
+    for metric, noun, noun_bm, in_hours in (
+        ("incident_notice_max_hours", "notice of an incident", "notis insiden", 1),
+        ("full_report_max_days", "full report", "laporan penuh", 24),
     ):
         bound, value = envelope.resolved_bounds.get(metric), said.get(metric)
         if (
@@ -422,7 +497,12 @@ def _detect_comment_conflict(
             and isinstance(value, float)
             and value > (limit := float(bound.strictest_value))
         ):
-            return f"Counterparty comment proposes {value:g}{unit} {noun}, violating strictest envelope <= {limit:g}{unit} ({bound.dominating_regime} {bound.dominating_citation})."
+            asked, most = value * in_hours, limit * in_hours
+            return in_language_of(
+                comment_text,
+                f"The comment asks for {period_wording(asked, malay=False)} for the {noun}, but {bound.dominating_citation} allows at most {period_wording(most, malay=False)}."
+                f" | BM: Komen ini meminta {period_wording(asked, malay=True)} untuk {noun_bm}, tetapi {bound.dominating_citation} hanya membenarkan {period_wording(most, malay=True)}.",
+            )
     if (
         "ACT_53" in envelope.regimes_evaluated
         and as_of_date >= date(2026, 1, 1)
@@ -446,28 +526,63 @@ def _detect_comment_conflict(
             )
         )
     ):
-        return "Counterparty comment asserts consolidated e-invoicing above RM 10,000, contravening Act 53 s. 82C (effective 2026-01-01)."
+        return in_language_of(
+            comment_text,
+            "Since 1 January 2026 each sale above RM 10,000 needs an e-invoice of its own and cannot go into a consolidated one (Act 53 s. 82C)."
+            " | BM: Sejak 1 Januari 2026 setiap jualan melebihi RM 10,000 memerlukan e-Invois tersendiri dan tidak boleh dimasukkan dalam e-Invois disatukan (Akta 53 s. 82C).",
+        )
     if (
         "ACT_378" in envelope.regimes_evaluated
         and as_of_date >= date(2026, 1, 1)
         and _RM300_RE.search(low)
         and has_any(low, ("stamp", "exempt", "setem", "disetemkan", "employment"))
     ):
-        return "Counterparty comment cites legacy RM 300 employment stamp duty exemption; effective 2026-01-01 threshold is RM 3,000/month under Stamp Act 1949 [Act 378]."
+        return in_language_of(
+            comment_text,
+            "Since 1 January 2026 employment contracts are exempt from stamp duty up to wages of RM 3,000 a month, not RM 300 (Act 378)."
+            " | BM: Sejak 1 Januari 2026 kontrak pekerjaan dikecualikan daripada duti setem bagi gaji sehingga RM 3,000 sebulan, bukan RM 300 (Akta 378).",
+        )
     return None
 
 
 class _TextFindings(NamedTuple):
-    """What is wrong with one version of a clause."""
+    """What is wrong with one version of a clause, and the changes that put it right."""
 
     labels: list[str]
+    reasons: list[tuple[str, str]]  # in EN and BM
     node_ids: list[str]
-    span_ids: list[str]
-    counter_text: str
+    edits: list[_d.ClauseEdit]
     severity: _d.RiskSeverity
 
+    @property
+    def wording(self) -> str:
+        """The wording to put in the contract."""
+        return " ".join(
+            dict.fromkeys(text for e in self.edits for text in e.fixes.values())
+        )
 
-_NOTHING_WRONG = _TextFindings([], [], [], "", _d.RiskSeverity.LOW)
+
+_NOTHING_WRONG = _TextFindings([], [], [], [], _d.RiskSeverity.LOW)
+
+
+def _named(store: TemporalGraphStore, node_ids: list[str]) -> tuple[str, str]:
+    """Provisions as "Act 709 s. 9 and s. 12B", in EN and BM."""
+    nodes = [store.nodes[n] for n in node_ids if n in store.nodes]
+    en, bm = (
+        joint.join(
+            dict.fromkeys(
+                short_citation(n.act_number, n.section_code, malay=malay) for n in nodes
+            )
+        )
+        for joint, malay in ((" and ", False), (" dan ", True))
+    )
+    return en, bm
+
+
+def _both(text: str) -> tuple[str, str]:
+    """Splits "<English> | BM: <Malay>"; a text without a Malay part serves for both."""
+    en, _, bm = text.partition("| BM:")
+    return en.strip(), bm.strip() or en.strip()
 
 
 def _evaluate_text_deontic_breaches(
@@ -475,20 +590,27 @@ def _evaluate_text_deontic_breaches(
     clause_id: str,
     text: str,
     ast_graph: _d.ContractASTGraph,
+    traps: list[_d.ShadowOverrideTrap],
     envelope: _d.CompositeDeonticEnvelope,
     as_of_date: date,
     store: TemporalGraphStore,
     context_hint: str = "",
 ) -> _TextFindings:
-    labels, node_ids, counter = list[str](), list[str](), list[str]()
+    labels, reasons = list[str](), list[tuple[str, str]]()
+    node_ids, edits = list[str](), list[_d.ClauseEdit]()
     severities = [_d.RiskSeverity.LOW]
 
     def _add(
-        label: str, nodes: list[str], sentence: str, severity: _d.RiskSeverity
+        label: str,
+        reason: tuple[str, str],
+        nodes: list[str],
+        changes: list[_d.ClauseEdit],
+        severity: _d.RiskSeverity,
     ) -> None:
         labels.append(label)
+        reasons.append(reason)
         node_ids.extend(nodes)
-        counter.append(sentence)
+        edits.extend(changes)
         severities.append(severity)
 
     # In a table the other cells of the row say what this cell is about.
@@ -503,8 +625,9 @@ def _evaluate_text_deontic_breaches(
                 )
         _add(
             label or issue.metric,
+            (issue.texts[0], issue.texts[2]),
             issue.node_ids,
-            issue.redline_for(text),
+            edits_for([issue], text, context=context_hint),
             issue.severity,
         )
 
@@ -513,6 +636,7 @@ def _evaluate_text_deontic_breaches(
         if "incident_notice_max_hours" in envelope.resolved_bounds
         else store.in_force(["PDPA-2010-SEC-9-V2"], as_of_date)
     )
+    duties = _named(store, duty)
     keep_duties = in_language_of(
         text,
         "Nothing in this clause limits or overrides the parties' statutory duties, including incident notification, data security and regulator audit access."
@@ -521,32 +645,52 @@ def _evaluate_text_deontic_breaches(
     if overrides_and_weakens(text):
         _add(
             "shadow_override_trap ('Notwithstanding' carve-out overriding compliance duties)",
+            (
+                f"This clause overrides others and so limits duties that {duties[0]} imposes.",
+                f"Klausa ini mengatasi klausa lain dan dengan itu mengehadkan kewajipan yang dikenakan oleh {duties[1]}.",
+            ),
             duty,
-            keep_duties,
+            edits_where(text, overrides_and_weakens, keep_duties, "shadow_override"),
             _d.RiskSeverity.CRITICAL,
         )
-    for st in ast_graph.shadow_override_traps:
-        if st.overriding_clause_id == clause_id or (
-            st.overriding_quote and st.overriding_quote in text
+    for st in [*ast_graph.shadow_override_traps, *traps]:
+        label = f"shadow_override_trap ({st.trigger_phrase} -> {st.target_clause_id})"
+        if label not in labels and (
+            st.overriding_clause_id == clause_id
+            or (st.overriding_quote and st.overriding_quote in text)
         ):
+            over = clause_name(st.target_clause_id, st.target_quote)
+            ini = clause_name(st.target_clause_id, st.target_quote, malay=True)
             _add(
-                f"shadow_override_trap ({st.trigger_phrase} -> {st.target_clause_id})",
+                label,
+                (
+                    f"The words '{st.trigger_phrase}' let this clause override {over}, which sets duties under {duties[0]}.",
+                    f"Kata-kata '{st.trigger_phrase}' membolehkan klausa ini mengatasi {ini}, yang menetapkan kewajipan di bawah {duties[1]}.",
+                ),
                 duty,
-                keep_duties,
+                [addition(text, keep_duties, "shadow_override")],
                 _d.RiskSeverity.CRITICAL,
             )
     for nt in ast_graph.narrow_definition_traps:
         if nt.definition_clause_id == clause_id or (
             nt.contract_definition and nt.contract_definition in text
         ):
+            narrowed = narrowed_term(nt.term_name, text)
             _add(
                 f"narrow_definition_trap ('{nt.term_name}')",
-                store.in_force(["PDPA-2010-SEC-12B-V1"], as_of_date),
-                in_language_of(
-                    text,
-                    f'"{nt.term_name}" has the full meaning that Malaysian law gives it.'
-                    f' | BM: "{nt.term_name}" membawa maksud sepenuhnya seperti yang ditetapkan oleh undang-undang Malaysia.',
+                (
+                    nt.statutory_conflict,
+                    f"Takrif '{nt.term_name}' mengecualikan perkara yang diliputi oleh undang-undang.",
                 ),
+                store.in_force(["PDPA-2010-SEC-12B-V1"], as_of_date),
+                edits_where(
+                    text,
+                    lambda s, term=nt.term_name: narrowed_term(term, s) is not None,  # type: ignore[misc]
+                    in_language_of(text, narrowed[1]),
+                    "narrow_definition",
+                )
+                if narrowed
+                else [],
                 _d.RiskSeverity.HIGH,
             )
     for ff in evaluate_fiscal_aige_clauses(
@@ -559,18 +703,77 @@ def _evaluate_text_deontic_breaches(
         serious = "crypto" in ff.category.lower() or "liability" in ff.category.lower()
         _add(
             ff.category,
+            _both(ff.rationale),
             ff.violated_statute_ids,
-            in_language_of(text, ff.recommended_redline),
+            [*(ff.edits or [])],
             _d.RiskSeverity.CRITICAL if serious else _d.RiskSeverity.HIGH,
         )
-    nodes = list(dict.fromkeys(n for n in node_ids if n))
     return _TextFindings(
         list(dict.fromkeys(labels)),
-        nodes,
-        span_ids_for(store, nodes),
-        " ".join(dict.fromkeys(counter)),
+        list(dict.fromkeys(reasons)),
+        list(dict.fromkeys(n for n in node_ids if n)),
+        merge(text, edits),
         max(severities, key=lambda s: _SEV_RANK[s]),
     )
+
+
+def _lost_duties(
+    before: str,
+    after: str,
+    kept: set[str],
+    envelope: _d.CompositeDeonticEnvelope,
+    as_of_date: date,
+    store: TemporalGraphStore,
+) -> _TextFindings:
+    """Protective duties that a revision takes out of the contract altogether."""
+    bounds = envelope.resolved_bounds
+    laws = {
+        "incident_notice": [bounds["incident_notice_max_hours"].dominating_node_id]
+        if "incident_notice_max_hours" in bounds
+        else [],
+        "regulator_audit": [bounds["regulator_audit_access"].dominating_node_id]
+        if "regulator_audit_access" in bounds
+        else [],
+        "data_security": [
+            n
+            for n in store.in_force(["PDPA-2010-SEC-9-V2"], as_of_date)
+            if n in envelope.active_node_ids
+        ],
+    }
+    found = _TextFindings([], [], [], [], _d.RiskSeverity.HIGH)
+    for duty, quote in protections(before).items():
+        if duty in kept or not laws[duty]:
+            continue
+        label, *reasons = _DUTIES[duty]
+        said = locate(quote, before, 0, len(before))[:2]
+        first, last = sentence_at(before, *said)
+        at, lead = (_place_in(before, after, first), " ") if after else (0, "")
+        found.labels.append(label)
+        en, bm = (r.format(law=n) for r, n in zip(reasons, _named(store, laws[duty])))
+        found.reasons.append((en, bm))
+        found.node_ids.extend(laws[duty])
+        sentence = before[first:last] if after else before
+        found.edits.append(
+            _d.ClauseEdit(
+                start=at, end=at, new_text=lead + sentence, fixes={duty: sentence}
+            )
+        )
+    return found if found.labels else _NOTHING_WRONG
+
+
+def _place_in(before: str, after: str, at: int) -> int:
+    """Where in `after` the words belong that stood at `at` in `before`."""
+    shift = 0
+    for start, end, new in text_changes(before, after):
+        if start > at:
+            break
+        if at < end:
+            at = start + len(new)
+            break
+        shift += len(new) - (end - start)
+    at = min(at + shift, len(after))
+    # After the sentence that ends there.
+    return sentence_at(after, at - 1, at)[1] if at else len(after.rstrip())
 
 
 def analyze_counterparty_docx_redlines(
@@ -625,7 +828,7 @@ def analyze_counterparty_docx_redlines(
             try:
                 clean_docx, _ = sanitize_docx_bytes(docx_bytes, document_id=document_id)
                 paras, p_coms, replies = _parse_docx_revisions(clean_docx)
-            except (zipfile.BadZipFile, ET.ParseError, ValueError, KeyError) as exc:
+            except (zipfile.BadZipFile, ValueError, KeyError) as exc:
                 raise ZipBombError(
                     f"Corrupt or quarantined OOXML archive: {exc}"
                 ) from exc
@@ -665,21 +868,8 @@ def analyze_counterparty_docx_redlines(
                         )
                     )
             elif baseline_text is not None or proposed_text is not None:
-                bl = [
-                    ln.strip()
-                    for ln in (baseline_text or "").splitlines()
-                    if ln.strip()
-                ]
-                pl = [
-                    ln.strip()
-                    for ln in (proposed_text or "").splitlines()
-                    if ln.strip()
-                ]
-                for idx in range(max(len(bl), len(pl), 1)):
-                    b_ln, p_ln = (
-                        (bl[idx] if idx < len(bl) else ""),
-                        (pl[idx] if idx < len(pl) else ""),
-                    )
+                pairs = _paired(_lines(baseline_text), _lines(proposed_text))
+                for idx, (b_ln, p_ln) in enumerate(pairs or [("", "")]):
                     rit = (
                         [
                             _d.RedlineRevisionItem(
@@ -701,6 +891,7 @@ def analyze_counterparty_docx_redlines(
                             list(p_coms) if (idx == 0 and p_coms) else [],
                         )
                     )
+                _numbered_once(paras)
             else:
                 raise ValueError(
                     "Provide either a '.docx' upload, 'docx_base64', 'revisions', or 'baseline_text'/'proposed_text'."
@@ -757,6 +948,13 @@ def analyze_counterparty_docx_redlines(
             ), rsn
 
         deltas, attached = list[_d.ClauseRedlineDelta](), set[str]()
+        # The protective duties that some paragraph of the new version still sets.
+        kept = {
+            duty
+            for p in paras
+            if p.proposed_text
+            for duty in protections(p.proposed_text)
+        }
         for pi, p in enumerate(paras, 1):
             bs = vault.scrub(p.baseline_text)[0] if p.baseline_text else ""
             ps = vault.scrub(p.proposed_text)[0] if p.proposed_text else ""
@@ -779,23 +977,6 @@ def analyze_counterparty_docx_redlines(
                             ev_coms.append(ao)
                             if rsn:
                                 c_confs.append(rsn)
-            before = (
-                _evaluate_text_deontic_breaches(
-                    clause_id=p.clause_hint,
-                    text=bs,
-                    ast_graph=build_contract_ast(
-                        document_id=f"{document_id}-B-{pi}",
-                        raw_text=bs,
-                        token_style="vault",
-                    )[0],
-                    envelope=env,
-                    as_of_date=eff_d,
-                    store=gs,
-                    context_hint=p.context_hint,
-                )
-                if bs
-                else _NOTHING_WRONG
-            )
             after = (
                 _evaluate_text_deontic_breaches(
                     clause_id=p.clause_hint,
@@ -805,6 +986,7 @@ def analyze_counterparty_docx_redlines(
                         raw_text=ps,
                         token_style="vault",
                     )[0],
+                    traps=p_ast.shadow_override_traps,
                     envelope=env,
                     as_of_date=eff_d,
                     store=gs,
@@ -813,49 +995,52 @@ def analyze_counterparty_docx_redlines(
                 if ps
                 else _NOTHING_WRONG
             )
-            b_br, p_br, severity = before.labels, after.labels, after.severity
-            for st in p_ast.shadow_override_traps:
-                if (
-                    st.overriding_clause_id == p.clause_hint
-                    or (st.overriding_quote and st.overriding_quote in ps)
-                ) and (
-                    msg
-                    := f"shadow_override_trap ({st.trigger_phrase} -> {st.target_clause_id})"
-                ) not in p_br:
-                    p_br.append(msg)
-                    severity = _d.RiskSeverity.CRITICAL
             mut = bs.strip() != ps.strip()
-            cls: _d.RedlineClassification
-            if (set(p_br) - set(b_br)) or (p_br and mut and len(p_br) >= len(b_br)):
-                cls = "DEONTIC_REGRESSION"
-                sev = severity
-                rat, cred = (
-                    f"Counterparty revision in {p.clause_hint} introduces/retains statutory regression(s): {'; '.join(p_br)}.",
-                    after.counter_text
-                    or bs
-                    or "Restore baseline compliance clause satisfying strictest Malaysian statutory envelope.",
+            before = (
+                _evaluate_text_deontic_breaches(
+                    clause_id=p.clause_hint,
+                    text=bs,
+                    ast_graph=build_contract_ast(
+                        document_id=f"{document_id}-B-{pi}",
+                        raw_text=bs,
+                        token_style="vault",
+                    )[0],
+                    traps=[],
+                    envelope=env,
+                    as_of_date=eff_d,
+                    store=gs,
+                    context_hint=p.context_hint,
                 )
+                if bs and (mut or after.labels)
+                else _NOTHING_WRONG
+            )
+            if mut and not after.labels:
+                after = _lost_duties(bs, ps, kept, env, eff_d, gs)
+            worse = bool(set(after.labels) - set(before.labels))
+            name = clause_name(p.clause_hint, ps or bs)
+            malay = is_malay(ps or bs)
+            told = " ".join(reason[malay] for reason in after.reasons)
+            cls: _d.RedlineClassification = "NEUTRAL_EDIT"
+            advice: _d.CounselDisposition = "ACCEPT_COUNTERPARTY"
+            sev, note = _d.RiskSeverity.LOW, ""
+            if after.labels and (mut or worse):
+                cls, advice = "DEONTIC_REGRESSION", "COUNTER_PROPOSE_FALLBACK"
+                sev, note = after.severity, told
+                rat = f"The new wording of {name}: {' '.join(r[0] for r in after.reasons)}"
             elif c_confs:
-                cls, sev, rat, cred = (
-                    "COMMENT_CONFLICT",
-                    _d.RiskSeverity.HIGH,
-                    " | ".join(c_confs),
-                    f"Reject counterparty comment position and confirm adherence to active Malaysian statutory bounds as of {eff_d.isoformat()}.",
-                )
-            elif mut and not p_br and (b_br or has_any(ps.lower(), _ACCEPT_KWS)):
-                cls, sev, rat, cred = (
-                    "COMPLIANT_ACCEPT",
-                    _d.RiskSeverity.LOW,
-                    f"Revision in {p.clause_hint} preserves or strengthens statutory compliance under {', '.join(eff_r)}.",
-                    "Accept counterparty revision — compliant with statutory floor.",
-                )
+                cls, advice = "COMMENT_CONFLICT", "ESCALATE_COMMENT_ONLY"
+                sev, rat = _d.RiskSeverity.HIGH, " ".join(c_confs)
+                note = rat
+            elif after.labels:
+                advice, sev, note = "ESCALATE_COMMENT_ONLY", after.severity, told
+                rat = f"The counterparty did not change {name}, but it has a problem of its own: {' '.join(r[0] for r in after.reasons)}"
+            elif mut and (before.labels or has_any(ps.lower(), _ACCEPT_KWS)):
+                cls = "COMPLIANT_ACCEPT"
+                rat = f"The change to {name} keeps to the law in force under {', '.join(eff_r)}, so it can be accepted."
+            elif mut:
+                rat = f"No conflict with the law was found in the change to {name}."
             else:
-                cls, sev, rat, cred = (
-                    "NEUTRAL_EDIT",
-                    _d.RiskSeverity.LOW,
-                    f"Editorial or non-statutory modification in {p.clause_hint} with no deontic regression or comment conflict.",
-                    "No compliance counter-redline required.",
-                )
+                rat = f"The counterparty did not change {name}."
             deltas.append(
                 _d.ClauseRedlineDelta(
                     clause_id=p.clause_hint,
@@ -865,11 +1050,15 @@ def analyze_counterparty_docx_redlines(
                     proposed_text=ps,
                     revisions=revs_s,
                     comments=ev_coms,
-                    breached_bounds=p_br,
+                    breached_bounds=after.labels,
                     violated_statute_ids=after.node_ids,
-                    source_span_ids=after.span_ids,
-                    rationale=rat,
-                    recommended_counter_redline=cred,
+                    source_span_ids=span_ids_for(gs, after.node_ids),
+                    rationale=without_own_numbers(rat),
+                    recommended_counter_redline=after.wording,
+                    edits=after.edits,
+                    margin_note=without_own_numbers(note),
+                    suggested_disposition=advice,
+                    paragraph_index=p.index,
                 )
             )
         for cid, ca in sorted(p_coms.items()):
@@ -884,10 +1073,12 @@ def analyze_counterparty_docx_redlines(
                         proposed_text="",
                         comments=[ao],
                         breached_bounds=[cc] if cc else [],
-                        rationale=cc or "Unanchored counterparty comment annotation.",
-                        recommended_counter_redline="Reject non-compliant comment proposal."
+                        rationale=cc or "A comment that is not attached to any words.",
+                        edits=[],
+                        margin_note=cc or "",
+                        suggested_disposition="ESCALATE_COMMENT_ONLY"
                         if cc
-                        else "No counter-redline required.",
+                        else "ACCEPT_COUNTERPARTY",
                     )
                 )
         cc_by = {
@@ -954,4 +1145,3 @@ def analyze_counterparty_docx_redlines(
 
 
 _extract_clause_id_hint = _clause_hint
-_quick_para_surface = _ox.extract_paragraph_surface

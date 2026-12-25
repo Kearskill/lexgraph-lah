@@ -84,7 +84,10 @@ from lexgraph_lah.hitl.precedent_playbook import (
     PrecedentPlaybookStore,
     StatutoryFloorViolationError,
 )
-from lexgraph_lah.ingestion.contract_ast import build_contract_ast
+from lexgraph_lah.ingestion.contract_ast import (
+    build_contract_ast,
+    extract_docx_structured,
+)
 from lexgraph_lah.ingestion.ooxml_redliner import (
     compile_track_changes_docx,
     inspect_ooxml_docx,
@@ -2986,8 +2989,8 @@ async def _run_single_trial(
             and any(d["author"] == "LexGraph Counsel" for d in inspected["deletions"])
             and any(i["author"] == "LexGraph Counsel" for i in inspected["insertions"])
             and any(
-                "880101-14-5678" in entry["text"]
-                for entry in (inspected["deletions"] + inspected["insertions"])
+                "880101-14-5678" in text
+                for _, text in extract_docx_structured(out_bytes)[0]
             )
             and cross_res.rehydrated_pii_count == 0
             and comp_res.telemetry.total_tokens == 0

@@ -10,6 +10,7 @@ from lexgraph_lah.compliance.bo_metrics import (
     extract_bo_metrics,
     span_ids_for_nodes,
 )
+from lexgraph_lah.compliance.clause_edits import addition, edits_where
 from lexgraph_lah.schemas.domain import ClauseAudit, ContractASTGraph, RiskSeverity
 
 if TYPE_CHECKING:
@@ -54,6 +55,8 @@ def evaluate_bo_clauses(
         v_ids: list[str],
         mod: str,
         hr: dict[str, Any] | None = None,
+        *,
+        metric: str = "",
     ) -> None:
         if key in fired:
             return
@@ -66,6 +69,11 @@ def evaluate_bo_clauses(
                 severity=sev,
                 rationale=rat,
                 recommended_redline=red,
+                edits=edits_where(
+                    c.text, lambda s: metric in extract_bo_metrics(s), red, cat
+                )
+                if metric
+                else [addition(c.text, red, cat)],
                 violated_statute_ids=v_ids,
                 source_span_ids=span_ids_for_nodes(store, v_ids),
                 deontic_modality=mod,  # type: ignore[arg-type]
@@ -90,6 +98,7 @@ def evaluate_bo_clauses(
                     else []
                 ),
                 "PROHIBITION",
+                metric="bo_nominee_shield",
             )
         ebos_d = m.get("ebos_lodgement_max_days")
         if isinstance(ebos_d, (int, float)) and float(ebos_d) > 14.0:
@@ -117,6 +126,7 @@ def evaluate_bo_clauses(
                     "unit": "days",
                     "label": f"e-BOS {hr:+g}d vs 14d floor",
                 },
+                metric="ebos_lodgement_max_days",
             )
         ret_y = m.get("bo_retention_min_years")
         if isinstance(ret_y, (int, float)) and float(ret_y) < 7.0:
@@ -138,6 +148,7 @@ def evaluate_bo_clauses(
                     "unit": "years",
                     "label": f"BO Ret {hr:+g}y vs 7y floor",
                 },
+                metric="bo_retention_min_years",
             )
         if (
             m.get("bo_disclosure_excluded")
@@ -158,6 +169,17 @@ def evaluate_bo_clauses(
                     else []
                 ),
                 "OBLIGATION",
+                metric=next(
+                    (
+                        k
+                        for k in (
+                            "bo_disclosure_excluded",
+                            "bo_unilateral_exemption_claim",
+                        )
+                        if m.get(k)
+                    ),
+                    "",
+                ),
             )
     return findings
 

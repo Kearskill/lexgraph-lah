@@ -6,6 +6,7 @@ import re
 from datetime import date
 from typing import TYPE_CHECKING, Literal
 
+from lexgraph_lah.compliance.clause_edits import edits_where
 from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.graph.cybercrimes_statutes import get_cybercrimes_commencement_date
 from lexgraph_lah.ingestion.text_canonicalizer import canonicalize_legal_text
@@ -122,6 +123,12 @@ def evaluate_cybercrimes_clauses(
                         severity=RiskSeverity.MEDIUM if pend else sev,
                         rationale=f"{pfx}{rat}",
                         recommended_redline=red,
+                        edits=edits_where(
+                            c.text,
+                            lambda s, key=mk: key in extract_cybercrimes_metrics(s),  # type: ignore[misc]
+                            red,
+                            cat,
+                        ),
                         violated_statute_ids=v_ids,
                         source_span_ids=_rl.span_ids_for(store, v_ids),
                         deontic_modality="PRE_COMMENCEMENT_ADVISORY" if pend else mod,

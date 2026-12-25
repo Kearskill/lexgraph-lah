@@ -6,10 +6,11 @@ import io
 import re
 import time
 import unicodedata
-import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from typing import Any, Literal
+
+from lxml import etree
 
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import ooxml as _ox
@@ -20,11 +21,11 @@ from lexgraph_lah.schemas.domain import (
     DocumentSecurityReport,
     RiskSeverity,
 )
+from lexgraph_lah.security.word_visibility import Hidden, WordVisibility
 from lexgraph_lah.telemetry.cost_tracker import compute_telemetry_summary
 
 SecurityFinding = DocumentSecurityFinding
-_W_URI, _R_URI = _ox.W_URI, _ox.R_URI
-_W_NS = f"{{{_W_URI}}}"
+_W_NS = f"{{{_ox.W_URI}}}"
 SecurityCategory = Literal[
     "HIDDEN_OOXML_TEXT",
     "HIDDEN_FONT_SIZE",
@@ -212,24 +213,6 @@ def normalize_and_scan_unicode(
     return w
 
 
-_RGB_RE = re.compile(r"[0-9a-f]{6}")
-
-
-def blends_in(text_color: str | None, background: str | None) -> bool:
-    """True when RRGGBB text can hardly be told from the colour behind it."""
-    pair = [(c or "").strip().lstrip("#").lower() for c in (text_color, background)]
-    if not all(_RGB_RE.fullmatch(c) for c in pair):
-        return False
-    text, behind = (bytes.fromhex(c) for c in pair)
-    return max(abs(a - b) for a, b in zip(text, behind, strict=True)) <= 15
-
-
-def _is_near_white_hex(raw_color: str | None) -> bool:
-    return (raw_color or "").strip().lower() == "white" or blends_in(
-        raw_color, "ffffff"
-    )
-
-
 def _highest_severity(findings: list[DocumentSecurityFinding]) -> RiskSeverity:
     return (
         max(findings, key=lambda f: _rl.SEVERITY_RANK[f.severity]).severity
@@ -315,49 +298,6 @@ def _filter_visible_line_for_ipi(
         else:
             clean.append(sc)
     return " ".join(clean).strip()
-
-
-def _detect_run_hidden_reason(
-    rpr: ET.Element | None,
-) -> tuple[SecurityCategory, RiskSeverity, str] | None:
-    if rpr is None:
-        return None
-    for tag, rat in (
-        (
-            "vanish",
-            "OOXML <w:vanish/> property hides text from human reviewers while exposing it to naive LLM parsers.",
-        ),
-        (
-            "webHidden",
-            "OOXML <w:webHidden/> property hides text run from rendered document views.",
-        ),
-    ):
-        if (el := rpr.find(f"{_W_NS}{tag}")) is not None and (
-            el.attrib.get(f"{_W_NS}val") or "true"
-        ).strip().lower() not in {"0", "false", "off"}:
-            return "HIDDEN_OOXML_TEXT", RiskSeverity.CRITICAL, rat
-    for st in (f"{_W_NS}sz", f"{_W_NS}szCs"):
-        if (el := rpr.find(st)) is not None and (
-            rs := el.attrib.get(f"{_W_NS}val")
-        ) is not None:
-            try:
-                if float(rs) <= 2.0:
-                    return (
-                        "HIDDEN_FONT_SIZE",
-                        RiskSeverity.HIGH,
-                        f"Microscopic OOXML font size (sz={rs} half-points <= 1pt) obscures hidden text.",
-                    )
-            except ValueError:
-                pass
-    if (ce := rpr.find(f"{_W_NS}color")) is not None and _is_near_white_hex(
-        cv := ce.attrib.get(f"{_W_NS}val")
-    ):
-        return (
-            "NEAR_WHITE_TEXT",
-            RiskSeverity.HIGH,
-            f"Near-white OOXML text color (#{cv}) conceals text against white pages.",
-        )
-    return None
 
 
 class ZipBombError(ValueError):
@@ -476,7 +416,7 @@ def _load_safe_xml_part(
     *,
     malformed_excerpt: str,
     malformed_rationale: str,
-) -> tuple[ET.Element, bytes] | None:
+) -> tuple[etree._Element, bytes] | None:
     raw = zf.read(part_name)
     if len(raw) > settings.docx_max_xml_part_bytes:
         _push(
@@ -492,8 +432,8 @@ def _load_safe_xml_part(
         )
         return None
     try:
-        return ET.fromstring(raw), raw
-    except ET.ParseError:
+        return _ox.parse_xml(raw), raw
+    except ValueError:
         _push(
             findings,
             None,
@@ -545,6 +485,7 @@ def _inspect_docx_security(
         names = zf.namelist()
         if "word/document.xml" not in names:
             raise ValueError("Invalid .docx archive: missing word/document.xml")
+        seen = WordVisibility.of(zf)
         for name in names:
             if _is_binary_part(name):
                 _push(
@@ -598,22 +539,7 @@ def _inspect_docx_security(
                         quarantined=quar,
                     )
                     hid = next(
-                        (
-                            hr
-                            for el in cm.iter(f"{_W_NS}p")
-                            if (
-                                hr := _detect_run_hidden_reason(
-                                    el.find(f"{_W_NS}pPr/{_W_NS}rPr")
-                                )
-                            )
-                        ),
-                        None,
-                    ) or next(
-                        (
-                            hr
-                            for el in cm.iter(f"{_W_NS}r")
-                            if (hr := _detect_run_hidden_reason(el.find(f"{_W_NS}rPr")))
-                        ),
+                        (h for r in cm.iter(f"{_W_NS}r") if (h := _hides(seen, r))),
                         None,
                     )
                     hit = _extract_matching_ipi(ct) or (
@@ -667,10 +593,7 @@ def _inspect_docx_security(
                     kw in el.tag.lower() for el in pr.iter() for kw in _TAG_SIGNAL_KWS
                 )
                 ihit = _extract_matching_ipi(joined) if joined else None
-                hid_e = is_e and any(
-                    _detect_run_hidden_reason(r.find(f"{_W_NS}rPr"))
-                    for r in pr.iter(f"{_W_NS}r")
-                )
+                hid_e = is_e and any(_hides(seen, r) for r in pr.iter(f"{_W_NS}r"))
                 if tag_sig or ihit or hid_e:
                     cat: SecurityCategory = (
                         (
@@ -723,22 +646,19 @@ def _inspect_docx_security(
             ):
                 continue
             for pi, para in enumerate(loaded[0].iter(f"{_W_NS}p"), 1):
-                ph, vis = (
-                    _detect_run_hidden_reason(para.find(f"{_W_NS}pPr/{_W_NS}rPr")),
-                    list[str](),
+                vis = list[str]()
+                # The words in a text box belong to the paragraphs of that box.
+                runs = (
+                    r
+                    for r in para.iter(f"{_W_NS}r")
+                    if next(r.iterancestors(f"{_W_NS}p")) is para
                 )
-                for ri, run in enumerate(para.findall(f".//{_W_NS}r"), 1):
-                    rs = "".join(
-                        t.text
-                        for t in run.iter()
-                        if t.tag in {f"{_W_NS}t", f"{_W_NS}delText"} and t.text
-                    )
+                for ri, run in enumerate(runs, 1):
+                    rs = "".join(t.text or "" for t in _iter_paragraph_text_elems(run))
                     if not rs.strip():
                         if rs:
                             vis.append(rs)
-                    elif (
-                        hr := ph or _detect_run_hidden_reason(run.find(f"{_W_NS}rPr"))
-                    ) is not None:
+                    elif (hr := seen.hidden(run)) is not None:
                         _push(
                             findings,
                             quar,
@@ -952,8 +872,8 @@ def _inspect_text_security(
     return "\n".join(lines).strip(), findings, quar
 
 
-def _iter_paragraph_text_elems(p_elem: ET.Element) -> list[ET.Element]:
-    out: list[ET.Element] = []
+def _iter_paragraph_text_elems(p_elem: etree._Element) -> list[etree._Element]:
+    out: list[etree._Element] = []
     for ch in p_elem:
         if ch.tag in {f"{_W_NS}t", f"{_W_NS}delText"}:
             out.append(ch)
@@ -977,7 +897,7 @@ def _slice_out(
     return "".join(parts)
 
 
-def _scrub_split_run_ipi_in_paragraph(p_elem: ET.Element) -> None:
+def _scrub_split_run_ipi_in_paragraph(p_elem: etree._Element) -> None:
     t_els = [t for t in _iter_paragraph_text_elems(p_elem) if t.text]
     if not t_els or not (joined := "".join(t.text or "" for t in t_els)).strip():
         return
@@ -1040,28 +960,31 @@ def _scrub_split_run_ipi_in_paragraph(p_elem: ET.Element) -> None:
         tr.text = ""
 
 
+def _hides(seen: WordVisibility, run: etree._Element) -> Hidden | None:
+    """Says why nobody can see the words of a run, if it has any."""
+    words = "".join(t.text or "" for t in _iter_paragraph_text_elems(run))
+    return seen.hidden(run) if words.strip() else None
+
+
 def _strip_hidden_runs_from_elem(
-    elem: ET.Element, parent_hidden: bool = False, *, inside_paragraph: bool = False
+    elem: etree._Element, seen: WordVisibility, *, inside_paragraph: bool = False
 ) -> None:
     for ch in list(elem):
         if ch.tag == f"{_W_NS}p":
-            ph = (
-                parent_hidden
-                or _detect_run_hidden_reason(ch.find(f"{_W_NS}pPr/{_W_NS}rPr"))
-                is not None
-            )
-            _strip_hidden_runs_from_elem(ch, parent_hidden=ph, inside_paragraph=True)
-            if not ph:
-                _scrub_split_run_ipi_in_paragraph(ch)
+            _strip_hidden_runs_from_elem(ch, seen, inside_paragraph=True)
+            _scrub_split_run_ipi_in_paragraph(ch)
         elif ch.tag == f"{_W_NS}r":
-            if (
-                parent_hidden
-                or _detect_run_hidden_reason(ch.find(f"{_W_NS}rPr")) is not None
-            ):
-                elem.remove(ch)
-                continue
-            for te in ch.iter():
-                if te.tag in {f"{_W_NS}t", f"{_W_NS}delText"} and te.text:
+            if _hides(seen, ch) is not None:
+                # The run may also hold a part of a field, which has to stay complete.
+                for te in _iter_paragraph_text_elems(ch):
+                    if (holder := te.getparent()) is not None:
+                        holder.remove(te)
+                if all(c.tag == f"{_W_NS}rPr" for c in ch):
+                    elem.remove(ch)
+                    continue
+            _strip_hidden_runs_from_elem(ch, seen)  # the paragraphs of a text box
+            for te in list(_iter_paragraph_text_elems(ch)):
+                if te.text:
                     o, tf = te.text, list[DocumentSecurityFinding]()
                     fn = (
                         normalize_and_scan_unicode
@@ -1086,9 +1009,7 @@ def _strip_hidden_runs_from_elem(
                     elif cl != o:
                         te.text = cl
         else:
-            _strip_hidden_runs_from_elem(
-                ch, parent_hidden=parent_hidden, inside_paragraph=inside_paragraph
-            )
+            _strip_hidden_runs_from_elem(ch, seen, inside_paragraph=inside_paragraph)
 
 
 def _clean_xml_text_node(raw: str, *, despoof: bool) -> str:
@@ -1108,8 +1029,6 @@ def sanitize_docx_bytes(
     rep = scan_document_security(
         document_id=document_id, file_bytes=data, filename="upload.docx"
     )
-    ET.register_namespace("w", _W_URI)
-    ET.register_namespace("r", _R_URI)
     drops = {
         f.location
         for f in rep.findings
@@ -1133,6 +1052,7 @@ def sanitize_docx_bytes(
         zipfile.ZipFile(io.BytesIO(data), "r") as zin,
         zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zout,
     ):
+        seen = WordVisibility.of(zin)
         for info in zin.infolist():
             nm = info.filename
             if _is_binary_part(nm) or nm in drops:
@@ -1140,26 +1060,26 @@ def sanitize_docx_bytes(
             rp = zin.read(nm)
             if _is_body_xml_name(nm):
                 try:
-                    rt = ET.fromstring(rp)
-                    _strip_hidden_runs_from_elem(rt)
+                    rt = _ox.parse_xml(rp)
+                    _strip_hidden_runs_from_elem(rt, seen)
                     ds = nm in hparts
                     for el in rt.iter():
                         if el.text:
                             el.text = _clean_xml_text_node(el.text, despoof=ds)
                         if el.tail:
                             el.tail = _clean_xml_text_node(el.tail, despoof=ds)
-                    rp = ET.tostring(rt, encoding="utf-8", xml_declaration=True)
-                except ET.ParseError as exc:
+                    rp = _ox.lxml_bytes(rt)
+                except ValueError as exc:
                     if nm == "word/document.xml":
                         raise ValueError(f"Malformed OOXML payload in '{nm}'.") from exc
             elif nm.lower() == "word/comments.xml" and dcmts:
                 try:
-                    cr = ET.fromstring(rp)
+                    cr = _ox.parse_xml(rp)
                     for ci, cm in enumerate(list(cr.findall(f"{_W_NS}comment")), 1):
                         if ci in dcmts:
                             cr.remove(cm)
-                    rp = ET.tostring(cr, encoding="utf-8", xml_declaration=True)
-                except ET.ParseError:
+                    rp = _ox.lxml_bytes(cr)
+                except ValueError:
                     pass
             zout.writestr(nm, rp)
     return buf.getvalue(), rep

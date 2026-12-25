@@ -112,7 +112,7 @@ def analyze_document(
         regime: str,
         node_ids: list[str],
         wording: str,
-        edit: tuple[int, int, str] | None,
+        edits: list[tuple[int, int, str]],
     ) -> None:
         data: dict[str, Any] = {
             "regime": regime,
@@ -122,12 +122,14 @@ def analyze_document(
             "exposure_gap_myr": str(exposure.unhedged_exposure_gap_myr),
             "prevalence_note": _PREVALENCE,
         }
-        if edit:
-            start, end, new_text = edit
-            data["fix"] = {
-                "range": char_span_to_lsp_range(text, start, end),
-                "newText": new_text,
-            }
+        if edits:
+            data["fix"] = [
+                {
+                    "range": char_span_to_lsp_range(text, start, end),
+                    "newText": new_text,
+                }
+                for start, end, new_text in edits
+            ]
         diags.append(
             {
                 "range": char_span_to_lsp_range(text, *span),
@@ -139,7 +141,7 @@ def analyze_document(
             }
         )
 
-    for code, start, end, issue, edit in check_clauses(
+    for code, start, end, issue, edits in check_clauses(
         text, regimes=applicable, as_of=eff_date, scope=territorial_scope
     ):
         _add(
@@ -150,7 +152,7 @@ def analyze_document(
             regime=get_default_temporal_store().nodes[issue.node_ids[0]].regime_code,
             node_ids=issue.node_ids,
             wording=" | BM: ".join(issue.redlines),
-            edit=edit,
+            edits=edits,
         )
     for rule, node_ids, m in _phrases(text, regimes, eff_date):
         _add(
@@ -161,7 +163,7 @@ def analyze_document(
             regime=rule["regime"],
             node_ids=node_ids,
             wording=rule["replacement"],
-            edit=(*m.span(), in_language_of(m[0], rule["replacement"])),
+            edits=[(*m.span(), in_language_of(m[0], rule["replacement"]))],
         )
 
     # Having no cap at all is not a cap that fails to hold.
@@ -182,7 +184,7 @@ def analyze_document(
             regime=w.regime_code,
             node_ids=[],
             wording=_CAP_WORDING,
-            edit=(*cap.span(), in_language_of(cap[0], _CAP_WORDING)),
+            edits=[(*cap.span(), in_language_of(cap[0], _CAP_WORDING))],
         )
 
     return diags, extract_symbols(text), exposure

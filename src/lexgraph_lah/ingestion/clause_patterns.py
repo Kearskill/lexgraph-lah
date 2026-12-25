@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import re
 
-from lexgraph_lah.ingestion.text_canonicalizer import SLA_WORD_NUM_REGEX_ALT
+from lexgraph_lah.ingestion.text_canonicalizer import (
+    NUMBER_AGAIN,
+    SLA_WORD_NUM_REGEX_ALT,
+)
 
 
 def _rx(pattern: str) -> re.Pattern[str]:
@@ -524,6 +527,9 @@ AUDIT = Protection(
     rights=True,
     near=140,
 )
+GRANTS_RE = _rx(
+    r"\b(?:shall|must|will|may|can|rights?|entitled|grants?|allows?|permits?|hendaklah|mesti|akan|boleh|berhak|hak|membenarkan|memberi(?:kan)?)\b"
+)
 AUDIT_TOPIC_RE = _rx(
     r"""\b(?:audit\w*|inspect\w*|examin\w*|access\w*|assess\w*|review\w*|visit\w*|entry|enter|admit\w*|check\w*|look|premises
     |records?|logs?|data\s+cent(?:re|er)s?|questions?|cooperat\w*|co-operat\w*|(?:mem|pem|di)p?eriksa\w*|\w*audit\w*|\w*akses\w*
@@ -712,7 +718,7 @@ HARMLESS_INCIDENT_RE = _rx(
 )
 PERIOD_RE = _rx(
     rf"""\b(?P<num>\d+(?:\.\d+)?|{SLA_WORD_NUM_REGEX_ALT}|an?|se|several|beberapa)
-    (?:\s*\(\s*\d+(?:\.\d+)?\s*\))?(?:\s*-\s*|\s*)
+    {NUMBER_AGAIN}(?:\s*-\s*|\s*)
     (?:business\s+|calendar\s+|working\s+)?
     (?P<unit>minutes?|minit|hours?|hrs?|jam|days?|hari|weeks?|minggu|fortnights?|months?|bulan|years?|tahun)\b"""
 )

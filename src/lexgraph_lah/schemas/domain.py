@@ -440,6 +440,13 @@ class StatutoryNode(_ActRef):
     deontic_constraints: list[DeonticConstraint] = Field(default_factory=list)
 
     @property
+    def reference(self) -> str:
+        """The citation, with the gazette notification that goes with it."""
+        if self.gazette_ref and self.gazette_ref not in self.citation:
+            return f"{self.citation} [{self.gazette_ref}]"
+        return self.citation
+
+    @property
     def normalized_language(self) -> Literal["ms", "en"]:
         return "ms" if self.language.lower() in {"bm", "ms"} else "en"
 
@@ -836,6 +843,20 @@ class ComplianceAttestationManifest(_AttCore):
     chain_hash: str = ""
 
 
+class ClauseEdit(BaseModel):
+    """One change to a clause: its characters from `start` to `end` become `new_text`.
+
+    Nothing is taken out when `start` equals `end`. Wording that begins with a line break
+    goes in a paragraph of its own.
+    """
+
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    new_text: str
+    # The problems it puts right, each with the full sentence that does so.
+    fixes: dict[str, str] = Field(default_factory=dict)
+
+
 class ClauseAudit(BaseModel):
     clause_id: str
     category: str
@@ -843,6 +864,9 @@ class ClauseAudit(BaseModel):
     severity: RiskSeverity
     rationale: str
     recommended_redline: str
+    # The changes to `exact_quote` that the suggestion comes down to. An empty list means
+    # that it is advice; None means that it replaces the whole quotation.
+    edits: list[ClauseEdit] | None = None
     violated_statute_ids: list[str] = Field(default_factory=list)
     source_span_ids: list[str] = Field(default_factory=list)
     overriding_clause_id: str | None = None
@@ -1387,6 +1411,12 @@ class ClauseRedlineDelta(BaseModel):
     source_span_ids: list[str] = Field(default_factory=list)
     rationale: str = ""
     recommended_counter_redline: str = ""
+    # The changes to `proposed_text` that put it right; None when they were not worked out.
+    edits: list[ClauseEdit] | None = None
+    # What to tell the counterparty, in the language of the clause.
+    margin_note: str = ""
+    suggested_disposition: CounselDisposition | None = None
+    paragraph_index: int | None = None  # of its paragraph in the .docx file
 
 
 class CounterpartyRedlineDiff(_DocId, _AsOf, _Scope, _Regimes, _SessOpt, _TelDisc):

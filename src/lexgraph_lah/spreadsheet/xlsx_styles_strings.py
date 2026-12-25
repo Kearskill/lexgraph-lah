@@ -7,10 +7,8 @@ import zipfile
 from lxml import etree
 
 from lexgraph_lah.schemas.domain import DocumentSecurityFinding, RiskSeverity
-from lexgraph_lah.security.doc_firewall import (
-    _filter_visible_line_for_ipi,
-    blends_in,
-)
+from lexgraph_lah.security.doc_firewall import _filter_visible_line_for_ipi
+from lexgraph_lah.security.word_visibility import blends_in
 from lexgraph_lah.spreadsheet.xlsx_firewall_rules import (
     MAIN_NS,
     add_xlsx_finding,

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.core.clock import today
 from lexgraph_lah.ingestion.text_canonicalizer import (
+    NUMBER_AGAIN,
     SLA_WORD_NUM_REGEX_ALT,
     canonicalize_legal_text,
     parse_word_or_numeric_token,
@@ -64,7 +65,7 @@ _RM_MULT = {
     "bilion": 1e9,
 }
 _DEADLINE_RE = re.compile(
-    rf"\b(?P<num>\d+(?:\.\d+)?|{SLA_WORD_NUM_REGEX_ALT})(?:\s*\(\s*\d+(?:\.\d+)?\s*\))?(?:\s*-\s*|\s+)(?:(?:working|calendar|business|hari)\s+)?(?P<unit>mins?|minutes?|minit|hrs?|hours?|days?|weeks?|months?|years?|jam|hari|minggu|bulan|tahun)\b",
+    rf"\b(?P<num>\d+(?:\.\d+)?|{SLA_WORD_NUM_REGEX_ALT}){NUMBER_AGAIN}(?:\s*-\s*|\s+)(?:(?:working|calendar|business|hari)\s+)?(?P<unit>mins?|minutes?|minit|hrs?|hours?|days?|weeks?|months?|years?|jam|hari|minggu|bulan|tahun)\b",
     re.IGNORECASE,
 )
 

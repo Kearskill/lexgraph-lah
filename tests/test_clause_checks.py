@@ -18,7 +18,7 @@ from lexgraph_lah.core.rules import has_any
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.ingestion.clause_facts import clause_metrics, read_incident_notice
-from lexgraph_lah.ingestion.contract_ast import _extract_clause_metrics
+from lexgraph_lah.ingestion.contract_ast import extract_clause_metrics
 from lexgraph_lah.lsp.diagnostics import analyze_document
 from lexgraph_lah.negotiation.docx_redline_critic import (
     analyze_counterparty_docx_redlines,
@@ -312,7 +312,7 @@ def test_longer_keywords_still_match_word_forms():
 
 
 def test_an_ordinary_delay_clause_is_not_an_insolvency_clause():
-    metrics = _extract_clause_metrics(
+    metrics = extract_clause_metrics(
         "On becoming aware of a delay, the Contractor shall pay the Employer RM 5,000 per day."
     )
     assert not [m for m in metrics if m.startswith("insolvency")]

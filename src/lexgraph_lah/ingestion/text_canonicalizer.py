@@ -233,6 +233,10 @@ _ENGLISH_WORDS_RE = re.compile(
 )
 
 
+# "ten (10)" and "10 (ten)": the number again, in brackets.
+NUMBER_AGAIN = rf"(?:\s*\(\s*(?:\d+(?:\.\d+)?|{SLA_WORD_NUM_REGEX_ALT})\s*\))?"
+
+
 def is_malay(text: str) -> bool:
     """True when a clause is written in Malay, even if it borrows English terms."""
     low = text.lower()
@@ -246,6 +250,7 @@ def in_language_of(clause_text: str, wording: str) -> str:
 
 
 __all__ = [
+    "NUMBER_AGAIN",
     "SLA_WORD_NUMBERS",
     "SLA_WORD_NUM_REGEX_ALT",
     "canonicalize_legal_text",

@@ -45,6 +45,8 @@ let PIT_SPANS_BY_ID = {};
 let LAST_MODE = 'audit';
 let LAST_DRAWER_NODE_ID = 'PDPA-2010-SEC-9-V2';
 let LAST_FINDINGS_BY_IDX = [];
+// Findings that counsel turned down; they are left out of the exported file.
+const REJECTED_FINDINGS = new WeakSet();
 let LAST_NEG_DELTAS = [];
 let LAST_NEG_SESSION_ID = null;
 let LAST_NEG_DOCX_BASE64 = null;
@@ -183,6 +185,46 @@ function apiFetch(url, options = {}) {
     headers['X-API-Key'] = CURRENT_API_KEY;
   }
   return fetch(url, Object.assign({}, options, { headers }));
+}
+
+// Why the server turned a request down, in words that can be shown.
+async function errorText(res) {
+  try {
+    const { detail } = await res.json();
+    if (Array.isArray(detail)) {
+      return detail.map(d => `${(d.loc || []).slice(1).join('.')}: ${d.msg}`).join('; ');
+    }
+    if (detail && typeof detail === 'object') return detail.message || JSON.stringify(detail);
+    if (detail) return String(detail);
+  } catch (_) {}
+  return `the server answered with error ${res.status}`;
+}
+
+// The JSON answer to a request. An error answer is never passed on as a result.
+async function apiJson(url, options) {
+  const res = await apiFetch(url, options);
+  if (!res.ok) throw new Error(await errorText(res));
+  return res.json();
+}
+
+// Saves a file that the server sent, and says so when it sent an error instead.
+async function saveDownload(res, filename, problemTitle) {
+  if (!res.ok) {
+    showWorkbenchToast(problemTitle, await errorText(res), 'breach');
+    return null;
+  }
+  const blob = await res.blob();
+  if (!window.__LEXGRAPH_VISUAL_TEST__) {
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  }
+  return blob;
 }
 
 function spinnerSvgMarkup() {
@@ -701,6 +743,18 @@ async function handleContractDrop(evt) {
   if (file) await uploadContractFile(file);
 }
 
+// A check that did not run must not leave an earlier verdict on the page.
+function showCheckFailed(err) {
+  LAST_RESPONSE = null;
+  LAST_FINDINGS_BY_IDX = [];
+  const why = err instanceof Error ? err.message : String(err);
+  const badge = document.getElementById('overallRiskBadge');
+  badge.textContent = 'NOT CHECKED';
+  badge.className = 'status-badge status-warning';
+  document.getElementById('verdictSubheader').textContent = `The check did not run: ${why}`;
+  document.getElementById('findingsContainer').innerHTML = `<div class="trap-alert">The check did not run: ${escapeHtml(why)}</div>`;
+}
+
 async function uploadContractFile(file) {
   const statusEl = document.getElementById('uploadStatusLabel');
   const xlsxBtn = document.getElementById('downloadRemediatedXlsxBtn');
@@ -719,8 +773,7 @@ async function uploadContractFile(file) {
   formData.append('language', CURRENT_LANG_MODE);
 
   try {
-    const res = await apiFetch('/compliance/upload', { method: 'POST', body: formData });
-    const data = await res.json();
+    const data = await apiJson('/compliance/upload', { method: 'POST', body: formData });
     LAST_MODE = 'audit';
     LAST_RESPONSE = data;
     document.getElementById('docIdInput').value = data.document_id;
@@ -730,7 +783,8 @@ async function uploadContractFile(file) {
     statusEl.textContent = `Parsed ${file.name} (${data.contract_ast ? data.contract_ast.clauses.length : 0} AST clauses, PII scrubbed)`;
     renderAuditResponse(data);
   } catch (err) {
-    statusEl.textContent = `Upload failed: ${err}`;
+    statusEl.textContent = `Upload failed: ${err.message || err}`;
+    showCheckFailed(err);
   }
 }
 
@@ -746,16 +800,10 @@ async function downloadRemediatedXlsx() {
   formData.append('total_contract_value_myr', (document.getElementById('expTcvInput') || {}).value || '500000.00');
   try {
     const res = await apiFetch('/api/v1/spreadsheet/remediate-xlsx?format=xlsx', { method: 'POST', body: formData });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${LAST_UPLOADED_XLSX_FILE.name.replace(/\.xlsx$/i, '')}-reviewed.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    const name = LAST_UPLOADED_XLSX_FILE.name.replace(/\.xlsx$/i, '');
+    await saveDownload(res, `${name}-reviewed.xlsx`, 'Spreadsheet Review Failed');
+  } catch (err) {
+    showWorkbenchToast('Spreadsheet Review Failed', String(err), 'breach');
   } finally {
     setButtonLoading(btn, false);
   }
@@ -770,19 +818,17 @@ async function runComplianceAudit() {
   const payload = buildAuditPayload();
 
   try {
-    const res = await apiFetch(`/compliance/check?use_cache=${useCache}`, {
+    const data = await apiJson(`/compliance/check?use_cache=${useCache}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    const data = await res.json();
     LAST_MODE = 'audit';
     LAST_RESPONSE = data;
     renderAuditResponse(data);
     loadTenantUsage();
   } catch (err) {
-    document.getElementById('verdictSubheader').textContent = `Error running compliance audit: ${err}`;
-    document.getElementById('findingsContainer').innerHTML = `<div class="trap-alert">${escapeHtml(String(err))}</div>`;
+    showCheckFailed(err);
   } finally {
     setButtonLoading(btn, false);
   }
@@ -800,6 +846,8 @@ async function runSseComplianceStream() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
+    if (!res.ok) throw new Error(await errorText(res));
+    let finished = false;
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -831,6 +879,7 @@ async function runSseComplianceStream() {
           document.getElementById('liveBurnTickerMyr').textContent = `RM ${(parsed.estimated_cost_myr || 0).toFixed(6)}`;
           document.getElementById('trailNode1Tokens').textContent = `${parsed.total_tokens || 0} tok`;
         } else if (evType === 'complete') {
+          finished = true;
           LAST_MODE = 'audit';
           LAST_RESPONSE = parsed;
           renderAuditResponse(parsed);
@@ -838,8 +887,9 @@ async function runSseComplianceStream() {
         }
       }
     }
+    if (!finished) throw new Error('the connection ended before there was a result');
   } catch (err) {
-    document.getElementById('verdictSubheader').textContent = `SSE Stream error: ${err}`;
+    showCheckFailed(err);
   } finally {
     setButtonLoading(btn, false);
   }
@@ -850,8 +900,9 @@ async function downloadRedlineDocx() {
   setButtonLoading(btn, true, 'Compiling OOXML...');
   const payload = buildAuditPayload();
   payload.rehydrate_pii = true;
-  if (LAST_RESPONSE && LAST_RESPONSE.findings) {
-    payload.findings = LAST_RESPONSE.findings;
+  if (LAST_MODE === 'audit' && LAST_RESPONSE && LAST_RESPONSE.findings) {
+    // The file follows what counsel decided on this page.
+    payload.findings = LAST_RESPONSE.findings.filter(f => !REJECTED_FINDINGS.has(f));
   }
 
   try {
@@ -860,17 +911,9 @@ async function downloadRedlineDocx() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${payload.document_id}_redlined.docx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    await saveDownload(res, `${payload.document_id}_redlined.docx`, 'Word Export Failed');
   } catch (err) {
-    document.getElementById('verdictSubheader').textContent = `DOCX export error: ${err}`;
+    showWorkbenchToast('Word Export Failed', String(err), 'breach');
   } finally {
     setButtonLoading(btn, false);
   }
@@ -890,17 +933,16 @@ async function runPdpaScan() {
   };
 
   try {
-    const res = await apiFetch('/api/v1/compliance/scan', {
+    const data = await apiJson('/api/v1/compliance/scan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    const data = await res.json();
     LAST_MODE = 'scan';
     LAST_RESPONSE = data;
     renderPdpaScanResponse(data);
   } catch (err) {
-    document.getElementById('verdictSubheader').textContent = `Error running PDPA scan: ${err}`;
+    showCheckFailed(err);
   } finally {
     setButtonLoading(btn, false);
   }
@@ -919,7 +961,7 @@ async function runDemoPortfolioBlast() {
   const fromDate = toDate > '2024-06-15' ? '2024-06-15' : '2020-01-01';
 
   try {
-    const res = await apiFetch('/api/v1/portfolio/blast-radius', {
+    const data = await apiJson('/api/v1/portfolio/blast-radius', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -935,7 +977,6 @@ async function runDemoPortfolioBlast() {
         ]
       })
     });
-    const data = await res.json();
     card.classList.remove('hidden');
     sumEl.textContent = `${data.total_contracts_scanned} scanned | ${data.impacted_contracts_count} impacted | ${data.newly_non_compliant_count} newly non-compliant | $0.00 USD`;
     listEl.innerHTML = (data.ranked_impacts || []).map(item => `
@@ -1139,7 +1180,7 @@ function renderAuditResponse(data) {
     }
   });
 
-  const risk = data.overall_risk || 'LOW';
+  const risk = data.overall_risk || 'UNKNOWN';
   const verdictLabel = data.is_abstained
     ? 'ABSTAINED'
     : (risk === 'LOW' ? 'LOW RISK — NO CONFLICT FOUND' : (risk === 'MEDIUM' ? 'MEDIUM RISK — ESCALATE' : `${risk} RISK — BREACH`));
@@ -1322,6 +1363,14 @@ async function submitHitlReview(fIdx, decision) {
     statusEl.innerHTML = `<span class="status-badge status-compliant">Recorded ${escapeHtml(rec.review_id)} (${escapeHtml(rec.decision)}) &middot; Ed25519 ${escapeHtml(rec.attestation_manifest_id)} &middot; PII Redacted: ${rec.pii_redaction_count}</span>`;
     const box = document.getElementById(`hitlModifyBox_${fIdx}`);
     if (box) box.classList.add('hidden');
+    REJECTED_FINDINGS.delete(finding);
+    if (decision === 'REJECT_FALSE_POSITIVE') REJECTED_FINDINGS.add(finding);
+    if (decision === 'MODIFY_REDLINE') {
+      finding.recommended_redline = modText;
+      finding.edits = null;
+      const shown = document.querySelector(`#findingCard_${fIdx} .redline-prose`);
+      if (shown) shown.textContent = modText;
+    }
   } catch (err) {
     statusEl.textContent = `HITL request error: ${err}`;
   }
@@ -1375,7 +1424,7 @@ function renderPdpaScanResponse(data) {
   renderPiiSummary(data.pii_scrub);
   renderPersonaCard(data);
 
-  const risk = data.overall_risk || 'LOW';
+  const risk = data.overall_risk || 'UNKNOWN';
   const rBadge = document.getElementById('overallRiskBadge');
   rBadge.textContent = data.is_abstained ? 'ABSTAINED' : `${risk} (${data.compliance_score_pct}% OF CHECKS PASSED)`;
   rBadge.className = data.is_abstained ? 'status-badge status-warning' : statusBadgeClass(risk);
@@ -1463,14 +1512,14 @@ async function uploadCounterpartyDocx(evt) {
   formData.append('regimes', CURRENT_REGIMES.join(','));
   formData.append('territorial_scope', CURRENT_SCOPE);
   try {
-    const res = await apiFetch('/api/v1/negotiation/diff-docx', { method: 'POST', body: formData });
-    const data = await res.json();
+    const data = await apiJson('/api/v1/negotiation/diff-docx', { method: 'POST', body: formData });
     LAST_NEG_SESSION_ID = data.audit_session_id || null;
     NEG_DISPOSITIONS = {};
     statusEl.textContent = `Parsed ${file.name}: ${data.regression_count} regression(s), ${data.comment_conflict_count} comment conflict(s)`;
     renderCounterpartyDiff(data);
   } catch (err) {
-    statusEl.textContent = `Upload failed: ${err}`;
+    statusEl.textContent = `Upload failed: ${err.message || err}`;
+    renderCounterpartyFailure(err);
   }
 }
 
@@ -1481,7 +1530,7 @@ async function runCounterpartyDiff() {
   LAST_NEG_DOCX_BASE64 = null;
 
   try {
-    const res = await apiFetch('/api/v1/negotiation/diff-docx', {
+    const data = await apiJson('/api/v1/negotiation/diff-docx', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1493,15 +1542,21 @@ async function runCounterpartyDiff() {
         proposed_text: document.getElementById('negProposedInput').value.trim()
       })
     });
-    const data = await res.json();
     LAST_NEG_SESSION_ID = data.audit_session_id || null;
     NEG_DISPOSITIONS = {};
     renderCounterpartyDiff(data);
   } catch (err) {
-    document.getElementById('negDeltasContainer').innerHTML = `<div class="trap-alert">${escapeHtml(String(err))}</div>`;
+    renderCounterpartyFailure(err);
   } finally {
     setButtonLoading(btn, false);
   }
+}
+
+function renderCounterpartyFailure(err) {
+  LAST_NEG_DELTAS = [];
+  LAST_NEG_SESSION_ID = null;
+  document.getElementById('negOverallRisk').textContent = 'NOT CHECKED';
+  document.getElementById('negDeltasContainer').innerHTML = `<div class="trap-alert">The changes were not checked: ${escapeHtml(err.message || String(err))}</div>`;
 }
 
 function setNegDisposition(idx, dispositionValue) {
@@ -1514,7 +1569,7 @@ function renderCounterpartyDiff(data) {
   document.getElementById('negRegCount').textContent = data.regression_count ?? 0;
   document.getElementById('negConflictCount').textContent = data.comment_conflict_count ?? 0;
   document.getElementById('negAcceptCount').textContent = data.compliant_accept_count ?? 0;
-  document.getElementById('negOverallRisk').textContent = data.overall_risk || 'LOW';
+  document.getElementById('negOverallRisk').textContent = data.overall_risk || 'UNKNOWN';
   const deltas = data.clause_deltas || [];
   LAST_NEG_DELTAS = deltas;
   const box = document.getElementById('negDeltasContainer');
@@ -1527,10 +1582,7 @@ function renderCounterpartyDiff(data) {
     const statBtns = (d.violated_statute_ids || []).map(sid =>
       `<button type="button" class="status-badge status-accent" style="cursor:pointer;" onclick="inspectNegDelta(${idx}, '${escapeHtml(sid)}')">${escapeHtml(sid)}</button>`
     ).join(' ');
-    const defaultDisp = (d.classification === 'COMPLIANT_ACCEPT' || d.classification === 'NEUTRAL_EDIT')
-      ? 'ACCEPT_COUNTERPARTY'
-      : 'COUNTER_PROPOSE_FALLBACK';
-    const selectedDisp = NEG_DISPOSITIONS[d.clause_id] || defaultDisp;
+    const selectedDisp = NEG_DISPOSITIONS[d.clause_id] || d.suggested_disposition || 'ESCALATE_COMMENT_ONLY';
     NEG_DISPOSITIONS[d.clause_id] = selectedDisp;
     return `
       <div class="finding-card severity-${escapeHtml(d.classification)}">
@@ -1675,8 +1727,7 @@ function inspectNegDelta(idx, statuteId) {
 async function loadSampleDealRoomPacket(preset = 'cloud4') {
   const box = document.getElementById('dealRoomJsonInput');
   try {
-    const res = await apiFetch(`/api/v1/deal-room/sample-packet?preset=${encodeURIComponent(preset)}`);
-    const data = await res.json();
+    const data = await apiJson(`/api/v1/deal-room/sample-packet?preset=${encodeURIComponent(preset)}`);
     if (box) {
       box.value = JSON.stringify(data, null, 2);
     }
@@ -1813,7 +1864,7 @@ function renderDealRoomReport(rep) {
   document.getElementById('drDocCount').textContent = String((rep.documents || []).length);
   document.getElementById('drEdgeCount').textContent = String((rep.precedence_edges || []).length);
   document.getElementById('drConflictCount').textContent = String((rep.conflicts || []).length);
-  document.getElementById('drOverallRisk').textContent = rep.overall_risk || 'LOW';
+  document.getElementById('drOverallRisk').textContent = rep.overall_risk || 'UNKNOWN';
   const cBadge = document.getElementById('drCoherentBadge');
   if (cBadge) {
     cBadge.textContent = rep.is_coherent ? 'COHERENT' : `${(rep.conflicts || []).length} CONFLICT(S)`;
@@ -1961,8 +2012,7 @@ async function runDealRoomVerification() {
     if (box && box.value.trim()) {
       reqObj = JSON.parse(box.value);
     } else {
-      const sampleRes = await apiFetch('/api/v1/deal-room/sample-packet?preset=fintech5');
-      reqObj = await sampleRes.json();
+      reqObj = await apiJson('/api/v1/deal-room/sample-packet?preset=fintech5');
       if (box) box.value = JSON.stringify(reqObj, null, 2);
     }
     const res = await apiFetch('/api/v1/deal-room/verify', {
@@ -1993,25 +2043,11 @@ async function compileOmnibusAddendum() {
       `/api/v1/deal-room/${encodeURIComponent(LAST_DEAL_ROOM_PACKET_ID)}/compile-omnibus-addendum`,
       { method: 'POST' }
     );
-    if (!res.ok) {
-      const errData = await res.json();
-      showWorkbenchToast('Omnibus Compile Error', String(errData.detail || res.status), 'breach');
-      return;
-    }
-    const blob = await res.blob();
+    const blob = await saveDownload(res, `${LAST_DEAL_ROOM_PACKET_ID}-omnibus-addendum.docx`, 'Omnibus Compile Error');
+    if (!blob) return;
     const outSha = detVisualVal(res.headers.get('X-Lexgraph-Output-Sha256') || '-', '9b42d6e0f3f7a812').slice(0, 16);
     const attId = detVisualVal(res.headers.get('X-Lexgraph-Attestation-Id') || '-', 'ATT-DET-OMNB-0001');
     const byteLabel = detVisualVal(String(blob.size), '14820');
-    if (!window.__LEXGRAPH_VISUAL_TEST__) {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${LAST_DEAL_ROOM_PACKET_ID}-omnibus-addendum.docx`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    }
     if (receiptBox) {
       receiptBox.classList.remove('hidden');
       receiptBox.innerHTML = `Omnibus .docx Ready: <strong>${escapeHtml(LAST_DEAL_ROOM_PACKET_ID)}-omnibus-addendum.docx</strong> (${escapeHtml(byteLabel)} bytes) &middot; SHA-256: <strong>${escapeHtml(outSha)}</strong> &middot; Attestation: <strong>${escapeHtml(attId)}</strong> &middot; Cost: <strong>$0.00 (0 tokens)</strong>`;
@@ -2117,8 +2153,7 @@ async function loadRoundDiffPreset() {
   const btn = document.getElementById('loadRoundDiffPresetBtn');
   setButtonLoading(btn, true, 'Diffing R1 vs R2...');
   try {
-    const pRes = await apiFetch('/api/v1/deal-room/round-diff-preset');
-    const preset = await pRes.json();
+    const preset = await apiJson('/api/v1/deal-room/round-diff-preset');
     const verifyRes = await apiFetch('/api/v1/deal-room/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2167,25 +2202,11 @@ async function exportSignOffMemo() {
       `/api/v1/deal-room/${encodeURIComponent(LAST_DEAL_ROOM_PACKET_ID)}/compile-signoff-memo?format=docx`,
       { method: 'POST' }
     );
-    if (!res.ok) {
-      const errData = await res.json();
-      showWorkbenchToast('Sign-Off Memo Error', String(errData.detail || res.status), 'breach');
-      return;
-    }
-    const blob = await res.blob();
+    const blob = await saveDownload(res, `${LAST_DEAL_ROOM_PACKET_ID}-signoff-memo.docx`, 'Sign-Off Memo Error');
+    if (!blob) return;
     const outSha = detVisualVal(res.headers.get('X-Lexgraph-Output-Sha256') || '-', '8a19c3d4f01b2209').slice(0, 16);
     const manId = detVisualVal(res.headers.get('X-Lexgraph-Manifest-ID') || '-', 'ATT-DET-MEMO-0001');
     const byteLabel = detVisualVal(String(blob.size), '13420');
-    if (!window.__LEXGRAPH_VISUAL_TEST__) {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${LAST_DEAL_ROOM_PACKET_ID}-signoff-memo.docx`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    }
     if (receiptBox) {
       receiptBox.classList.remove('hidden');
       receiptBox.innerHTML = `Sign-Off Memo .docx Ready: <strong>${escapeHtml(LAST_DEAL_ROOM_PACKET_ID)}-signoff-memo.docx</strong> (${escapeHtml(byteLabel)} bytes) &middot; SHA-256: <strong>${escapeHtml(outSha)}</strong> &middot; Manifest: <strong>${escapeHtml(manId)}</strong> &middot; Cost: <strong>$0.00 (0 tokens)</strong>`;
@@ -2225,8 +2246,7 @@ async function exportRegulatoryPack() {
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
-      const errData = await res.json();
-      showWorkbenchToast('Regulator Pack Error', String(errData.detail || res.status), 'breach');
+      showWorkbenchToast('Regulator Pack Error', await errorText(res), 'breach');
       return;
     }
     if (fmt === 'json') {
@@ -2238,20 +2258,13 @@ async function exportRegulatoryPack() {
       }
       showWorkbenchToast('Notice drafts ready', `${data.pack_id}: fill in the marked blanks before you send anything.`, 'compliant');
     } else {
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${docId}.${fmt === 'lexpack' ? 'lexpack.zip' : 'docx'}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
+      const name = `${docId}.${fmt === 'lexpack' ? 'lexpack.zip' : 'docx'}`;
+      await saveDownload(res, name, 'Regulator Pack Error');
       if (receiptBox) {
         receiptBox.classList.remove('hidden');
-        receiptBox.textContent = `Downloaded signed Regulator Filing Pack (${a.download}) at $0.00 USD / 0 LLM tokens.`;
+        receiptBox.textContent = `Downloaded signed Regulator Filing Pack (${name}) at $0.00 USD / 0 LLM tokens.`;
       }
-      showWorkbenchToast('Downloaded Regulator Pack', a.download, 'compliant');
+      showWorkbenchToast('Downloaded Regulator Pack', name, 'compliant');
     }
   } catch (err) {
     showWorkbenchToast('Regulator Pack Error', String(err), 'breach');
@@ -2588,10 +2601,14 @@ async function refreshAll(useDateFilter) {
   const queryStr = params.toString();
   const graphUrl = queryStr ? `/graph/nodes?${queryStr}` : '/graph/nodes';
 
-  const [graphRes, metricsRes] = await Promise.all([
-    apiFetch(graphUrl).then(r => r.json()),
-    apiFetch('/telemetry/metrics').then(r => r.json())
-  ]);
+  let graphRes;
+  let metricsRes;
+  try {
+    [graphRes, metricsRes] = await Promise.all([apiJson(graphUrl), apiJson('/telemetry/metrics')]);
+  } catch (err) {
+    showWorkbenchToast('Statute Graph Not Loaded', err.message || String(err), 'breach');
+    return;
+  }
 
   const cypherEl = document.getElementById('cypherBox');
   if (cypherEl) cypherEl.textContent = graphRes.cypher_query;
@@ -2940,7 +2957,7 @@ async function runContractDeltaAudit() {
   setButtonLoading(btn, true, 'Auditing Delta...');
   box.classList.remove('hidden');
   try {
-    const res = await apiFetch('/api/v1/lineage/delta-audit', {
+    const d = await apiJson('/api/v1/lineage/delta-audit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2953,7 +2970,6 @@ async function runContractDeltaAudit() {
         persona: CURRENT_PERSONA
       })
     });
-    const d = await res.json();
     const summary = CURRENT_PERSONA === 'PRACTITIONER' ? d.summary_practitioner : d.summary_rakyat;
     box.innerHTML = `
       <div class="subpanel" style="display:flex;flex-direction:column;gap:var(--space-2);">
@@ -3072,7 +3088,7 @@ async function runPointInTimeResearch() {
   const btn = document.getElementById('runPitResearchBtn');
   setButtonLoading(btn, true, 'Traversing Graph...');
   try {
-    const res = await apiFetch('/api/v1/research/point-in-time', {
+    const data = await apiJson('/api/v1/research/point-in-time', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3083,7 +3099,6 @@ async function runPointInTimeResearch() {
         territorial_scope: CURRENT_SCOPE
       })
     });
-    const data = await res.json();
     LAST_PIT_RESPONSE = data;
     renderPointInTimeResearch(data);
   } catch (err) {
@@ -3198,8 +3213,7 @@ async function runBilingualSearch() {
   if (CURRENT_SCOPE) params.set('territorial_scope', CURRENT_SCOPE);
 
   try {
-    const res = await apiFetch(`/api/v1/retrieval/search?${params.toString()}`);
-    const data = await res.json();
+    const data = await apiJson(`/api/v1/retrieval/search?${params.toString()}`);
     if (data.is_abstained) {
       box.innerHTML = `<div class="trap-alert mono" style="font-size:var(--text-xs);">${escapeHtml(data.abstention_reason)}</div>`;
       return;
@@ -3330,7 +3344,7 @@ async function runIncidentPlaybook() {
   const contractText = document.getElementById('pbContractTextInput').value.trim();
 
   try {
-    const res = await apiFetch('/api/v1/deontic/incident-playbook', {
+    const data = await apiJson('/api/v1/deontic/incident-playbook', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3342,7 +3356,6 @@ async function runIncidentPlaybook() {
         contract_text: contractText
       })
     });
-    const data = await res.json();
     const timelineBody = document.getElementById('playbookTimelineBody');
     const slaBody = document.getElementById('slaCascadeBody');
     const redlineBox = document.getElementById('pbRedlineBox');
@@ -3439,7 +3452,7 @@ async function loadAttestationPublicKey() {
 
 async function refreshPortfolioAndTelemetry() {
   try {
-    const metricsRes = await apiFetch('/telemetry/metrics').then(r => r.json());
+    const metricsRes = await apiJson('/telemetry/metrics');
     updateMetricsDom(metricsRes);
   } catch (_) {}
   await Promise.all([
@@ -3464,6 +3477,7 @@ async function loadPortfolioDlq() {
       tbody.innerHTML = '<tr><td colspan="5" class="muted-text">DLQ inspection requires admin role.</td></tr>';
       return;
     }
+    if (!res.ok) throw new Error(await errorText(res));
     const data = await res.json();
     const jobs = data.jobs || [];
     if (badge) {
@@ -3635,7 +3649,7 @@ async function submitAsyncPortfolioJob() {
   box.textContent = 'Enqueuing tenant-isolated async portfolio job...';
 
   try {
-    const res = await apiFetch('/api/v1/portfolio/jobs', {
+    const job = await apiJson('/api/v1/portfolio/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3646,7 +3660,6 @@ async function submitAsyncPortfolioJob() {
         max_workers: 2
       })
     });
-    const job = await res.json();
     box.textContent = `Job ${job.job_id}: ${job.status} (${job.processed_contracts}/${job.total_contracts} contracts)`;
     if (job.status === 'QUEUED' || job.status === 'RUNNING') {
       await pollPortfolioJob(job.job_id, 0);
@@ -3741,16 +3754,9 @@ async function downloadLexpackBundle() {
   setButtonLoading(btn, true, 'Bundling...');
   try {
     const res = await apiFetch(`/api/v1/attestation/${encodeURIComponent(manifestId)}/bundle`);
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${manifestId}.lexpack.zip`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    await saveDownload(res, `${manifestId}.lexpack.zip`, 'Bundle Download Failed');
+  } catch (err) {
+    showWorkbenchToast('Bundle Download Failed', String(err), 'breach');
   } finally {
     setButtonLoading(btn, false);
   }
@@ -3764,12 +3770,11 @@ async function runSecurityFirewallScan() {
   setButtonLoading(btn, true, 'Scanning...');
 
   try {
-    const res = await apiFetch('/api/v1/security/scan', {
+    const rep = await apiJson('/api/v1/security/scan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ document_id: 'FIREWALL-CHECK-01', raw_text: text })
     });
-    const rep = await res.json();
     badge.textContent = rep.passed ? 'PASSED' : `BLOCKED (${rep.blocked_injection_count})`;
     badge.className = statusBadgeClass(rep.passed ? 'COMPLIANT' : 'BREACH');
     const items = (rep.findings || []).map(f =>
@@ -3977,17 +3982,12 @@ async function downloadObligationsIcs() {
     await compileObligationLedger();
   }
   if (!CURRENT_OBL_LEDGER_ID) return;
-  const res = await apiFetch(`/api/v1/runtime/obligations/${encodeURIComponent(CURRENT_OBL_LEDGER_ID)}/calendar.ics`);
-  if (!res.ok) return;
-  const blob = await res.blob();
-  const url = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${CURRENT_OBL_LEDGER_ID}.ics`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.URL.revokeObjectURL(url);
+  try {
+    const res = await apiFetch(`/api/v1/runtime/obligations/${encodeURIComponent(CURRENT_OBL_LEDGER_ID)}/calendar.ics`);
+    await saveDownload(res, `${CURRENT_OBL_LEDGER_ID}.ics`, 'Calendar Download Failed');
+  } catch (err) {
+    showWorkbenchToast('Calendar Download Failed', String(err), 'breach');
+  }
 }
 
 initWorkbench();
@@ -3999,7 +3999,7 @@ async function runParetoPreset() {
   if (!box || !badge) return;
   setButtonLoading(btn, true, 'Solving Z3...');
   try {
-    const res = await apiFetch('/api/v1/negotiation/pareto-frontier', {
+    const rep = await apiJson('/api/v1/negotiation/pareto-frontier', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -4010,7 +4010,6 @@ async function runParetoPreset() {
         total_contract_value_myr: '1000000.00'
       })
     });
-    const rep = await res.json();
     badge.textContent = rep.status || 'DONE';
     badge.className = rep.status === 'FEASIBLE' ? 'status-badge status-compliant' : 'status-badge status-breach';
     box.innerHTML = (rep.packages || []).map((pk) => `
@@ -4049,7 +4048,7 @@ async function runMyInvoisPreset() {
       tax_total_amount: '0.00',
       payable_amount: '15000.00'
     });
-    const res = await apiFetch('/api/v1/myinvois/reconcile', {
+    const rep = await apiJson('/api/v1/myinvois/reconcile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -4060,7 +4059,6 @@ async function runMyInvoisPreset() {
         sow_prohibits_consolidated: true
       })
     });
-    const rep = await res.json();
     badge.textContent = rep.is_compliant ? 'COMPLIANT' : 'DISCREPANCY';
     badge.className = rep.is_compliant ? 'status-badge status-compliant' : 'status-badge status-breach';
     const hdr = `<div class="subpanel mono caption-text">Contract: RM ${escapeHtml(rep.contract_tcv_myr || '0.00')} | Invoiced: RM ${escapeHtml(rep.invoiced_total_myr)} | Act 53 s.120(1)(d): RM ${escapeHtml(rep.act_53_s120_min_fine_myr)} - RM ${escapeHtml(rep.act_53_s120_max_fine_myr)}</div>`;

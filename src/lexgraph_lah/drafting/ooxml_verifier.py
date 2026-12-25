@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import copy
 import io
 import re
 import zipfile
@@ -15,6 +14,7 @@ from lxml import etree
 from lexgraph_lah.compliance.clause_checks import clause_issues
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.core import ooxml as _ox
+from lexgraph_lah.core.ooxml_edit import paragraph_text
 from lexgraph_lah.drafting.ooxml_builder import validate_ooxml_package
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
 from lexgraph_lah.ingestion.contract_ast import (
@@ -58,6 +58,24 @@ def _accept_children_inplace(parent: etree._Element) -> None:
     parent[:] = out
 
 
+def _drop_deleted_blocks(root: etree._Element) -> None:
+    """Removes the table rows and paragraphs that are marked as deleted as a whole."""
+    rows = [r for r in root.iter(f"{_W}tr") if r.find(f"{_W}trPr/{_W}del") is not None]
+    marks = [f"{_W}pPr/{_W}rPr/{_W}{kind}" for kind in ("del", "moveFrom")]
+    paragraphs = [
+        p
+        for p in root.iter(f"{_W}p")
+        if any(p.find(mark) is not None for mark in marks)
+        and not paragraph_text(p).strip()
+        and p.find(f"{_W}pPr/{_W}sectPr") is None
+        and (following := p.getnext()) is not None
+        and following.tag == f"{_W}p"
+    ]
+    for block in [*rows, *paragraphs]:
+        if (parent := block.getparent()) is not None:
+            parent.remove(block)
+
+
 def accept_ooxml_revisions(docx_bytes: bytes) -> bytes:
     """Accept tracked insertions and strip tracked deletions across document/headers/footers."""
     validate_zip_archive_safety(docx_bytes)
@@ -73,6 +91,7 @@ def accept_ooxml_revisions(docx_bytes: bytes) -> bytes:
                 raw if isinstance(raw, bytes) else raw.encode(),
                 parser=_ox.SAFE_XML_PARSER,
             )
+            _drop_deleted_blocks(root)
             _accept_children_inplace(root)
             items[name] = _ox.lxml_bytes(root)
     return _ox.write_deterministic_zip(items, sort_keys=False, fixed_dt=None)
@@ -90,51 +109,37 @@ def _validate_minimal_ooxml_archive(docx_bytes: bytes) -> bool:
         return False
 
 
-def _has_styled_runs(root: etree._Element) -> bool:
-    return any(
-        r.find(f"{_W}rPr") is not None
-        and any(
-            t.text and t.text.strip()
-            for t in r.iter()
-            if t.tag in {f"{_W}t", f"{_W}delText"}
-        )
-        for r in root.iter(f"{_W}r")
+def _looks(run: etree._Element) -> frozenset[bytes]:
+    """The formatting of a run, leaving out how links look and its earlier formatting."""
+    ignored = {f"{_W}{name}" for name in ("rPrChange", "rStyle", "color", "u")}
+    return frozenset(
+        etree.tostring(prop, method="c14n", exclusive=True, with_tail=False)
+        for prop in run.iterfind(f"{_W}rPr/*")
+        if prop.tag not in ignored
     )
 
 
-def verify_rpr_preservation(
-    source_docx_bytes: bytes | None, output_docx_bytes: bytes
-) -> bool:
-    """Verify `<w:rPr>` run formatting is preserved across mutated `<w:ins>` runs."""
+def verify_rpr_preservation(docx_bytes: bytes, author: str | None = None) -> bool:
+    """True when the words that an author inserted look like other words of their paragraph."""
     try:
-        with zipfile.ZipFile(io.BytesIO(output_docx_bytes), "r") as zout:
-            out_root = etree.fromstring(
-                zout.read("word/document.xml"), parser=_ox.SAFE_XML_PARSER
-            )
-    except (zipfile.BadZipFile, etree.XMLSyntaxError, KeyError, OSError):
+        with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as package:
+            root = _ox.parse_xml(package.read("word/document.xml"))
+    except (zipfile.BadZipFile, ValueError, KeyError, OSError):
         return False
-    if source_docx_bytes is not None:
-        try:
-            with zipfile.ZipFile(io.BytesIO(source_docx_bytes), "r") as zin:
-                if not _has_styled_runs(
-                    etree.fromstring(
-                        zin.read("word/document.xml"), parser=_ox.SAFE_XML_PARSER
-                    )
-                ):
-                    return True
-        except (zipfile.BadZipFile, etree.XMLSyntaxError, KeyError, OSError):
-            return True
-    ins_runs = [
-        r
-        for ins in out_root.iter(f"{_W}ins")
-        for r in ins.iter(f"{_W}r")
-        if any(t.text and t.text.strip() for t in r.iter(f"{_W}t"))
-    ]
-    return (
-        all(r.find(f"{_W}rPr") is not None for r in ins_runs)
-        if ins_runs
-        else _has_styled_runs(out_root)
-    )
+    for paragraph in root.iter(f"{_W}p"):
+        inserted, others = list[frozenset[bytes]](), set[frozenset[bytes]]()
+        for run in paragraph.iter(f"{_W}r"):
+            if not _ox.extract_paragraph_surface(run).strip():
+                continue
+            mark = next(run.iterancestors(f"{_W}ins"), None)
+            ours = mark is not None and author in (None, mark.get(f"{_W}author"))
+            if ours and next(run.iterancestors(f"{_W}del"), None) is None:
+                inserted.append(_looks(run))
+            else:
+                others.add(_looks(run))
+        if others and not others.issuperset(inserted):
+            return False
+    return True
 
 
 def extract_docx_cross_ref_issues(ast_graph: _d.ContractASTGraph) -> list[str]:
@@ -209,9 +214,12 @@ def verify_counter_docx_roundtrip(
     regimes: list[str],
     territorial_scope: _d.TerritorialScope,
     store: TemporalGraphStore,
-    source_docx_bytes: bytes | None = None,
+    author: str | None = None,
 ) -> _d.DocxRoundTripVerification:
-    """Accept tracked changes, re-ingest raw `.docx` bytes, and verify zero breaches."""
+    """Accepts all tracked changes, reads the file again and checks that nothing is left.
+
+    `author` is who made our own changes.
+    """
     pkg_ok = _validate_minimal_ooxml_archive(docx_bytes)
     sec = scan_document_security(
         document_id=f"{document_id}-RT",
@@ -220,7 +228,7 @@ def verify_counter_docx_roundtrip(
     )
     fw_ok, rpr_ok = (
         bool(sec.passed and not sec.findings),
-        verify_rpr_preservation(source_docx_bytes, docx_bytes),
+        verify_rpr_preservation(docx_bytes, author),
     )
     if not pkg_ok:
         return _rt_fail(
@@ -342,14 +350,8 @@ def verify_omnibus_addendum_roundtrip(
     )
 
 
-def clone_rpr(rpr: etree._Element | None) -> etree._Element | None:
-    """Deep-copy a representative `<w:rPr>` formatting element for mutated runs."""
-    return copy.deepcopy(rpr) if rpr is not None else None
-
-
 __all__ = [
     "accept_ooxml_revisions",
-    "clone_rpr",
     "extract_docx_cross_ref_issues",
     "verify_counter_docx_roundtrip",
     "verify_omnibus_addendum_roundtrip",
