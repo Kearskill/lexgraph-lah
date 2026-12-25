@@ -22,6 +22,7 @@ from lexgraph_lah.compliance.sla_cascade import vendor_windows
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.core.clock import today
+from lexgraph_lah.core.text_files import UNREADABLE_SUFFIXES, decode_text_file
 from lexgraph_lah.deal_room.models import AnalyzedDealDoc
 from lexgraph_lah.deal_room.precedence_dag import is_statutory_remediation_addendum
 from lexgraph_lah.ingestion.clause_facts import read_incident_notice
@@ -197,6 +198,8 @@ def extract_deal_room_docs_from_zip(
             if name.startswith("__MACOSX/") or base.startswith("._"):
                 continue
             ext = Path(base).suffix.lower()
+            if ext in UNREADABLE_SUFFIXES:
+                raise ValueError(f"'{base}' can't be read. Save it as .docx first.")
             if ext not in {".docx", ".pdf", ".txt", ".xlsx"}:
                 continue
             if len(docs) >= max_files:
@@ -221,7 +224,7 @@ def extract_deal_room_docs_from_zip(
             )
             b64 = base64.b64encode(raw_entry).decode("ascii")
             ext_kw = (
-                {"raw_text": raw_entry.decode("utf-8", errors="replace")}
+                {"raw_text": decode_text_file(raw_entry)}
                 if ext == ".txt"
                 else {_EXT_B64_FIELD[ext]: b64}
             )

@@ -29,6 +29,7 @@ from lexgraph_lah.cli.sarif import (
 from lexgraph_lah.cli.v2_commands import V2_SUBCOMMAND_HANDLERS
 from lexgraph_lah.cli.v21_commands import V21_SUBCOMMAND_HANDLERS
 from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
+from lexgraph_lah.core.text_files import decode_text_file
 from lexgraph_lah.deal_room import (
     DealRoomDocumentInput,
     DealRoomVerifyRequest,
@@ -98,7 +99,7 @@ def _load_doc_input(fp: Path) -> DealRoomDocumentInput:
         doc_id=fp.stem,
         title=fp.name,
         filename=fp.name,
-        raw_text=raw.decode("utf-8", errors="replace"),
+        raw_text=decode_text_file(raw),
     )
 
 
@@ -405,8 +406,6 @@ def run_horizon_cli(argv: list[str] | None = None) -> int:
     rb, rt, fn, did = None, a.text, None, "HORIZON-CLI-001"
     if a.file is not None:
         rb, fn, did = a.file.read_bytes(), a.file.name, a.file.stem
-        if a.file.suffix.lower() not in {".docx", ".pdf"}:
-            rt, rb = rb.decode("utf-8", errors="replace"), None
     res = sweep_contract_horizon(
         document_id=did,
         raw_text=rt,

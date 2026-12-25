@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from lexgraph_lah.cli.audit_cli import _evaluate_exit_code, add_args_dsl, parse_regimes
+from lexgraph_lah.cli.contract_file import read_contract_text
 from lexgraph_lah.cli.sarif import CLIAuditFinding
 from lexgraph_lah.cli.v2_exposure_cli import emit_cli_output, render_findings_report
+from lexgraph_lah.core.text_files import decode_text_file
 from lexgraph_lah.myinvois import (
     MyInvoisReconciliationRequest,
     reconcile_myinvois_artifacts,
@@ -44,7 +46,7 @@ def run_pareto_cli(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lexgraph-lah pareto")
     add_args_dsl(p, _PARETO_ARGS)
     args = p.parse_args(argv)
-    text = Path(args.file).read_text(encoding="utf-8") if args.file else ""
+    text = read_contract_text(Path(args.file)) if args.file else ""
     doc_id = Path(args.file).stem if args.file else "CLI-PARETO"
     rep = synthesize_pareto_frontier(
         ParetoSynthesisRequest(
@@ -97,14 +99,14 @@ def run_myinvois_audit_cli(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if args.invoice is None:
         raise ValueError("--invoice path is required.")
-    inv_raw = Path(args.invoice).read_text(encoding="utf-8")
+    inv_raw = decode_text_file(Path(args.invoice).read_bytes())
     c_txt, c_b64, s_b64 = "", None, None
     if args.contract is not None:
         cp = Path(args.contract)
         if cp.suffix.lower() == ".docx":
             c_b64 = base64.b64encode(cp.read_bytes()).decode("ascii")
         else:
-            c_txt = cp.read_text(encoding="utf-8")
+            c_txt = read_contract_text(cp)
     if args.schedule is not None:
         s_b64 = base64.b64encode(Path(args.schedule).read_bytes()).decode("ascii")
     eff_d = args.as_of

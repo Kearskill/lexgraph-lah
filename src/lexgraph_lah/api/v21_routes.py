@@ -19,6 +19,7 @@ from lexgraph_lah.attestation.merkle import (
     sign_tree_head,
 )
 from lexgraph_lah.core.clock import today
+from lexgraph_lah.core.text_files import decode_text_file
 from lexgraph_lah.myinvois import (
     MyInvoisReconciliationReport,
     MyInvoisReconciliationRequest,
@@ -59,7 +60,7 @@ async def _parse_myinvois_multipart(request: Request, ctype: str) -> dict[str, A
         payload = part.get_payload(decode=True)
         raw_b = payload if isinstance(payload, bytes) else b""
         if name == "invoice":
-            invoices_raw.append(raw_b.decode("utf-8", errors="replace"))
+            invoices_raw.append(_tr.run_http_mapped(decode_text_file, raw_b))
         elif name == "contract":
             if fname.endswith(".docx") or raw_b[:2] == b"PK":
                 c_b64 = base64.b64encode(raw_b).decode("ascii")
@@ -69,7 +70,7 @@ async def _parse_myinvois_multipart(request: Request, ctype: str) -> dict[str, A
                     detail="The contract is a PDF. Send it as .docx or as plain text.",
                 )
             else:
-                c_txt = raw_b.decode("utf-8", errors="replace")
+                c_txt = _tr.run_http_mapped(decode_text_file, raw_b)
         elif name == "schedule":
             s_b64 = base64.b64encode(raw_b).decode("ascii")
         else:

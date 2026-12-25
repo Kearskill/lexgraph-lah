@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from lexgraph_lah.cli.audit_cli import _amount, _day
+from lexgraph_lah.cli.contract_file import read_contract_text
 from lexgraph_lah.cli.junit import build_junit_xml
 from lexgraph_lah.cli.sarif import CLIAuditFinding, build_sarif_210_log
 from lexgraph_lah.compliance.sectors import laws_to_check
@@ -92,11 +93,7 @@ def run_exposure_cli(argv: list[str] | None = None) -> int:
     p.add_argument("--output", type=Path, default=None)
     args = p.parse_args(argv)
 
-    raw = (
-        args.file.read_text(encoding="utf-8", errors="replace")
-        if args.file
-        else args.text
-    )
+    raw = read_contract_text(args.file) if args.file else args.text
     eff_d = args.as_of
     regs = laws_to_check(raw, args.regimes.split(","))
     inst: InstrumentType = args.instrument

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.core.text_files import decode_text_file
 from lexgraph_lah.ingestion.business_facts import business_facts, contract_topics
 from lexgraph_lah.ingestion.clause_context import in_context, topics_with
 from lexgraph_lah.ingestion.clause_facts import (
@@ -442,7 +443,7 @@ def extract_contract_paragraphs(
 ]:
     if file_bytes is not None:
         fn = (filename or "").lower()
-        if fn.endswith(".docx") or file_bytes[:2] == b"PK":
+        if file_bytes[:2] == b"PK":
             ps, ts = extract_docx_structured(file_bytes)
             return "docx", ps, "\n".join(p for _, p in ps), ts, None
         if fn.endswith(".pdf") or file_bytes.startswith(b"%PDF"):
@@ -483,7 +484,9 @@ def extract_contract_paragraphs(
                         "reason": f"Low-text/scanned PDF page(s) {lp} detected with OCR_PROVIDER={ad.provider_name}; deterministic abstention recommended.",
                     }
             return "pdf", ps, "\n".join(p for _, p in ps), [], om
-        dec = file_bytes.decode("utf-8", errors="replace")
+        dec = decode_text_file(file_bytes)
+        if fn.endswith(".docx"):
+            raise ValueError("Malformed or invalid ZIP/OOXML archive.")
         return (
             "text",
             [(1, ln.strip()) for ln in dec.splitlines() if ln.strip()],

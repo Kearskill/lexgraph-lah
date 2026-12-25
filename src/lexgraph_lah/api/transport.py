@@ -20,6 +20,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ValidationError
 
+from lexgraph_lah.core.text_files import decode_text_file
 from lexgraph_lah.graph.deontic_solver import normalize_regimes
 from lexgraph_lah.schemas import domain as _d
 from lexgraph_lah.security.auth import get_request_tenant_id
@@ -204,7 +205,7 @@ def files_to_deal_room_docs(
                     doc_id=did,
                     title=rn,
                     filename=rn,
-                    raw_text=raw.decode("utf-8", errors="replace"),
+                    raw_text=decode_text_file(raw),
                 )
             )
     return out

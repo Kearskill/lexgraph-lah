@@ -15,6 +15,7 @@ from lxml import etree
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.core.text_files import decode_text_file
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 from lexgraph_lah.schemas.domain import (
     DocumentSecurityFinding,
@@ -1133,9 +1134,7 @@ def scan_document_security(
             fmt = "pdf"
             stxt, findings, quar = _inspect_pdf_security(file_bytes)
         else:
-            stxt, findings, quar = _inspect_text_security(
-                file_bytes.decode("utf-8", errors="replace")
-            )
+            stxt, findings, quar = _inspect_text_security(decode_text_file(file_bytes))
     else:
         stxt, findings, quar = _inspect_text_security(raw_text or "")
     return DocumentSecurityReport(

@@ -18,6 +18,7 @@ import httpx
 
 from lexgraph_lah.compliance import clause_cache as _cc
 from lexgraph_lah.config import settings
+from lexgraph_lah.core.text_files import UNREADABLE_SUFFIXES, decode_text_file
 from lexgraph_lah.graph.deontic_solver import normalize_regimes
 from lexgraph_lah.graph.diff_engine import (
     compute_statutory_window_context,
@@ -410,6 +411,8 @@ def extract_contracts_from_zip_archive(
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         for idx, info in enumerate(zf.infolist(), 1):
             base, ext = Path(info.filename).name, Path(info.filename).suffix.lower()
+            if ext in UNREADABLE_SUFFIXES and not base.startswith("._"):
+                raise ValueError(f"'{base}' can't be read. Save it as .docx first.")
             if (
                 info.is_dir()
                 or info.filename.startswith("__MACOSX/")
@@ -423,7 +426,7 @@ def extract_contracts_from_zip_archive(
                 )
             raw = zf.read(info)
             tv = (
-                raw.decode("utf-8", errors="replace").strip()
+                decode_text_file(raw).strip()
                 if ext == ".txt"
                 else extract_contract_paragraphs(file_bytes=raw, filename=base)[2]
             )

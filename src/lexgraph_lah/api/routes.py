@@ -1711,7 +1711,7 @@ async def api_v1_deal_room_verify(request: Request) -> _d.DealRoomCoherenceRepor
         fs, files, _ = await _tr.parse_multipart_parts(
             request, file_names=frozenset({"files", "file"})
         )
-        docs = _tr.files_to_deal_room_docs(files)
+        docs = _tr.run_http_mapped(_tr.files_to_deal_room_docs, files)
         if fs.get("documents_json"):
             try:
                 docs.extend(
