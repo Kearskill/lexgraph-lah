@@ -121,7 +121,7 @@ Zero host-exposed DB ports (`postgres` and `neo4j` strictly isolated on `interna
 
 ```bash
 cp .env.prod.example .env.prod
-# Populate required secrets in .env.prod (POSTGRES_PASSWORD, NEO4J_AUTH, LEXGRAPH_API_KEYS, JWT_SECRET, LEXGRAPH_ATTESTATION_SEED)
+# Populate required secrets in .env.prod (POSTGRES_PASSWORD, NEO4J_AUTH, LEXGRAPH_API_KEYS, JWT_SECRET, LEXGRAPH_ATTESTATION_SEED, PORTFOLIO_WEBHOOK_HMAC_SECRET)
 uv run python scripts/verify_prod_config.py
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 ```

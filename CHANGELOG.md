@@ -71,6 +71,20 @@ All notable changes to `lexgraph-lah` are documented in this file using [Keep a 
 - **Search and research:** A question that names an Act or a section is answered from that law as it stood on the date, or declined. `Section 40 Act 709` no longer returns other sections, `Section 12B PDPA` in 2024 no longer returns later law, and naming the PDPA no longer makes all its sections look equally relevant. Both endpoints now use the hybrid ranking engine.
 - **Search results:** Each provision is listed once, in the language of the question. A search for five results used to show the same provision in English and in Malay.
 - **Comparing two rounds:** A changed clause with several problems was reported with the first one only. It now shows all of them, and the gravest sets the level. The suggested wording is split into its English and Malay parts.
+- **Clauses of real contracts:** Contracts are split at the numbers their clauses have ("5.1 Fees", "6. Term", "Article IV"), not only at headings with a colon. Before, most long contracts were read as one or two clauses, and a finding could quote the whole contract. A sub-clause is read under its heading.
+- **Word contracts:** Automatic numbers, which Word does not keep in the text, are worked out, so clauses carry the numbers you see in Word.
+- **Overrides:** "Notwithstanding anything to the contrary" is reported only when the sentence takes away duties about data or incidents, or all duties. An ordinary exclusion of indirect loss no longer counts.
+- **Long contracts in the editor:** The editor reacts faster to an edit, and in contracts with more than 40 clauses only those with findings are marked.
+- **Webhooks:** The host name of a webhook is looked up once. It used to be looked up again after the check, so a name server could give a harmless address first and one inside your network next. Redirects are not followed, and a proxy named in the environment is no longer used.
+- **Keys and tokens:** An API key with a mistyped role used to get an auditor's write access. It is now refused, and the server logs the mistake when it starts. A JWT without an expiry is refused.
+- **Workbench buttons:** An id with a quote in it could run code of its own in the workbench. Ids are now quoted safely.
+- **Bad input:** Broken JSON, dates, amounts, e-invoices and damaged Office files get HTTP 422 and a plain message instead of HTTP 500.
+- **Deal-room uploads:** Two rounds can be uploaded from a browser. The server used to find no files in the form.
+- **MyInvois:** A schedule that is not a workbook, a PDF contract and an empty request are refused. They were reported as compliant.
+- **Server:** It goes on answering while a long contract is checked. Requests larger than 50 MB get HTTP 413; `MAX_REQUEST_BYTES` changes the limit.
+- **Tracing:** Containers send traces too. An empty `PHOENIX_COLLECTOR_ENDPOINT` turns tracing off.
+- **Production compose file:** It passes on all settings that `.env.prod.example` documents and keeps deal rooms and obligations in PostgreSQL. `PORTFOLIO_WEBHOOK_HMAC_SECRET` is now required.
+- **Package:** It is marked as typed, and the health check in `docker-compose.yml` works.
 - **Embedding service outages:** When the configured embedding service fails, search ranks with the built-in offline embedder for a minute instead of returning an error.
 - **Bilingual lexicon:** Terms match whole words, so "permit" is no longer read as BNM RMiT, nor "jaminan" (guarantee) as hours.
 - **Regime labels:** The Penal Code, the Federal Constitution and *Cubic Electronics* are no longer labelled as PDPA provisions.
