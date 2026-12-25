@@ -286,12 +286,14 @@ _ASK = (
 )
 _BM_ASK = r"(?:mendapat\w*|meminta|memperoleh|memohon|memaklumkan|memberitahu|merujuk|bertanya)"
 _SAME_PHRASE = r"(?:(?!(?:and|but|shall|may|will|must|delay|prejudice|dan|hendaklah)\b)[^\s.;]+\s+)"
+# "The Buyer shall not refuse to furnish its tax number" is about what the Buyer gives.
+_NOT_TO_GIVE = r"(?!\s+to\s+(?:give|furnish|provide|supply|state|submit|pay|accept|deliver|sign|issue|perform)\b)"
 # Consent, approval or an objection is said not to matter.
 NO_LEAVE_RE = _rx(
     rf"""\b(?:without|tanpa)\s+{_SAME_PHRASE}{{0,7}}?(?:{_LEAVE}|knowledge|reference|notice|{_ASK}|pengetahuan|{_BM_ASK})\b
     |\b(?:need\s+not|(?:not|never)\s+(?:be\s+)?(?:required|obliged|obligated|bound|necessary|need)\s+to
         |no\s+(?:need|obligation|duty|requirement)\s+to)\s+{_ASK}\b
-    |\b(?:not|never)\s+(?:be\s+)?(?:asked|consulted|told|informed|notified)\b(?:\s+(?:if|when|where|should|that)\b)?
+    |\b(?:not|never)\s+(?:be\s+)?(?:asked|consulted|told|informed|notified)\b{_NOT_TO_GIVE}(?:\s+(?:if|when|where|should|that)\b)?
     |\bnot\s+ask\s+(?:you|them)\b
     |\btidak\s+akan\s+(?:diberitahu|dimaklumkan|ditanya)\b(?:\s+(?:sekiranya|jika|apabila)\b)?
     |\b(?:not|no)\s+(?:get\s+|have\s+)?(?:a\s+|any\s+)?say\b|\bgiv\w+\s+up\s+any\s+say\b
@@ -302,7 +304,7 @@ NO_LEAVE_RE = _rx(
         |setuju|bersetuju|persetujuan|kebenaran|keizinan|membantah|bantahan|ditegah)\b
     |\b(?:no\s+right|not\s+(?:be\s+)?(?:entitled|permitted|allowed|able)|may\s+not|cannot|(?:shall|will)\s+not
         |waives?\s+(?:any|the|all|its|their|your)?\s*rights?)\s+(?:to\s+)?
-        (?:object|opt\s*-?\s*out|refuse|withhold|challenge|complain)\b
+        (?:object|opt\s*-?\s*out|refuse|withhold|challenge|complain)\b{_NOT_TO_GIVE}
     |\bobjections?\b[^.;]{{0,80}}?\b(?:not|never|cannot)\s+(?:be\s+)?(?:prevent|stop|affect|entertain|accept|consider)\w*\b
     |\bbantahan\b[^.;]{{0,60}}?\btidak\s+(?:akan\s+)?(?:dilayan|diterima|dipertimbangkan)\b
     |\btidak\s+(?:perlu|wajib|diwajibkan|dikehendaki|akan)\s+(?:\w+\s+){{0,2}}?(?:{_BM_ASK}|consent|diminta|dimaklumkan|ditanya)\b
@@ -740,6 +742,11 @@ RUNS_FROM_RE = _rx(r"^\s*(?:after|from|of|following|thereafter|selepas|dari)\b")
 # "On thirty days' notice" is warning given beforehand, not a deadline.
 ADVANCE_NOTICE_RE = _rx(
     r"^['’]?s?['’]?\s+(?:(?:prior|advance|written|reasonable)\s+){0,3}notice\b"
+)
+# "... and keeps a register of breaches for six months" is no deadline either.
+KEPT_FOR_RE = _rx(
+    r"""\b(?:keep|kept|maintain|retain|stor(?:e|ing)|preserv|archiv|menyimpan|disimpan|mengekalkan|dikekalkan)\w*
+    (?:(?!notif|inform|tell|report|maklum|lapor)[^.;]){0,60}$"""
 )
 # Running from the report to the Commissioner: the time to tell the people affected.
 AFTER_REPORT_RE = _rx(

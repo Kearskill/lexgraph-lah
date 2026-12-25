@@ -1,4 +1,7 @@
-"""Finds interest charged by the Rule of 78 or at a flat rate in a schedule (EN and BM)."""
+"""Finds interest charged by the Rule of 78 or at a flat rate in a schedule (EN and BM).
+
+Whether that is allowed depends on the kind of credit; `clause_rules` decides.
+"""
 
 from __future__ import annotations
 
@@ -7,10 +10,11 @@ from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
+from lexgraph_lah.compliance.fiscal_aige_scanner import ClauseText, business_breaches
+from lexgraph_lah.graph.temporal_store import get_default_temporal_store
+from lexgraph_lah.ingestion.business_facts import business_facts, topics_in
 from lexgraph_lah.spreadsheet.xlsx_columns import Layout, SheetView, plain_words
 from lexgraph_lah.spreadsheet.xlsx_models import XlsxScheduleFinding
-
-RULE_OF_78_BAN_FROM = date(2026, 6, 1)
 
 _RULE_78_RE = re.compile(
     r"\b(?:rule|peraturan|kaedah)[\s-]*(?:of[\s-]*)?(?:the[\s-]*)?78\b"
@@ -60,33 +64,48 @@ def check_credit_terms(
     as_of_date: date,
 ) -> list[XlsxScheduleFinding]:
     """Interest by the Rule of 78 or at a flat rate, named or visible in the figures."""
-    if as_of_date < RULE_OF_78_BAN_FROM:
-        return []
     about = plain_words(" ".join([layout.title, *layout.headers]))
-    named = [layout.header_row] if _RULE_78_RE.search(about) else []
+    by_rule = [layout.header_row] if _RULE_78_RE.search(about) else []
+    flat: list[int] = []
     for row, cells in lines:
         words = plain_words(" ".join(cells))
-        flat_credit = _FLAT_RATE_RE.search(words) and _CREDIT_RE.search(
-            f"{about} {words}"
-        )
-        if _RULE_78_RE.search(words) or flat_credit:
-            named.append(row)
+        if _RULE_78_RE.search(words):
+            by_rule.append(row)
+        elif _FLAT_RATE_RE.search(words) and _CREDIT_RE.search(f"{about} {words}"):
+            flat.append(row)
     charges: list[Decimal] = []
     col = layout.columns.get("interest")
     if col and _BY_MONTH_RE.search(about):
         charges = [a for row, _ in lines if (a := view.amount(col, row)) is not None]
-    if not named and not _is_sum_of_digits(charges):
+    if by_rule or not _is_sum_of_digits(charges):
+        how = "is named here"
+    else:
+        by_rule, how = [lines[0][0]], "shows in the falling interest amounts"
+    if not (rows := by_rule or flat):
         return []
-    how = "is named here" if named else "shows in the falling interest amounts"
+    method, name = (
+        ("credit_rule_of_78", "the Rule of 78")
+        if by_rule
+        else ("credit_flat_rate", "a flat rate")
+    )
+    sheet = " ".join([about, *(plain_words(" ".join(cells)) for _, cells in lines)])
+    kinds = topics_in(business_facts(sheet))
+    said = ClauseText(
+        view.sheet.name, sheet, {**dict.fromkeys(kinds, True), method: True}
+    )
     return [
         XlsxScheduleFinding(
             rule_id="ACT_873_RULE_OF_78",
             regime="ACT_873",
-            severity="CRITICAL",
+            severity=found.severity.value,
             sheet=view.sheet.name,
-            row=named[0] if named else lines[0][0],
-            summary=f"Interest by the Rule of 78 or at a flat rate {how}.",
+            row=rows[0],
+            summary=f"Interest by {name} {how}. {found.rationale}",
             action="Calculate interest on the reducing balance and state the effective rate.",
-            statute_ids=["ACT-873-SEC-35-V1"],
+            statute_ids=found.violated_statute_ids,
         )
+        for _, found in business_breaches(
+            [said], {"ACT_873"}, as_of_date, get_default_temporal_store()
+        )
+        if not found.is_pre_commencement_advisory
     ]

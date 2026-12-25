@@ -28,12 +28,12 @@ def _make_docx_with_table(body_inner_xml: str) -> bytes:
     return buf.getvalue()
 
 
-def test_act378_stamp_act_sdsas_2026_point_in_time_and_clauses():
+def test_stamp_act_limits_by_date_and_the_clauses_that_break_them():
     """
-    Verifies Stamp Act 1949 [Act 378] & SDSAS 2026:
-      - Employment stamp duty exemption shifts RM300 -> RM3,000/month eff. 2026-01-01
-      - SDSAS 30-day return/payment window, s. 52 inadmissibility, 8% foreign residential tier
-      - Delta-audit flags RM300 -> RM3,000 transition across 2025-12-31 -> 2026-03-15
+    Stamp Act 1949 [Act 378]:
+      - employment contracts are exempt up to RM300 a month in 2025, RM3,000 since 2026
+      - the return and the duty are due within 30 days, foreign home buyers pay 8%
+      - the two-date audit reports the RM300 limit once it is outdated
     """
     store = get_default_temporal_store()
     resolver = DeonticEnvelopeResolver(store)
@@ -74,10 +74,15 @@ def test_act378_stamp_act_sdsas_2026_point_in_time_and_clauses():
         as_of_date=date(2026, 3, 15),
         store=store,
     )
-    violated = {sid for f in findings for sid in f.violated_statute_ids}
-    assert "ACT-378-EMP-EXEMPT-V2" in violated
-    assert "ACT-378-SDSAS-2026-V1" in violated
-    assert "ACT-378-FOREIGN-RES-8PCT-V1" in violated
+    assert {f.category: set(f.violated_statute_ids) for f in findings} == {
+        "Outdated Stamp Duty Exemption For Employment": {"ACT-378-EMP-EXEMPT-V2"},
+        "Stamping Later Than 30 Days": {
+            "ACT-378-SEC-35A-V1",
+            "ACT-378-SEC-36-2-V1",
+            "ACT-378-SEC-47A-V1",
+        },
+        "Stamp Duty Of A Foreign Home Buyer Below 8%": {"ACT-378-FOREIGN-RES-8PCT-V1"},
+    }
 
     delta = evaluate_contract_delta_impact(
         ContractDeltaAuditRequest(
@@ -89,16 +94,14 @@ def test_act378_stamp_act_sdsas_2026_point_in_time_and_clauses():
         ),
         store=store,
     )
-    assert any(
-        d.rule_id == "DELTA-ACT_378-EMP-EXEMPT-3000" for d in delta.delta_findings
-    )
+    assert [d.rule_id for d in delta.delta_findings] == ["DELTA-ACT378-WAGE-LIMIT"]
     assert delta.telemetry.total_tokens == 0
 
 
 def test_act53_myinvois_tables_carveout_72h_and_penalties():
     """
     Verifies Income Tax Act 1967 [Act 53] s. 82C & s. 120(1)(d) MyInvois pack:
-      - RM500k (2025) -> RM3M (2026-08-30) exemption shift + related/holding-company carve-out
+      - turnover exemption of RM1m until 31 August 2026, RM3m after, not for group companies
       - <w:tbl> Jadual Pembayaran > RM10,000 consolidated billing prohibition
       - 72h cancel window, TIN/UBL validation omission, and cross-border self-billed import trap
     """
@@ -111,7 +114,7 @@ def test_act53_myinvois_tables_carveout_72h_and_penalties():
         env_aug29.resolved_bounds[
             "myinvois_annual_revenue_exemption_myr"
         ].strictest_value
-        == 500_000.0
+        == 1_000_000.0
     )
     assert (
         env_sep01.resolved_bounds[
@@ -161,14 +164,19 @@ def test_act53_myinvois_tables_carveout_72h_and_penalties():
         as_of_date=date(2026, 9, 1),
         store=store,
     )
-    cats = " | ".join(f.category for f in findings)
     violated = {sid for f in findings for sid in f.violated_statute_ids}
-    assert "ACT-53-MYINVOIS-10K-V1" in violated
-    assert "ACT-53-SEC-120-1D-V1" in violated
-    assert "ACT-53-SEC-82C-P1-V1" in violated
-    assert "ACT-53-MYINVOIS-EXEMPT-V2" in violated
-    assert "72-Hour" in cats
-    assert "Self-Billed" in cats
+    assert violated >= {
+        "ACT-53-MYINVOIS-10K-V1",
+        "ACT-53-SEC-120-1D-V1",
+        "ACT-53-SEC-82C-P1-V1",
+        "ACT-53-MYINVOIS-EXEMPT-V4",
+    }
+    assert {f.category for f in findings} == {
+        "Sale Above RM10,000 In A Consolidated e-Invoice",
+        "e-Invoice Cancelled After 72 Hours",
+        "No Self-Billed e-Invoice For A Foreign Supplier",
+        "e-Invoice Exemption Claimed By A Group Company",
+    }
 
 
 def test_aige_voluntary_modality_bnm_outsourcing_and_cypher_bilingual():
@@ -208,13 +216,18 @@ def test_aige_voluntary_modality_bnm_outsourcing_and_cypher_bilingual():
     assert len(voluntary) == 1
     assert voluntary[0].deontic_modality == "VOLUNTARY_GUIDELINE"
     assert "MOSTI-AIGE-2024-PRINCIPLES-V1" in voluntary[0].violated_statute_ids
-    assert any("BNM-OUTSOURCING-2019-V1" in f.violated_statute_ids for f in mandatory)
+    assert {tuple(f.violated_statute_ids) for f in mandatory} == {
+        ("BNM-RMIT-KEYS-V2",),
+        ("BNM-OUTSOURCING-2019-V1",),
+    }
 
-    # All 13 newly seeded bilingual EN/BM pairs must be ALIGNED under Act 388 s. 63
+    # The English and the Malay summary of each provision say the same.
     new_en_ids = [
         "ACT-388-SEC-54-V1",
         "ACT-378-SEC-52-V1",
-        "ACT-378-SDSAS-2026-V1",
+        "ACT-378-SEC-35A-V1",
+        "ACT-378-SEC-36-2-V1",
+        "ACT-378-SEC-47A-V1",
         "ACT-378-EMP-EXEMPT-V1",
         "ACT-378-EMP-EXEMPT-V2",
         "ACT-378-FOREIGN-RES-8PCT-V1",
@@ -222,6 +235,8 @@ def test_aige_voluntary_modality_bnm_outsourcing_and_cypher_bilingual():
         "ACT-53-MYINVOIS-10K-V1",
         "ACT-53-MYINVOIS-EXEMPT-V1",
         "ACT-53-MYINVOIS-EXEMPT-V2",
+        "ACT-53-MYINVOIS-EXEMPT-V3",
+        "ACT-53-MYINVOIS-EXEMPT-V4",
         "ACT-53-SEC-120-1D-V1",
         "MOSTI-AIGE-2024-PRINCIPLES-V1",
         "BNM-OUTSOURCING-2019-V1",
@@ -233,12 +248,10 @@ def test_aige_voluntary_modality_bnm_outsourcing_and_cypher_bilingual():
         rep = audit_bilingual_pair(en_node=en_node, bm_node=bm_node)
         assert rep.alignment_status == "ALIGNED", f"{nid} drifted: {rep.issues}"
 
-    cypher_payload = build_upsert_amendment_cypher(
-        store.nodes["ACT-53-MYINVOIS-EXEMPT-V2"]
-    )
+    cypher_payload = build_upsert_amendment_cypher(store.nodes["PUA-47-2025-EXEMPT"])
     cypher_str = cypher_payload.query
     params = cypher_payload.params
     assert "$regime_code" in cypher_str
     assert "$carve_out_metadata_json" in cypher_str
-    assert params["regime_code"] == "ACT_53"
-    assert "related_company" in params["carve_out_metadata_json"]
+    assert params["regime_code"] == "ACT_854"
+    assert "SEC-27" in params["carve_out_metadata_json"]

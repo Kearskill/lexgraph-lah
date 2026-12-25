@@ -64,7 +64,7 @@ def _sample_ubl_json(
 
 
 def test_z3_proof_myinvois_10k_cutover_and_zero_cent_conservation() -> None:
-    # Z3 proof: post-2026-01-01 consolidated (004) with payable_cents > 1_000_000 is always prohibited
+    # Z3 proof: since 2026-01-01 a consolidated line (004) above 1_000_000 cents is never allowed
     payable_cents = z3.Int("payable_cents")
     is_post_2026 = z3.Bool("is_post_2026")
     is_004 = z3.Bool("is_004")
@@ -103,7 +103,7 @@ def test_z3_proof_myinvois_10k_cutover_and_zero_cent_conservation() -> None:
     )
 
 
-def test_myinvois_3way_reconciliation_split_foreign_gig_72h_and_xxe() -> None:
+def test_myinvois_3way_reconciliation_foreign_gig_72h_and_xxe() -> None:
     xlsx_b = assemble_xlsx_bytes(
         [
             (
@@ -140,7 +140,6 @@ def test_myinvois_3way_reconciliation_split_foreign_gig_72h_and_xxe() -> None:
     rep = reconcile_myinvois_artifacts(req)
     codes = {d.code for d in rep.discrepancies}
     assert {
-        "ARTIFICIAL_SPLIT_INVOICING",
         "CONSIDERATION_DRIFT",
         "CONSOLIDATED_PROHIBITED_BY_SOW",
         "MISSING_SELF_BILLED_FOREIGN_VENDOR",
@@ -190,11 +189,12 @@ def test_myinvois_3way_reconciliation_split_foreign_gig_72h_and_xxe() -> None:
 
 
 def test_myinvois_statutory_boundaries_and_3way_deltas() -> None:
-    from lexgraph_lah.myinvois.statutory_rules import _mk, _required_commencement_date
+    from lexgraph_lah.myinvois.invoice_checks import discrepancy
+    from lexgraph_lah.myinvois.statutory_rules import _start_date
     from lexgraph_lah.schemas.domain import RiskSeverity
 
     assert (
-        _mk(
+        discrepancy(
             1,
             "UIN_72H_WINDOW_EXPIRED",
             RiskSeverity.HIGH,
@@ -207,13 +207,13 @@ def test_myinvois_statutory_boundaries_and_3way_deltas() -> None:
     )
 
     # Exact phased commencement thresholds
-    assert _required_commencement_date(None) == date(2024, 8, 1)
-    assert _required_commencement_date(Decimal("100000000.00")) == date(2025, 1, 1)
-    assert _required_commencement_date(Decimal("100000000.01")) == date(2024, 8, 1)
-    assert _required_commencement_date(Decimal("25000000.00")) == date(2025, 7, 1)
-    assert _required_commencement_date(Decimal("25000000.01")) == date(2025, 1, 1)
-    assert _required_commencement_date(Decimal("500000.00")) == date(2026, 1, 1)
-    assert _required_commencement_date(Decimal("500000.01")) == date(2025, 7, 1)
+    assert _start_date(None) == date(2024, 8, 1)
+    assert _start_date(Decimal("100000000.00")) == date(2025, 1, 1)
+    assert _start_date(Decimal("100000000.01")) == date(2024, 8, 1)
+    assert _start_date(Decimal("25000000.00")) == date(2025, 7, 1)
+    assert _start_date(Decimal("25000000.01")) == date(2025, 1, 1)
+    assert _start_date(Decimal("5000000.00")) == date(2026, 1, 1)
+    assert _start_date(Decimal("5000000.01")) == date(2025, 7, 1)
 
     # Pre-2024-08-01 skips all statutory rules; exact 2024-08-01 enforces them
     r_pre24 = reconcile_myinvois_artifacts(
@@ -234,16 +234,30 @@ def test_myinvois_statutory_boundaries_and_3way_deltas() -> None:
     assert any(
         d.code == "MISSING_SELF_BILLED_FOREIGN_VENDOR" for d in r_eq24.discrepancies
     )
-    # Exact 2026-01-01 commencement & consolidated cutover enforces > RM10k
+    # Since 2026-01-01 a single sale above RM10k needs its own e-invoice
     r_eq26 = reconcile_myinvois_artifacts(
         MyInvoisReconciliationRequest(
             as_of_date=date(2026, 1, 1),
-            annual_turnover_myr=Decimal("500000.00"),
+            annual_turnover_myr=Decimal("5000000.01"),
             invoices_raw=[_sample_ubl_json("EQ26", "12000.00", cls_code="004")],
         )
     )
     assert r_eq26.discrepancies[0].code == "CONSOLIDATED_OVER_10K_PROHIBITED"
     assert r_eq26.discrepancies[0].discrepancy_id == "MYI-001"
+    # Up to RM5m of turnover, every sale may be consolidated until the end of 2027
+    for turnover, day, codes in (
+        ("5000000.00", date(2027, 12, 31), []),
+        ("5000000.00", date(2028, 1, 1), ["CONSOLIDATED_OVER_10K_PROHIBITED"]),
+        ("5000000.01", date(2027, 12, 31), ["CONSOLIDATED_OVER_10K_PROHIBITED"]),
+    ):
+        relaxed = reconcile_myinvois_artifacts(
+            MyInvoisReconciliationRequest(
+                as_of_date=day,
+                annual_turnover_myr=Decimal(turnover),
+                invoices_raw=[_sample_ubl_json("RLX", "12000.00", cls_code="004")],
+            )
+        )
+        assert [d.code for d in relaxed.discrepancies] == codes
     # Compliant non-zero-tax invoice verifies tax_exclusive + tax_total == payable
     r_tax_ok = reconcile_myinvois_artifacts(
         MyInvoisReconciliationRequest(
@@ -263,11 +277,11 @@ def test_myinvois_statutory_boundaries_and_3way_deltas() -> None:
     )
     assert r_not_comm.is_compliant is True
 
-    # Exact MSME 3M cutover date & exact RM 3M turnover with related company
+    # A related company is not exempt below RM3m, the limit since 2026-09-01
     r_msme_pre = reconcile_myinvois_artifacts(
         MyInvoisReconciliationRequest(
-            as_of_date=date(2026, 8, 29),
-            annual_turnover_myr=Decimal("3000000.00"),
+            as_of_date=date(2026, 8, 31),
+            annual_turnover_myr=Decimal("2999999.99"),
             is_related_company=True,
             invoices_raw=[_sample_ubl_json("MS0", "100.00", cls_code="022")],
         )
@@ -275,22 +289,22 @@ def test_myinvois_statutory_boundaries_and_3way_deltas() -> None:
     assert r_msme_pre.is_compliant is True
     r_msme_exact = reconcile_myinvois_artifacts(
         MyInvoisReconciliationRequest(
-            as_of_date=date(2026, 8, 30),
-            annual_turnover_myr=Decimal("3000000.00"),
+            as_of_date=date(2026, 9, 1),
+            annual_turnover_myr=Decimal("2999999.99"),
             is_related_company=True,
             invoices_raw=[_sample_ubl_json("MS1", "100.00", cls_code="022")],
         )
     )
     assert r_msme_exact.discrepancies[0].discrepancy_id == "MYI-001"
     assert r_msme_exact.discrepancies[0].code == "RELATED_COMPANY_EXEMPTION_CARVEOUT"
-    assert r_msme_exact.discrepancies[0].delta_myr == Decimal("0.00")
+    assert r_msme_exact.discrepancies[0].delta_myr == Decimal("-0.01")
     assert r_msme_exact.non_compliant_invoice_count == 1
     assert r_msme_exact.act_53_s120_min_fine_myr == Decimal("200.00")
-    # Over RM 3M related company does NOT fire MSME carve-out
+    # From RM3m on, no exemption is in question
     r_msme_over = reconcile_myinvois_artifacts(
         MyInvoisReconciliationRequest(
-            as_of_date=date(2026, 8, 30),
-            annual_turnover_myr=Decimal("3000000.01"),
+            as_of_date=date(2026, 9, 1),
+            annual_turnover_myr=Decimal("3000000.00"),
             is_related_company=True,
             invoices_raw=[_sample_ubl_json("MS2", "100.00", cls_code="022")],
         )
@@ -355,19 +369,17 @@ def test_myinvois_statutory_boundaries_and_3way_deltas() -> None:
     )
     assert r_val_only.is_compliant is True
 
-    # Two same-day 004 invoices summing EXACTLY RM 10,000.00 are allowed
-    r_split_eq = reconcile_myinvois_artifacts(
+    # Several sales below the limit on one day may go into consolidated e-invoices
+    r_split = reconcile_myinvois_artifacts(
         MyInvoisReconciliationRequest(
             as_of_date=date(2026, 9, 15),
             invoices_raw=[
-                _sample_ubl_json("SP-1", "5000.00", cls_code="004"),
-                _sample_ubl_json("SP-2", "5000.00", cls_code="004"),
+                _sample_ubl_json("SP-1", "6000.00", cls_code="004"),
+                _sample_ubl_json("SP-2", "6000.00", cls_code="004"),
             ],
         )
     )
-    assert not any(
-        d.code == "ARTIFICIAL_SPLIT_INVOICING" for d in r_split_eq.discrepancies
-    )
+    assert r_split.is_compliant is True
     # Single 004 invoice < 10k is allowed
     r_single = reconcile_myinvois_artifacts(
         MyInvoisReconciliationRequest(

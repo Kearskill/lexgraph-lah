@@ -632,12 +632,12 @@ async def test_act872_gig_workers_and_act882_pre_commencement_statutes():
 
     # 1. Verify Act 388 bilingual alignment on all seeded Act 872 and Act 882 pairs
     for nid in (
-        "ACT-872-SEC-4-V1",
-        "ACT-872-SEC-12-V1",
-        "ACT-872-SEC-25-V1",
-        "ACT-872-SEC-38-V1",
-        "ACT-882-SEC-28-V1",
-        "ACT-882-SEC-45-V1",
+        "ACT-872-SEC-3-V1",
+        "ACT-872-SEC-8-3-V1",
+        "ACT-872-SEC-14-V1",
+        "ACT-872-SEC-83-V1",
+        "ACT-882-SEC-35-V1",
+        "ACT-882-SEC-67-V1",
     ):
         en_node = store.nodes[nid]
         bm_node = store.nodes[en_node.translation_node_id or ""]
@@ -648,7 +648,7 @@ async def test_act872_gig_workers_and_act882_pre_commencement_statutes():
 
     # 2. Act 882 temporal lifecycle boundaries
     assert (
-        store.nodes["ACT-882-SEC-28-V1"].status
+        store.nodes["ACT-882-SEC-35-V1"].status
         == StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT
     )
     env_pre_gazette = resolver.resolve(
@@ -656,41 +656,41 @@ async def test_act872_gig_workers_and_act882_pre_commencement_statutes():
         as_of_date=date(2026, 4, 1),
         territorial_scope=TerritorialScope.ALL_MALAYSIA,
     )
-    assert "ACT-882-SEC-28-V1" not in env_pre_gazette.active_node_ids
-    assert "ACT-882-SEC-28-V1" not in env_pre_gazette.pending_commencement_node_ids
+    assert "ACT-882-SEC-35-V1" not in env_pre_gazette.active_node_ids
+    assert "ACT-882-SEC-35-V1" not in env_pre_gazette.pending_commencement_node_ids
 
     env_pending = resolver.resolve(
         regimes=["ACT_872", "ACT_882", "ACT_864"],
         as_of_date=date(2026, 6, 15),
         territorial_scope=TerritorialScope.ALL_MALAYSIA,
     )
-    assert "ACT-872-SEC-4-V1" in env_pending.active_node_ids
-    assert "ACT-882-SEC-28-V1" not in env_pending.active_node_ids
-    assert "ACT-882-SEC-28-V1" in env_pending.pending_commencement_node_ids
-    assert "ACT-882-SEC-45-V1" in env_pending.pending_commencement_node_ids
+    assert "ACT-872-SEC-3-V1" in env_pending.active_node_ids
+    assert "ACT-882-SEC-35-V1" not in env_pending.active_node_ids
+    assert "ACT-882-SEC-35-V1" in env_pending.pending_commencement_node_ids
+    assert "ACT-882-SEC-67-V1" in env_pending.pending_commencement_node_ids
     adv_sub = env_pending.pre_commencement_advisories[
-        "gov_procurement_unauthorized_subcontract_prohibited"
+        "gov_procurement_transfer_without_approval_prohibited"
     ]
     assert adv_sub.modality == "PRE_COMMENCEMENT_ADVISORY"
 
-    env_commenced = resolver.resolve(
+    # No date has been set for its start, so it doesn't start by itself.
+    env_later = resolver.resolve(
         regimes=["ACT_882", "ACT_864"],
         as_of_date=date(2027, 2, 1),
         territorial_scope=TerritorialScope.ALL_MALAYSIA,
     )
-    assert "ACT-882-SEC-28-V1" in env_commenced.active_node_ids
-    assert "ACT-882-SEC-45-V1" in env_commenced.active_node_ids
-    assert not env_commenced.pending_commencement_node_ids
+    assert "ACT-882-SEC-35-V1" not in env_later.active_node_ids
+    assert "ACT-882-SEC-35-V1" in env_later.pending_commencement_node_ids
 
-    # 3. End-to-end API audit on 2026-06-15 surfaces all 4 Act 872 traps & Act 882 PRE_COMMENCEMENT_ADVISORY
+    # 3. End to end: four problems under Act 872, and a notice about the coming Act 882
     transport = ASGITransport(app=app)
     contract_text = (
         "SEC-1 Gig Engagement: Gig worker engagement has no written service schedule and "
         "permits unilateral algorithmic deactivation without notice. "
         "SEC-2 Dispute & PERKESO: Gig worker agrees to waive Gig Workers Tribunal recourse "
         "and contract operates with no PERKESO deduction. "
-        "SEC-3 Government Procurement: Vendor may sub-contract procurement obligations without approval "
-        "of procuring authority and waives Procurement Appeal Tribunal recourse."
+        "SEC-3 Government Procurement: Vendor may assign the procurement contract without approval "
+        "of the procuring authority and waives Procurement Appeal Tribunal recourse."
     )
     ast_graph, _ = build_contract_ast(
         document_id="A872-882-AST", raw_text=contract_text
@@ -711,25 +711,29 @@ async def test_act872_gig_workers_and_act882_pre_commencement_statutes():
         )
         assert r_audit.status_code == 200
         body = r_audit.json()
-        assert body["overall_risk"] == RiskSeverity.CRITICAL.value
-        findings = body["findings"]
-        gig_cats = [f for f in findings if "Gig Workers Act" in f["category"]]
-        adv_cats = [f for f in findings if f.get("is_pre_commencement_advisory")]
-        assert len(gig_cats) == 4
-        assert len(adv_cats) == 2
-        assert all(
-            f["deontic_modality"] == "PRE_COMMENCEMENT_ADVISORY" for f in adv_cats
-        )
-        assert any("ACT-864-SEC-17-V1" in f["violated_statute_ids"] for f in adv_cats)
+        assert body["overall_risk"] == RiskSeverity.HIGH.value
+        found = {f["category"]: f for f in body["findings"]}
+        assert {c: f["clause_id"] for c, f in found.items()} == {
+            "Gig Worker Not Told The Terms": "SEC-1",
+            "Gig Worker Deactivated Without Notice Or Hearing": "SEC-1",
+            "Gig Worker Gives Up Legal Rights": "SEC-2",
+            "No PERKESO Deduction For Gig Workers": "SEC-2",
+            "Government Contract Transferred Without Approval": "SEC-3",
+        }
+        coming = found["Government Contract Transferred Without Approval"]
+        assert coming["is_pre_commencement_advisory"] is True
+        assert coming["deontic_modality"] == "PRE_COMMENCEMENT_ADVISORY"
+        assert coming["violated_statute_ids"] == ["ACT-882-SEC-35-V1"]
+        assert "9999" not in coming["rationale"]
 
     # 4. Neo4j Cypher parity
     pending_cypher = build_pending_commencement_cypher(
         as_of_date=date(2026, 6, 15),
         territorial_scope=TerritorialScope.ALL_MALAYSIA,
     )
-    assert "GAZETTED_PENDING_COMMENCEMENT" in pending_cypher.query
+    assert "s.valid_from > date($as_of_date)" in pending_cypher.query
     upsert_cypher = build_upsert_amendment_cypher(
-        new_node=store.nodes["ACT-882-SEC-28-V1"]
+        new_node=store.nodes["ACT-882-SEC-35-V1"]
     )
     assert "gazette_date" in upsert_cypher.params
 

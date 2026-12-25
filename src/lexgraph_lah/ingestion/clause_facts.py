@@ -51,7 +51,7 @@ class ClauseFact(NamedTuple):
     value: float | str | bool
 
 
-def _sentences(canon: str) -> list[str]:
+def sentences(canon: str) -> list[str]:
     """Splits a clause into sentences. An item of a list keeps the words that introduce it.
 
     "Vendor shall not (a) copy data; or (b) sell it" becomes "Vendor shall not (a) copy
@@ -101,7 +101,7 @@ def _split_recipients(low: str, *, to_person: bool) -> tuple[str, list[float]]:
             return m[0]
         hours = n * in_unit
         before, after = low[: m.start()], low[m.end() :]
-        if _p.ADVANCE_NOTICE_RE.search(after):
+        if _p.ADVANCE_NOTICE_RE.search(after) or _p.KEPT_FOR_RE.search(before):
             return " "
         *_, last = (None, *_p.RECIPIENT_RE.finditer(before))
         # A person is told after the Commissioner; a business customer is told first.
@@ -135,7 +135,7 @@ class _ClauseReader:
 
     def __init__(self, canon: str, *, about_incidents: bool = False) -> None:
         self.facts: dict[Metric, ClauseFact] = {}
-        self.sentences = _sentences(canon)
+        self.sentences = sentences(canon)
         # What to read a deadline from, and the sentence it stands in.
         self._notices: list[tuple[str, str]] = []
 
@@ -327,7 +327,7 @@ def overrides_and_weakens(text: str) -> bool:
         _p.OVERRIDES_RE.search(s)
         and _p.WEAKENS_RE.search(s)
         and not _p.KEEPS_LIABILITY_RE.search(s)
-        for s in _sentences(canonicalize_legal_text(text))
+        for s in sentences(canonicalize_legal_text(text))
     )
 
 
@@ -360,7 +360,7 @@ def protections(text: str) -> Mapping[str, str]:
         found["incident_notice"] = notice.quote
     if promise := security_commitment(text):
         found["data_security"] = promise
-    for sentence in _sentences(canonicalize_legal_text(text)):
+    for sentence in sentences(canonicalize_legal_text(text)):
         low = plain_words(sentence)
         if (
             _p.REGULATOR_RE.search(low)
@@ -374,7 +374,7 @@ def protections(text: str) -> Mapping[str, str]:
 
 def security_commitment(text: str) -> str:
     """The sentence that commits someone to protecting personal data, if there is one."""
-    for sentence in _sentences(canonicalize_legal_text(text)):
+    for sentence in sentences(canonicalize_legal_text(text)):
         low = plain_words(sentence)
         if (
             _p.PDPA_TOPIC_RE.search(low)
@@ -399,4 +399,5 @@ __all__ = [
     "read_clause",
     "read_incident_notice",
     "security_commitment",
+    "sentences",
 ]

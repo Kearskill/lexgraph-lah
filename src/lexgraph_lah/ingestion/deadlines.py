@@ -26,6 +26,7 @@ stat_under|\b(?:under\s+(?:act|pdpa|section|sec|s\.|akta)|statutory)\b
 stat_enab|\b(?:so\s+(?:data\s+user|controller|client)|to\s+enable|to\s+allow|and\s+preserve)\b
 non_sla_h|\b(?:uin|myinvois|e-?invoi(?:ce|s)|invois|cancel(?:lation)?|pembatalan|retention|backup|uptime|maintenance|cooling-?off)\b
 non_br_d|\b(?:retain|retention|stor(?:e|age)|terminat\w*|renew\w*|audit\s+notice|invoice|billing|payment|stamp|cooling-?off)\b
+incident|\b(?:breach\w*|incident\w*|kebocoran|insiden|pelanggaran)\b
 br_d|\b(?:notify|notification|breach|incident|kebocoran|insiden|pemberitahuan|memaklumkan)\b
 follow_up|^(?:of|after|from|following|selepas|dari(?:pada)?)\s+(?:\w+\s+){0,3}?(?:notifications?|notices?|notis|pemberitahuan)\b
 """
@@ -96,6 +97,19 @@ def _local_sla_window(low: str, start: int, end: int) -> tuple[str, str]:
     return pre, post_r[:pcut].strip()
 
 
+def _is_for_something_else(others: str, pre: str, post: str) -> bool:
+    """True when a period belongs to an e-invoice, a backup or the like, not an incident.
+
+    The word closest before the period decides: "... issue e-invoices and report a data
+    breach within 96 hours" is about the breach.
+    """
+    last = max((m.start() for m in _RX[others].finditer(pre)), default=-1)
+    incident = max((m.start() for m in _RX["incident"].finditer(pre)), default=-1)
+    if incident > last:
+        return False
+    return last >= 0 or bool(_RX[others].search(post))
+
+
 def _classify_sla_match(
     low: str, m: re.Match[str], val_h: float
 ) -> tuple[bool, bool, bool]:
@@ -122,8 +136,8 @@ def extract_numeric_sla_from_text(text: str) -> tuple[float | None, float | None
         if (v := parse_word_or_numeric_token(m.group("num"))) is None:
             continue
         is_f, is_a, is_s = _classify_sla_match(low, m, v)
-        if not is_f and _RX["non_sla_h"].search(
-            " ".join(_local_sla_window(low, m.start(), m.end()))
+        if not is_f and _is_for_something_else(
+            "non_sla_h", *_local_sla_window(low, m.start(), m.end())
         ):
             continue
         (fl_h if is_f else st_h if is_s else asp_h if is_a else op_h).append(v)
@@ -157,7 +171,7 @@ def extract_numeric_sla_from_text(text: str) -> tuple[float | None, float | None
         # A period that runs from the first notice is for what follows it.
         if _is_about_report(lw) or _RX["follow_up"].search(post):
             (fl_r if is_f else asp_r if is_a else op_r).append(vd)
-        elif not _RX["non_br_d"].search(lw):
+        elif not _is_for_something_else("non_br_d", pre, post):
             if is_f:
                 fl_h.append(vd * 24.0)
             elif not is_a:

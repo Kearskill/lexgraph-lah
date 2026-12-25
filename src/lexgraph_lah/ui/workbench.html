@@ -171,7 +171,7 @@
                 <span class="regime-check-box" aria-hidden="true"></span>
                 <span>Stamp Act 378</span>
               </span>
-              <span class="mono caption-text">SDSAS</span>
+              <span class="mono caption-text">30d</span>
             </button>
             <button type="button" data-regime="ACT_53" onclick="toggleRegime('ACT_53')" class="regime-chip">
               <span class="regime-chip-left">
@@ -307,7 +307,7 @@
                     <span class="status-badge status-warning">CASCADE</span>
                   </button>
                   <button id="samplePresetFiscalBtn" type="button" class="preset-btn" onclick="loadSamplePreset('fiscal_myinvois_sdsas')">
-                    <span>3. 2026 MyInvois &gt;RM10k &amp; SDSAS Stamp Duty Defect</span>
+                    <span>3. Sale Above RM10,000 In A Consolidated e-Invoice, Late Stamping</span>
                     <span class="status-badge status-warning">FISCAL</span>
                   </button>
                   <button id="samplePresetAdversarialBtn" type="button" class="preset-btn" onclick="loadSamplePreset('adversarial_ipi')">
@@ -558,7 +558,7 @@
               <div class="panel-header">
                 <div>
                   <h2 class="panel-title">Quantitative Exposure &amp; Act 378 Stamp Duty Waterfall</h2>
-                  <p class="panel-sub">Zero-token Decimal solver computing liability caps, statutory fine ceilings, SDSAS duty, and CapIllusionWitness proofs.</p>
+                  <p class="panel-sub">Zero-token Decimal solver computing liability caps, statutory fine ceilings, stamp duty, and CapIllusionWitness proofs.</p>
                 </div>
                 <div class="btn-toolbar">
                   <span id="expLatencyBadge" class="status-badge status-compliant">$0.00 &middot; 0 tok</span>
@@ -573,14 +573,14 @@
                 <div class="field">
                   <label for="expInstrumentSelect" class="field-label">Stamp Act 378 Instrument</label>
                   <select id="expInstrumentSelect" class="select">
-                    <option value="service_agreement" selected>Service Agreement (Ad-Valorem / Fixed)</option>
-                    <option value="employment_contract">Employment Contract (RM3k Exemption)</option>
+                    <option value="service_agreement" selected>Service Agreement (0.1%)</option>
+                    <option value="employment_contract">Employment Contract (Exempt Up To RM3,000 A Month)</option>
                     <option value="corporate_guarantee">Corporate Guarantee</option>
-                    <option value="foreign_residential_transfer">Foreign Residential Property (8%)</option>
+                    <option value="foreign_residential_transfer">Home Bought By A Foreigner (8%)</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label for="expDaysLateInput" class="field-label">SDSAS Days Late (s. 47A)</label>
+                  <label for="expDaysLateInput" class="field-label">Days Stamped Late (s. 47A)</label>
                   <input id="expDaysLateInput" type="number" min="0" value="0" class="input mono" />
                 </div>
               </div>
@@ -728,10 +728,10 @@
                   <span id="myInvoisStatusBadge" class="status-badge status-neutral">READY</span>
                 </div>
                 <div class="btn-toolbar">
-                  <button id="loadMyInvoisPresetBtn" type="button" class="btn btn-primary btn-sm" onclick="runMyInvoisPreset()">Load RM15k Split-SOW + Consolidated UBL 004 Trap</button>
+                  <button id="loadMyInvoisPresetBtn" type="button" class="btn btn-primary btn-sm" onclick="runMyInvoisPreset()">Load Example: RM15,000 Sale In A Consolidated e-Invoice</button>
                 </div>
                 <div id="myInvoisResultContainer" style="display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-2);">
-                  <div class="muted-text">Click the preset above to detect consolidated &gt;RM10k violations, split invoicing, and Act 53 s. 120(1)(d) fine exposure.</div>
+                  <div class="muted-text">Load the example to see a sale above RM10,000 in a consolidated e-invoice and the possible fine (Act 53 s. 120(1)(d)).</div>
                 </div>
               </div>
             </div>
@@ -1185,7 +1185,7 @@
               </div>
               <div class="btn-toolbar">
                 <button id="downloadOblIcsBtn" type="button" class="btn btn-secondary btn-sm" onclick="downloadObligationsIcs()">Download .ics</button>
-                <button id="compileObligationsBtn" type="button" class="btn btn-primary btn-sm" onclick="compileObligationLedger()">Compile 12 Obligations</button>
+                <button id="compileObligationsBtn" type="button" class="btn btn-primary btn-sm" onclick="compileObligationLedger()">List Duties</button>
               </div>
             </div>
             <div class="grid-3" style="align-items:end;">
@@ -1221,10 +1221,11 @@
               <div class="btn-toolbar" style="padding-bottom:2px;">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="triggerObligationEvent('CONTRACT_SIGNED')">Sign</button>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="triggerObligationEvent('INCIDENT_DECLARED')">Incident</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="triggerObligationEvent('INVOICE_VALIDATED')">e-Invoice Validated</button>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="triggerObligationEvent('CLOCK_TICK')">Clock Tick</button>
               </div>
             </div>
-            <div id="oblLedgerMeta" class="subpanel mono caption-text">Click Compile 12 Obligations to initialize a tenant-isolated Mealy ledger.</div>
+            <div id="oblLedgerMeta" class="subpanel mono caption-text">List the duties to see which deadlines the contract, an incident or an e-invoice starts.</div>
             <div class="table-wrap scrollable-matrix">
               <table class="data-table">
                 <thead>

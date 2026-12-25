@@ -11,11 +11,11 @@ from lexgraph_lah.graph.deontic_solver import (
     DeonticEnvelopeResolver,
 )
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
+from lexgraph_lah.ingestion.business_facts import business_facts
 from lexgraph_lah.ingestion.clause_facts import clause_metrics, read_clause
-from lexgraph_lah.ingestion.contract_ast import _subcontracts_without_notice
 from lexgraph_lah.schemas.domain import CompositeDeonticEnvelope, TerritorialScope
 
-SECTOR_LAWS = ("BNM_RMIT", "ACT_758", "ACT_854", "ACT_864")
+SECTOR_LAWS = ("BNM_RMIT", "ACT_758", "ACT_854", "ACT_864", "ACT_599")
 
 
 AS_OF = date(2026, 3, 15)
@@ -49,6 +49,14 @@ def _envelope(*regimes: str) -> CompositeDeonticEnvelope:
         ),
         ("Interest accrues at the base rate published by Bank Negara Malaysia.", set()),
         ("Vendor builds a mobile game for the Client.", set()),
+        # Consumer law: contracts with consumers, not every contract that says "you".
+        ("The Consumer may cancel within 7 days.", {"ACT_599"}),
+        ("Pengguna boleh membatalkan pesanan.", {"ACT_599"}),
+        ("We may change your monthly fee at any time.", {"ACT_599"}),
+        ("You shall resell the Products as our distributor.", set()),
+        ("We license the Software to you and your employees.", set()),
+        ("Fees follow the consumer price index.", set()),
+        ("The Supplier makes consumer electronics for the Buyer.", set()),
         ("Access is permitted during working hours.", set()),
     ],
 )
@@ -99,7 +107,8 @@ def test_named_laws_are_always_checked_and_general_laws_need_no_mention() -> Non
 def test_bringing_in_sub_contractors_without_notice(
     clause: str, without_notice: bool
 ) -> None:
-    assert _subcontracts_without_notice(clause.lower()) is without_notice
+    facts = business_facts(clause)
+    assert facts.get("bnm_subcontractor_unrestricted", False) is without_notice
 
 
 @pytest.mark.parametrize(

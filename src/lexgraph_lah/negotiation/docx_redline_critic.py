@@ -24,7 +24,11 @@ from lexgraph_lah.compliance.clause_edits import (
     period_wording,
     sentence_at,
 )
-from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
+from lexgraph_lah.compliance.fiscal_aige_scanner import (
+    ClauseText,
+    business_breaches,
+    evaluate_fiscal_aige_clauses,
+)
 from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.core.clock import today
@@ -37,6 +41,7 @@ from lexgraph_lah.core.rules import (
 )
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
+from lexgraph_lah.ingestion.business_facts import topics_in
 from lexgraph_lah.ingestion.clause_facts import (
     clause_metrics,
     mentions_personal_data,
@@ -44,7 +49,11 @@ from lexgraph_lah.ingestion.clause_facts import (
     protections,
 )
 from lexgraph_lah.ingestion.clause_split import clause_name
-from lexgraph_lah.ingestion.contract_ast import build_contract_ast, narrowed_term
+from lexgraph_lah.ingestion.contract_ast import (
+    build_contract_ast,
+    extract_clause_metrics,
+    narrowed_term,
+)
 from lexgraph_lah.ingestion.deadlines import extract_numeric_sla_from_text
 from lexgraph_lah.ingestion.text_canonicalizer import (
     canonicalize_legal_text,
@@ -153,7 +162,7 @@ _DUTIES = {
         "Ini membuang janji untuk menjaga keselamatan data peribadi. {law} menghendaki jaminan itu daripada pihak yang memproses data.",
     ),
 }
-_RM300_RE = re.compile(r"\brm\s*300\b")
+_SERIOUS = frozenset({_d.RiskSeverity.HIGH, _d.RiskSeverity.CRITICAL})
 _WS2_RE = re.compile(r"\s{2,}")
 _WORDS_RE = re.compile(r"\w+")
 # Two clauses with less in common than this are not versions of the same clause.
@@ -453,7 +462,7 @@ def _parse_docx_revisions(
 
 
 def _bound(envelope: _d.CompositeDeonticEnvelope, metric: str) -> float | None:
-    bound = envelope.resolved_bounds.get(metric)
+    bound = envelope.bounds_in_force.get(metric)
     return float(bound.strictest_value) if bound else None
 
 
@@ -462,6 +471,7 @@ def _detect_comment_conflict(
     comment_text: str,
     envelope: _d.CompositeDeonticEnvelope,
     as_of_date: date,
+    store: TemporalGraphStore,
     clause_text: str = "",
 ) -> str | None:
     """Says what is wrong with a counterparty comment on `clause_text`, if anything."""
@@ -491,7 +501,7 @@ def _detect_comment_conflict(
         ("incident_notice_max_hours", "notice of an incident", "notis insiden", 1),
         ("full_report_max_days", "full report", "laporan penuh", 24),
     ):
-        bound, value = envelope.resolved_bounds.get(metric), said.get(metric)
+        bound, value = envelope.bounds_in_force.get(metric), said.get(metric)
         if (
             bound
             and isinstance(value, float)
@@ -503,45 +513,20 @@ def _detect_comment_conflict(
                 f"The comment asks for {period_wording(asked, malay=False)} for the {noun}, but {bound.dominating_citation} allows at most {period_wording(most, malay=False)}."
                 f" | BM: Komen ini meminta {period_wording(asked, malay=True)} untuk {noun_bm}, tetapi {bound.dominating_citation} hanya membenarkan {period_wording(most, malay=True)}.",
             )
-    if (
-        "ACT_53" in envelope.regimes_evaluated
-        and as_of_date >= date(2026, 1, 1)
-        and any(
-            k in low
-            for k in (
-                "consolidated e-invoice",
-                "consolidated billing",
-                "e-invois disatukan",
-            )
-        )
-        and any(
-            k in low
-            for k in (
-                "above rm10",
-                "above rm 10",
-                "over rm10",
-                "over rm 10",
-                "regardless of amount",
-                "even over 10,000",
-            )
-        )
+    # The comment may only make sense together with the clause it is about.
+    about = topics_in(extract_clause_metrics(clause_text))
+    comment = ClauseText(
+        "COMMENT", comment_text, extract_clause_metrics(comment_text, topics=about)
+    )
+    for _, finding in business_breaches(
+        [comment], envelope.regimes_evaluated, as_of_date, store
     ):
-        return in_language_of(
-            comment_text,
-            "Since 1 January 2026 each sale above RM 10,000 needs an e-invoice of its own and cannot go into a consolidated one (Act 53 s. 82C)."
-            " | BM: Sejak 1 Januari 2026 setiap jualan melebihi RM 10,000 memerlukan e-Invois tersendiri dan tidak boleh dimasukkan dalam e-Invois disatukan (Akta 53 s. 82C).",
-        )
-    if (
-        "ACT_378" in envelope.regimes_evaluated
-        and as_of_date >= date(2026, 1, 1)
-        and _RM300_RE.search(low)
-        and has_any(low, ("stamp", "exempt", "setem", "disetemkan", "employment"))
-    ):
-        return in_language_of(
-            comment_text,
-            "Since 1 January 2026 employment contracts are exempt from stamp duty up to wages of RM 3,000 a month, not RM 300 (Act 378)."
-            " | BM: Sejak 1 Januari 2026 kontrak pekerjaan dikecualikan daripada duti setem bagi gaji sehingga RM 3,000 sebulan, bukan RM 300 (Akta 378).",
-        )
+        if finding.severity in _SERIOUS:
+            return in_language_of(
+                comment_text,
+                f"{finding.category}. The clause would have to say: {finding.recommended_redline}"
+                f" | BM: Permintaan ini bercanggah dengan undang-undang. Klausa itu perlu menyatakan: {finding.recommended_redline}",
+            )
     return None
 
 
@@ -632,8 +617,8 @@ def _evaluate_text_deontic_breaches(
         )
 
     duty = (
-        [envelope.resolved_bounds["incident_notice_max_hours"].dominating_node_id]
-        if "incident_notice_max_hours" in envelope.resolved_bounds
+        [envelope.bounds_in_force["incident_notice_max_hours"].dominating_node_id]
+        if "incident_notice_max_hours" in envelope.bounds_in_force
         else store.in_force(["PDPA-2010-SEC-9-V2"], as_of_date)
     )
     duties = _named(store, duty)
@@ -698,7 +683,6 @@ def _evaluate_text_deontic_breaches(
         envelope=envelope,
         as_of_date=as_of_date,
         store=store,
-        active_statute_ids=set(envelope.active_node_ids),
     ):
         serious = "crypto" in ff.category.lower() or "liability" in ff.category.lower()
         _add(
@@ -726,7 +710,7 @@ def _lost_duties(
     store: TemporalGraphStore,
 ) -> _TextFindings:
     """Protective duties that a revision takes out of the contract altogether."""
-    bounds = envelope.resolved_bounds
+    bounds = envelope.bounds_in_force
     laws = {
         "incident_notice": [bounds["incident_notice_max_hours"].dominating_node_id]
         if "incident_notice_max_hours" in bounds
@@ -937,6 +921,7 @@ def analyze_counterparty_docx_redlines(
                 comment_text=ct,
                 envelope=env,
                 as_of_date=eff_d,
+                store=gs,
                 clause_text=clause_text,
             )
             return ca.model_copy(

@@ -206,8 +206,8 @@ _REGISTER = _Draft(
         "Catatan dalam daftar pelanggaran data (disimpan sekurang-kurangnya 2 tahun)",
     ),
     (
-        "Every personal data breach is recorded, also one that need not be notified. The 2 years run from the notice to the Commissioner; the date here assumes that it is sent on the last day allowed.",
-        "Setiap pelanggaran data peribadi direkodkan, termasuk yang tidak perlu diberitahu. Tempoh 2 tahun dikira dari pemberitahuan kepada Pesuruhjaya; tarikh di sini mengandaikan pemberitahuan dibuat pada hari terakhir yang dibenarkan.",
+        "Every personal data breach is recorded, also one that need not be notified. The 2 years run from the day of the breach; the date here counts from the day it was detected.",
+        "Setiap pelanggaran data peribadi direkodkan, termasuk yang tidak perlu diberitahu. Tempoh 2 tahun dikira dari hari pelanggaran berlaku; tarikh di sini dikira dari hari pelanggaran dikesan.",
     ),
     (
         "Case: {doc_id}. Organisation: {org}. Breach detected on: {found}. Commissioner to be told by: {commissioner_due}. What happened: {summary} Keep this entry until at least {keep_until}.",
@@ -415,12 +415,12 @@ def _add_notices(pack: _Pack, found: datetime) -> None:
         pack.add(draft, {**window, "contact": contact}, milestone)
 
 
-def _add_register(pack: _Pack) -> None:
+def _add_register(pack: _Pack, found: date) -> None:
     told = pack.due.get(("ACT_709", "INITIAL_NOTICE"))
     if told is None:
         return
     due = datetime.fromisoformat(told.deadline_myt)
-    keep_until = _two_years_after(due.date())
+    keep_until = _two_years_after(found)
     pack.tell(commissioner_due=due, keep_until=keep_until)
     summary, _ = _ox.rehydrate_with_count(pack.words[0]["summary"], pack.vault)
     pack.add(
@@ -525,7 +525,7 @@ def compile_regulatory_pack(
             req, pb, disc_m, {k: s.masked_text for k, s in scrubbed.items()}, vault
         )
         _add_notices(pack, disc_m)
-        _add_register(pack)
+        _add_register(pack, disc_m.date())
         if req.execution_date:
             _add_stamping(pack, req.execution_date)
         if req.transaction_value_myr is not None:

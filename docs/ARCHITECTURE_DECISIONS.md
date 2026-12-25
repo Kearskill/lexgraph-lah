@@ -22,7 +22,7 @@ This document captures the core engineering architecture decisions governing `le
 
 - **Status:** Accepted
 - **Modules:** `src/lexgraph_lah/graph/temporal_store.py`, `src/lexgraph_lah/graph/diff_engine.py`, `src/lexgraph_lah/schemas/domain.py`
-- **Context:** Malaysian statutory regimes phase in by specific Federal Gazette (`P.U. (A)` / `P.U. (B)`) dates (e.g., PDPA Act A1727 phased tranches on `2025-01-01`, `2025-04-01`, `2025-06-01`; Act 378 SDSAS and Act 53 MyInvois `>RM10,000` on `2026-01-01`). Flat vector stores mix pre-amendment and post-amendment clauses when querying historical contracts.
+- **Context:** Malaysian statutory regimes phase in by specific Federal Gazette (`P.U. (A)` / `P.U. (B)`) dates (e.g., PDPA Act A1727 phased tranches on `2025-01-01`, `2025-04-01`, `2025-06-01`; Act 378 self-assessment and Act 53 MyInvois `>RM10,000` on `2026-01-01`). Flat vector stores mix pre-amendment and post-amendment clauses when querying historical contracts.
 - **Decision:** Model statutes as versioned `StatutoryNode`s with `valid_from` / `valid_to`, `effective_from` / `effective_to`, `AMENDS` / `AMENDED_BY` / `REPEALS` / `REPEALED_BY` / `HAS_TRANSLATION` / `BM_EN_EQUIVALENT` edges backed by dual `InMemoryGraphBackend` and parameterized Cypher `Neo4jGraphBackend`.
 - **Consequences:** Point-in-time queries strictly isolate active law on `as_of_date` (`0.00%` temporal contamination) and enable zero-token bi-temporal statutory diffs (`diff_statute_lineage`). Trade-off: statutory graph maintenance requires structured gazette ingestion (`gazette_ingestor.py`).
 

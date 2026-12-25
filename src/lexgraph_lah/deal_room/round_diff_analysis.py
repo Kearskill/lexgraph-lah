@@ -6,8 +6,8 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from lexgraph_lah.compliance.bo_metrics import span_ids_for_nodes
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
+from lexgraph_lah.core.rules import span_ids_for
 from lexgraph_lah.deal_room.round_diff_models import PersistedClauseSnapshot
 from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 from lexgraph_lah.schemas import domain as _d
@@ -63,9 +63,7 @@ def _br(
     bm: str,
     mod: str = "OBLIGATION",
 ) -> ClauseBreach:
-    return ClauseBreach(
-        key, sev, [nid], span_ids_for_nodes(store, [nid]), rat, en, bm, mod
-    )
+    return ClauseBreach(key, sev, [nid], span_ids_for(store, [nid]), rat, en, bm, mod)
 
 
 def extract_snapshot_breaches(
@@ -78,7 +76,7 @@ def extract_snapshot_breaches(
     """Extracts mandatory active breaches & non-blocking advisories for one clause."""
     breaches: dict[str, ClauseBreach] = {}
     advisories: list[_d.ClauseAudit] = []
-    m, bounds = snap.extracted_metrics, envelope.resolved_bounds
+    m, bounds = snap.extracted_metrics, envelope.bounds_in_force
     nb, rb = bounds.get("incident_notice_max_hours"), bounds.get("full_report_max_days")
     ab, lb = (
         bounds.get("regulator_audit_access"),
@@ -150,7 +148,6 @@ def extract_snapshot_breaches(
         envelope=envelope,
         as_of_date=as_of_date,
         store=store,
-        active_statute_ids=set(envelope.active_node_ids),
         doc_role=snap.doc_role,
     ):
         if fa.is_pre_commencement_advisory or fa.is_voluntary_guideline:

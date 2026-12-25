@@ -84,9 +84,10 @@ def eval_myinvois(sub: str, case: BenchmarkCase, ablated: bool) -> tuple[bool, s
         ),
         "exact_10k": ([_ubl("I1", "10000.00")], None, False, False),
         "pre2026_10k": ([_ubl("I1", "15000.00")], None, False, False),
+        # The RM10,000 limit is per sale, so two smaller sales are fine.
         "split_inv": (
             [_ubl("I1", "6000.00"), _ubl("I2", "6000.00")],
-            "ARTIFICIAL_SPLIT_INVOICING",
+            None,
             False,
             False,
         ),

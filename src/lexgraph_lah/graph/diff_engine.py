@@ -3,11 +3,11 @@ from __future__ import annotations
 import difflib
 import re
 import threading
+from collections.abc import Iterable
 from datetime import date
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from lexgraph_lah.core import rules as _rl
-from lexgraph_lah.ingestion.contract_ast import extract_numeric_sla_from_text
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 from lexgraph_lah.schemas import domain as _d
 from lexgraph_lah.telemetry.cost_tracker import compute_telemetry_summary
@@ -28,22 +28,6 @@ _ABBR = (
     ("s.", "s__"),
     ("No.", "No__"),
 )
-_SEV_INV = {v: k for k, v in _rl.SEVERITY_RANK.items()}
-_MANDATE_ROWS = _rl.parse_dsl_rows(
-    """
-unlicensed,without nacsa license,without nacsa licence,no nacsa licence,tanpa lesen nacsa|soc,managed security,penetration test,pentest,mssp|mssp_soc_pentest_nacsa_license_required|DELTA-ACT_854-PUA221-MSSP|H|Managed SOC monitoring / penetration testing vendor lacks mandatory NACSA licence under Act 854 s. 27 & P.U. (A) 221/2024.|Cyber security monitoring and testing vendors must hold a valid NACSA licence.
-public sector,public-sector,government agency,shared data,agensi awam,data dikongsi|no statutory duty,disclaims,waives,exempt from act 864,not bound,tiada kewajipan berkanun|public_sector_third_party_data_protection|DELTA-ACT_864-SEC17-VENDOR|C|Public-sector vendor/contractor cannot disclaim Data Sharing Act 2025 [Act 864] s. 17(1) shared-data protection duties.|Vendors handling Malaysian government shared data must protect it directly under Act 864.
-rule of 78,rule-of-78,flat-rate interest,flat rate interest,peraturan 78,kadar rata||rule_of_78_interest_prohibition|DELTA-ACT_873-RULE78|H|Rule-of-78 / flat-rate interest calculation clauses are prohibited under Consumer Credit Act 2025 [Act 873] s. 35.|BNPL and credit contracts cannot charge Rule-of-78 or flat-rate interest.
-bnpl,buy now pay later,debt collection,non-bank credit|without skp,unlicensed,no skp license,no skp licence,exempt from skp|skp_non_bank_credit_license_required|DELTA-ACT_873-SKP-LIC|C|Non-bank credit / BNPL / debt-collection operator requires Suruhanjaya Kredit Pengguna (SKP) licence from 2026-06-01 under Act 873.|BNPL and credit agencies must be licensed by SKP.
-under-16,under 16,child,kanak-kanak|no age verification,without age verification,skip mykad,self-declaration only|online_safety_under_16_age_verification|DELTA-ACT_866-U16-AGE|H|Platform lacks mandatory under-16 MyKad/passport age verification under Act 866 Codes effective 2026-06-01.|Platforms must verify under-16 users with MyKad or passport checks.
-""",
-    7,
-)
-_SEVS = {
-    "C": _d.RiskSeverity.CRITICAL,
-    "H": _d.RiskSeverity.HIGH,
-    "M": _d.RiskSeverity.MEDIUM,
-}
 
 
 def _split_clauses(text: str) -> list[str]:
@@ -507,13 +491,136 @@ def compute_statutory_window_context(
     }
 
 
+class _Problem(NamedTuple):
+    """Something a contract breaches on one date."""
+
+    rule_id: str
+    section: str
+    severity: _d.RiskSeverity
+    quote: str
+    node_ids: list[str]
+    why: str
+    plain: str
+
+
+def _problems(
+    req: _d.ContractDeltaAuditRequest,
+    text: str,
+    laws: list[str],
+    day: date,
+    store: TemporalGraphStore,
+    active_nodes: list[_d.StatutoryNode] | None,
+) -> dict[tuple[str, str], _Problem]:
+    """What a contract breaches on a day, by rule and clause."""
+    from lexgraph_lah.compliance.clause_scan import DATA_CODES, scan_clauses
+    from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
+
+    found: dict[tuple[str, str], _Problem] = {}
+    if "ACT_709" in laws:
+        scan = scan_pdpa_compliance(
+            _d.PDPAComplianceScanRequest(
+                document_id=req.document_id,
+                raw_text=text,
+                as_of_date=day,
+                territorial_scope=req.territorial_scope,
+                persona=req.persona,
+            ),
+            store=store,
+            record_telemetry=False,
+            precomputed_active_nodes=active_nodes,
+        )
+        owners = {
+            s.span_id: n.node_id for n in store.nodes.values() for s in n.source_spans
+        }
+        for gap in scan.gaps:
+            if gap.status != "COMPLIANT":
+                found[gap.rule_id, gap.exact_quote] = _Problem(
+                    gap.rule_id,
+                    gap.section_ref,
+                    gap.severity,
+                    gap.exact_quote,
+                    list(dict.fromkeys(owners[i] for i in gap.source_span_ids)),
+                    gap.gap_description,
+                    gap.rakyat_guidance.plain_summary_en,
+                )
+    for f in scan_clauses(
+        text, regimes=laws, as_of=day, scope=req.territorial_scope, store=store
+    ):
+        law = store.nodes[f.node_ids[0]]
+        # The scan above words the data-protection problems for both readers.
+        if f.pending or (law.regime_code == "ACT_709" and f.code in DATA_CODES):
+            continue
+        clause = text[slice(*f.clause)]
+        found[f.code, clause] = _Problem(
+            f"DELTA-{f.code}",
+            law.citation,
+            f.severity,
+            clause,
+            f.node_ids,
+            f.message,
+            f.plain,
+        )
+    return found
+
+
+def _change(
+    now: _Problem,
+    before: _Problem | None,
+    window: tuple[date, date],
+    store: TemporalGraphStore,
+) -> _d.ContractDeltaFinding | None:
+    """How a problem came about between two dates, or None when it is not new."""
+    since, until = (d.isoformat() for d in window)
+    if before and _rl.SEVERITY_RANK[now.severity] <= _rl.SEVERITY_RANK[before.severity]:
+        return None
+    nodes = [store.nodes[i] for i in now.node_ids if i in store.nodes]
+    kind: Literal["NEW_STATUTORY_MANDATE", "NEWLY_NON_COMPLIANT", "SEVERITY_ESCALATED"]
+    if before:
+        kind, was = "SEVERITY_ESCALATED", "NON_COMPLIANT"
+        note = f"The risk rose from {before.severity.value} to {now.severity.value} between {since} and {until}."
+    elif nodes and not nodes[0].is_active_on(window[0]):
+        kind, was = "NEW_STATUTORY_MANDATE", "NOT_IN_FORCE"
+        note = f"The rule started between {since} and {until}."
+    else:
+        kind, was = "NEWLY_NON_COMPLIANT", "COMPLIANT"
+        note = f"The clause met the law on {since} and no longer does on {until}."
+    return _d.ContractDeltaFinding(
+        rule_id=now.rule_id,
+        section_ref=now.section,
+        impact_type=kind,
+        from_status=was,
+        to_status="NON_COMPLIANT",
+        from_severity=before.severity if before else None,
+        to_severity=now.severity,
+        exact_quote=now.quote,
+        triggering_statute_ids=now.node_ids,
+        triggering_gazettes=list(
+            dict.fromkeys(n.gazette_ref for n in nodes if n.gazette_ref)
+        ),
+        source_spans=[s for n in nodes for s in n.source_spans],
+        explanation_practitioner=f"{now.why} {note}",
+        explanation_rakyat=f"{now.plain} {note}",
+    )
+
+
+def _risk(problems: Iterable[_Problem]) -> _d.RiskSeverity:
+    return max(
+        (p.severity for p in problems),
+        key=_rl.SEVERITY_RANK.__getitem__,
+        default=_d.RiskSeverity.LOW,
+    )
+
+
 def evaluate_contract_delta_impact(
     req: _d.ContractDeltaAuditRequest,
     store: TemporalGraphStore | None = None,
     *,
     precomputed_window: dict[str, Any] | None = None,
 ) -> _d.ContractDeltaAuditResponse:
-    """Zero-token Contract Delta-Audit evaluator comparing `from_date` vs `to_date`."""
+    """Checks a contract on two dates and reports what the laws in between changed.
+
+    Without `req.regimes`, against every law that fits what the contract talks about.
+    """
     if req.from_date > req.to_date:
         raise ValueError(
             f"from_date ({req.from_date.isoformat()}) must be on or before to_date ({req.to_date.isoformat()})."
@@ -522,11 +629,12 @@ def evaluate_contract_delta_impact(
         from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 
         store = get_default_temporal_store()
-    from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
+    from lexgraph_lah.compliance.sectors import laws_to_check
 
     with measure_latency_ms() as el:
         pii = scrub_malaysian_pii(req.raw_text)
-        stxt, low = pii.masked_text, pii.masked_text.lower()
+        text = pii.masked_text
+        laws = laws_to_check(text, req.regimes)
         win = precomputed_window or compute_statutory_window_context(
             from_date=req.from_date,
             to_date=req.to_date,
@@ -535,296 +643,51 @@ def evaluate_contract_delta_impact(
             territorial_scope=req.territorial_scope,
             store=store,
         )
-        sf = scan_pdpa_compliance(
-            _d.PDPAComplianceScanRequest(
-                document_id=f"{req.document_id}-FROM",
-                raw_text=stxt,
-                as_of_date=req.from_date,
-                territorial_scope=req.territorial_scope,
-                persona=req.persona,
-            ),
-            store=store,
-            record_telemetry=False,
-            precomputed_active_nodes=win.get("active_nodes_from"),
-            precomputed_bilingual_cache=win.get("bilingual_cache"),
+        before, after = (
+            _problems(req, text, laws, day, store, win.get(f"active_nodes_{end}"))
+            for end, day in (("from", req.from_date), ("to", req.to_date))
         )
-        st = scan_pdpa_compliance(
-            _d.PDPAComplianceScanRequest(
-                document_id=f"{req.document_id}-TO",
-                raw_text=stxt,
-                as_of_date=req.to_date,
-                territorial_scope=req.territorial_scope,
-                persona=req.persona,
-            ),
-            store=store,
-            record_telemetry=False,
-            precomputed_active_nodes=win.get("active_nodes_to"),
-            precomputed_bilingual_cache=win.get("bilingual_cache"),
-        )
-        ef, et = win["env_from"], win["env_to"]
-        idiffs, gazs = (
-            list(win["intervening_diffs"]),
-            list(win["newly_commenced_gazettes"]),
-        )
-        findings: list[_d.ContractDeltaFinding] = []
-        fg, tg = {g.rule_id: g for g in sf.gaps}, {g.rule_id: g for g in st.gaps}
-        f_rk, t_rk = (
-            _rl.SEVERITY_RANK[sf.overall_risk],
-            _rl.SEVERITY_RANK[st.overall_risk],
-        )
-
-        def _add(
-            rid: str,
-            sref: str,
-            it: Literal[
-                "NEW_STATUTORY_MANDATE", "NEWLY_NON_COMPLIANT", "SEVERITY_ESCALATED"
-            ],
-            fst: str,
-            tst: str,
-            fsv: _d.RiskSeverity | None,
-            tsv: _d.RiskSeverity,
-            q: str,
-            sids: list[str],
-            gzs: list[str],
-            sps: list[Any],
-            ep: str,
-            er: str,
-        ) -> None:
-            findings.append(
-                _d.ContractDeltaFinding(
-                    rule_id=rid,
-                    section_ref=sref,
-                    impact_type=it,
-                    from_status=fst,
-                    to_status=tst,
-                    from_severity=fsv,
-                    to_severity=tsv,
-                    exact_quote=q,
-                    triggering_statute_ids=sids,
-                    triggering_gazettes=gzs,
-                    source_spans=sps,
-                    explanation_practitioner=ep,
-                    explanation_rakyat=er,
-                )
+        window = (req.from_date, req.to_date)
+        findings = [
+            change
+            for key, problem in after.items()
+            if (change := _change(problem, before.get(key), window, store))
+        ]
+        was, now = _risk(before.values()), _risk(after.values())
+        diffs, gazettes = win["intervening_diffs"], win["newly_commenced_gazettes"]
+        since, until = req.from_date.isoformat(), req.to_date.isoformat()
+        if findings:
+            practitioner = (
+                f"CHANGED ({since} -> {until}): {len(findings)} problem(s) that the contract did not have"
+                f" on {since}. Risk {was.value} -> {now.value}. Laws changed in between: {len(diffs)}"
+                f" ({', '.join(gazettes) or 'no gazette recorded'})."
             )
-
-        def _bdelta(
-            mk: str, rid: str, sev: _d.RiskSeverity, fst: str, ep: str, er: str
-        ) -> None:
-            nonlocal t_rk
-            b = et.resolved_bounds[mk]
-            dn = store.nodes.get(b.dominating_node_id)
-            t_rk = max(t_rk, _rl.SEVERITY_RANK[sev])
-            _add(
-                rid,
-                b.dominating_citation,
-                "NEW_STATUTORY_MANDATE",
-                fst,
-                "NON_COMPLIANT",
-                _d.RiskSeverity.LOW,
-                sev,
-                stxt,
-                [b.dominating_node_id],
-                [dn.gazette_ref] if dn and dn.gazette_ref else [],
-                list(dn.source_spans) if dn else [],
-                ep,
-                er,
+            rakyat = (
+                f"Update needed: laws that changed between {since} and {until} cause"
+                f" {len(findings)} new problem(s) in this contract. The risk is now {now.value}."
             )
-
-        def _rdelta(mk: str, rid: str, sev: _d.RiskSeverity, pm: str, rm: str) -> None:
-            if mk in et.resolved_bounds and mk not in ef.resolved_bounds:
-                _bdelta(mk, rid, sev, "NOT_IN_FORCE", pm, rm)
-
-        fd_i, td_i = req.from_date.isoformat(), req.to_date.isoformat()
-        for rid, gt in tg.items():
-            if gt.status == "COMPLIANT":
-                continue
-            gf, gl = fg.get(rid), ([gt.gazette_ref] if gt.gazette_ref else [])
-            if gf is None:
-                _add(
-                    rid,
-                    gt.section_ref,
-                    "NEW_STATUTORY_MANDATE",
-                    "NOT_IN_FORCE",
-                    gt.status,
-                    None,
-                    gt.severity,
-                    gt.exact_quote,
-                    [d.to_node_id for d in idiffs if d.to_node_id][:3],
-                    gl,
-                    list(gt.source_spans),
-                    f"New statutory obligation ({gt.section_ref}) commenced between {fd_i} and {td_i}: {gt.gap_description}",
-                    f"A new Malaysian rule ({gt.principle_name}) took effect after {fd_i}, making this clause non-compliant today.",
-                )
-            elif gf.status == "COMPLIANT":
-                _add(
-                    rid,
-                    gt.section_ref,
-                    "NEWLY_NON_COMPLIANT",
-                    gf.status,
-                    gt.status,
-                    gf.severity,
-                    gt.severity,
-                    gt.exact_quote,
-                    [],
-                    gl,
-                    list(gt.source_spans),
-                    f"Clause compliant at {fd_i} became {gt.status} by {td_i} under {gt.section_ref}.",
-                    f"This clause met the law on {fd_i}, but updated rules now classify it as a compliance gap.",
-                )
-            elif _rl.SEVERITY_RANK[gt.severity] > _rl.SEVERITY_RANK[gf.severity]:
-                _add(
-                    rid,
-                    gt.section_ref,
-                    "SEVERITY_ESCALATED",
-                    gf.status,
-                    gt.status,
-                    gf.severity,
-                    gt.severity,
-                    gt.exact_quote,
-                    [],
-                    gl,
-                    list(gt.source_spans),
-                    f"Exposure escalated from {gf.severity.value} to {gt.severity.value} under {gt.section_ref} as of {td_i}.",
-                    f"Legal risk for {gt.principle_name} increased from {gf.severity.value} to {gt.severity.value} under amended Malaysian law.",
-                )
-
-        ch, cd = extract_numeric_sla_from_text(stxt)
-        if ch is not None and (
-            bt := et.resolved_bounds.get("incident_notice_max_hours")
-        ):
-            lt, bf = (
-                float(bt.strictest_value),
-                ef.resolved_bounds.get("incident_notice_max_hours"),
+        else:
+            practitioner = (
+                f"NO CHANGE ({since} -> {until}): risk remains {now.value} across"
+                f" {len(diffs)} change(s) in the law."
             )
-            if ch > lt and (bf is None or ch <= float(bf.strictest_value)):
-                _bdelta(
-                    "incident_notice_max_hours",
-                    f"DELTA-{bt.dominating_regime}-NOTICE",
-                    _d.RiskSeverity.HIGH,
-                    "COMPLIANT" if bf is None else f"WITHIN_{bf.strictest_value}H",
-                    f"Contract SLA ({ch:g}h) satisfied {fd_i}, but {bt.dominating_regime} ({bt.dominating_citation}) introduced strictest bound <= {lt:g}h by {td_i}.",
-                    f"Your {ch:g}-hour incident reporting deadline was acceptable on {fd_i}, but newer rules require reporting within {lt:g} hours.",
-                )
-        if cd is not None and (bdt := et.resolved_bounds.get("full_report_max_days")):
-            ld, bdf = (
-                float(bdt.strictest_value),
-                ef.resolved_bounds.get("full_report_max_days"),
-            )
-            if cd > ld and (bdf is None or cd <= float(bdf.strictest_value)):
-                _bdelta(
-                    "full_report_max_days",
-                    f"DELTA-{bdt.dominating_regime}-REPORT",
-                    _d.RiskSeverity.HIGH,
-                    "COMPLIANT",
-                    f"Full report timeline ({cd:g}d) violates {bdt.dominating_citation} <= {ld:g}d active as of {td_i}.",
-                    f"Full incident reports must now be filed within {ld:g} days.",
-                )
-        for k1, k2, mk, rid, sv, pm, rm in _MANDATE_ROWS:
-            if _rl.has_any(low, k1.split(",")) and (
-                not k2 or _rl.has_any(low, k2.split(","))
-            ):
-                _rdelta(mk, rid, _SEVS[sv], pm, rm)
-        sm = re.search(
-            r"(?:data\s+subject|affected\s+individuals?|subjek\s+data)[^.;\n]{0,80}?(\d+)\s*(?:days?|hari)",
-            low,
-        )
-        if (sm and float(sm.group(1)) > 7.0) or _rl.has_any(
-            low,
-            (
-                "need not notify affected data subjects",
-                "no notice to affected data subjects",
-                "waives data subject breach notification",
-            ),
-        ):
-            _rdelta(
-                "data_subject_breach_notice_max_days",
-                "DELTA-ACT709-P3-SUBJECT-7D",
-                _d.RiskSeverity.HIGH,
-                "The notice to affected data subjects is refused or later than the 7 days allowed since 1 June 2025 (Commissioner's Circular No. 2/2025, para. 5(2)).",
-                "People must also be told within 7 days after the Commissioner if the breach could seriously harm them.",
-            )
-        rm_m = re.search(
-            r"(?:breach\s+register|daftar\s+pelanggaran)[^.;\n]{0,60}?(\d+)\s*(?:months?|bulan)",
-            low,
-        )
-        if (rm_m and float(rm_m.group(1)) < 24.0) or "no breach register" in low:
-            _rdelta(
-                "breach_register_min_retention_years",
-                "DELTA-ACT709-P3-REGISTER-2Y",
-                _d.RiskSeverity.MEDIUM,
-                "Data breach register retention is below the mandatory 2-year minimum effective 2025-06-01.",
-                "Companies must keep a personal data breach log for at least 2 years.",
-            )
-        if (
-            (bet := et.resolved_bounds.get("employment_stamp_duty_exempt_monthly_myr"))
-            and "employment" in low
-            and re.search(r"\brm\s*300\b", low)
-            and not re.search(r"\brm\s*3,?000\b", low)
-        ):
-            bef = ef.resolved_bounds.get("employment_stamp_duty_exempt_monthly_myr")
-            if bef is None or float(bef.strictest_value) < float(bet.strictest_value):
-                _bdelta(
-                    "employment_stamp_duty_exempt_monthly_myr",
-                    "DELTA-ACT_378-EMP-EXEMPT-3000",
-                    _d.RiskSeverity.HIGH,
-                    "COMPLIANT",
-                    "Employment stamp duty exemption ceiling increased from RM 300 to RM 3,000/month effective 2026-01-01 under Stamp Act 1949 [Act 378].",
-                    "From 2026, employment contracts at or below RM 3,000/month are exempt from stamp duty.",
-                )
-        if (
-            _rl.has_any(
-                low,
-                (
-                    "consolidated e-invoice",
-                    "consolidated einvoice",
-                    "consolidated billing",
-                    "e-invois disatukan",
-                ),
-            )
-            and (rh := _rl.extract_rm_amounts(low))
-            and max(rh) > 10_000.0
-        ):
-            _rdelta(
-                "myinvois_consolidated_over_10k_prohibited",
-                "DELTA-ACT_53-MYINVOIS-10K",
-                _d.RiskSeverity.HIGH,
-                "Consolidated e-invoicing for single transactions > RM 10,000 is prohibited from 2026-01-01 under Income Tax Act 1967 [Act 53] s. 82C.",
-                "Transactions above RM 10,000 require an individual validated MyInvois e-invoice.",
-            )
-        f_ov, t_ov = _SEV_INV[f_rk], _SEV_INV[t_rk]
-        bnc = (f_ov == _d.RiskSeverity.LOW and t_ov != _d.RiskSeverity.LOW) or any(
-            f.impact_type in {"NEWLY_NON_COMPLIANT", "NEW_STATUTORY_MANDATE"}
-            and f.from_severity in {None, _d.RiskSeverity.LOW}
-            for f in findings
-        )
-        reg = bnc or t_rk > f_rk or bool(findings)
-        sp = (
-            f"DELTA REGRESSION DETECTED ({fd_i} -> {td_i}): Risk shifted {f_ov.value} -> {t_ov.value} across {len(findings)} finding(s) triggered by {len(idiffs)} statutory/gazette transition(s) ({', '.join(gazs) or 'Act 709'})."
-            if reg
-            else f"NO COMPLIANCE REGRESSION ({fd_i} -> {td_i}): Risk remains {t_ov.value} across {len(idiffs)} intervening statutory update(s)."
-        )
-        sr = (
-            f"Update needed: This contract was compliant on {fd_i} ({f_ov.value}), but new Malaysian laws taking effect by {td_i} raise risk to {t_ov.value}."
-            if reg
-            else f"No new compliance regressions were caused by law changes between {fd_i} and {td_i}."
-        )
+            rakyat = f"No law that changed between {since} and {until} causes a new problem in this contract."
     return _d.ContractDeltaAuditResponse(
         document_id=req.document_id,
         from_date=req.from_date,
         to_date=req.to_date,
         territorial_scope=req.territorial_scope,
         persona=req.persona,
-        from_overall_risk=f_ov,
-        to_overall_risk=t_ov,
-        became_non_compliant=bnc,
-        compliance_regression_detected=reg,
+        from_overall_risk=was,
+        to_overall_risk=now,
+        became_non_compliant=any(f.from_severity is None for f in findings),
+        compliance_regression_detected=bool(findings),
         pii_scrub=pii,
-        intervening_statutory_diffs=idiffs,
-        newly_commenced_gazettes=gazs,
+        intervening_statutory_diffs=list(diffs),
+        newly_commenced_gazettes=list(gazettes),
         delta_findings=findings,
-        summary_practitioner=sp,
-        summary_rakyat=sr,
+        summary_practitioner=practitioner,
+        summary_rakyat=rakyat,
         telemetry=compute_telemetry_summary(
             0, 0, el[0], 0, True, trace_id=f"delta-{req.document_id.lower()}"
         ),

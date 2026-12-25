@@ -47,49 +47,56 @@ def test_z3_unsat_exact_decimal_conservation_vs_ieee754_float_drift() -> None:
 
 def test_z3_unsat_act378_stamp_duty_monotonicity_on_positive_domain() -> None:
     """
-    Formalizes Act 378 s. 52 + Item 22(1)(b) block rounding + Item 32AB progressive tiers:
-      - Proves UNSAT on non-monotonicity for all positive principals `0 < p1 <= p2`.
-      - Notes domain boundary `p == 0 => nominal RM 10.00` (First Schedule nominal duty).
+    The duty on a service agreement (First Schedule item 22(1)(a) with the remission of
+    P.U. (A) 428/2021): RM5 for each RM1,000 or part, but no more than 0.1 %, and at
+    least RM10. For every value: a higher value never costs less, and the duty is
+    between RM10 and the higher of RM10 and the full duty.
     """
+
+    def full_duty(sen: z3.ArithRef) -> z3.ArithRef:
+        return ((sen + 99_999) / 100_000) * 500
+
+    def duty(sen: z3.ArithRef) -> z3.ArithRef:
+        thousandth = (sen + 500) / 1000
+        full = full_duty(sen)
+        remitted = z3.If(thousandth < full, thousandth, full)
+        return z3.If(remitted < 1000, 1000, remitted)
+
     s = z3.Solver()
     p1_sen, p2_sen = z3.Ints("p1_sen p2_sen")
     s.add(p1_sen > 0, p2_sen >= p1_sen)
-
-    # Item 22(1)(b) ceiling-block formula in exact integer sen:
-    # blocks(p_sen) = (p_sen + 99_999) // 100_000; duty_sen = blocks * 500
-    b1 = (p1_sen + 99_999) / 100_000
-    b2 = (p2_sen + 99_999) / 100_000
-    duty1 = b1 * 500
-    duty2 = b2 * 500
-
     s.push()
-    s.add(duty1 > duty2)
-    _prove_unsat(s, "Act 378 Item 22(1)(b) block duty monotonicity on p > 0")
+    s.add(duty(p1_sen) > duty(p2_sen))
+    _prove_unsat(s, "a service agreement of a higher value never costs less")
     s.pop()
+    full = full_duty(p1_sen)
+    s.add(z3.Or(duty(p1_sen) < 1000, duty(p1_sen) > z3.If(full < 1000, 1000, full)))
+    _prove_unsat(s, "the duty is between RM10 and the full duty")
 
-    # Concrete boundary correspondence check including nominal RM 10.00 at principal == 0
-    r0 = calculate_stamp_duty(
+    # The formula proved here is the one the code uses.
+    for sen in (
+        1,
+        99_999,
+        100_000,
+        100_001,
+        1_000_000,
+        1_000_499,
+        1_000_500,
+        10_050_000,
+    ):
+        assessed = calculate_stamp_duty(
+            instrument_type="service_agreement",
+            principal_value_myr=Decimal(sen) / 100,
+            as_of_date=date(2026, 9, 15),
+        )
+        proved = z3.simplify(duty(z3.IntVal(sen))).as_long()
+        assert assessed.base_duty_myr == Decimal(proved) / 100, sen
+    without_value = calculate_stamp_duty(
         instrument_type="service_agreement",
         principal_value_myr=Decimal("0.00"),
         as_of_date=date(2026, 9, 15),
     )
-    assert r0.base_duty_myr == Decimal("10.00")
-    r_pos1 = calculate_stamp_duty(
-        instrument_type="service_agreement",
-        principal_value_myr=Decimal("1000.00"),
-        as_of_date=date(2026, 9, 15),
-    )
-    r_pos2 = calculate_stamp_duty(
-        instrument_type="service_agreement",
-        principal_value_myr=Decimal("1000.01"),
-        as_of_date=date(2026, 9, 15),
-    )
-    assert (
-        r_pos1.base_duty_myr
-        == Decimal("5.00")
-        <= r_pos2.base_duty_myr
-        == Decimal("10.00")
-    )
+    assert without_value.base_duty_myr == Decimal("10.00")
 
 
 def test_z3_unsat_cap_illusion_witness_and_formula_dag_lattice() -> None:

@@ -245,12 +245,20 @@ def test_rules_apply_from_the_day_their_law_starts(
         [["Scheme", "Method"], ["Plan A", "Rule-of-78"]],
         [["Skim", "Kaedah"], ["Pelan A", "Peraturan 78"]],
         [["Scheme", "Method"], ["Plan A", "Sum of the digits"]],
-        [["Plan", "Interest method"], ["Plan A", "Flat rate 3.5%"]],
-        [["Pelan", "Pembiayaan"], ["Pelan A", "Kadar rata"]],
+        [["Hire purchase plan", "Interest"], ["Plan A", "Flat rate 3.5%"]],
+        [["Pelan sewa beli", "Faedah"], ["Pelan A", "Kadar rata"]],
+        [["Buy now pay later plan", "Interest"], ["Plan A", "Flat rate 3.5%"]],
     ],
 )
 def test_credit_terms_named_in_words(rows: Rows) -> None:
     assert _rules(rows) == ["ACT_873_RULE_OF_78"]
+
+
+def test_a_flat_rate_is_a_problem_only_where_a_law_bans_it() -> None:
+    assert _rules([["Loan plan", "Interest"], ["Plan A", "Flat rate 3.5%"]]) == []
+    bank: Rows = [["Bank personal financing", "Interest"], ["A", "Flat rate 3.5%"]]
+    assert _rules(bank, as_of=date(2026, 12, 31)) == []
+    assert _rules(bank, as_of=date(2027, 1, 1)) == ["ACT_873_RULE_OF_78"]
 
 
 def test_minimum_resale_price_column() -> None:
@@ -374,9 +382,8 @@ def test_summary_and_findings_sheets_state_only_what_was_checked() -> None:
     assert cells["LexGraph Findings", "B2"] == "2"
     # Four findings under three laws: only those three are cited.
     cited = [cells.get(("LexGraph Attestation", f"B{r}"), "") for r in range(6, 10)]
-    assert ["BNM" in cited[0], "Act 872" in cited[1], "Act 53" in cited[2]] == [
-        True
-    ] * 3
+    laws = ("BNM", "Act 872", "e-Invoice")
+    assert [law in c for law, c in zip(laws, cited, strict=False)] == [True] * 3
     assert cited[3] == ""
 
     _, clean = _review(ORDINARY["motors"])

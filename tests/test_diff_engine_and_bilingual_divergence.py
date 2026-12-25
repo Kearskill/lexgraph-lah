@@ -186,7 +186,7 @@ def test_contract_delta_audit_detects_pdpa_and_act854_gazette_regressions_with_p
     )
     res_csa = evaluate_contract_delta_impact(req_csa, store=store)
     assert res_csa.became_non_compliant is True
-    assert any(f.rule_id == "DELTA-ACT_854-NOTICE" for f in res_csa.delta_findings)
+    assert any(f.rule_id == "DELTA-SLA-CASCADE" for f in res_csa.delta_findings)
     assert res_csa.telemetry.total_tokens == 0
 
 

@@ -10,13 +10,13 @@ from pathlib import Path
 from lexgraph_lah.cli.audit_cli import _amount, _day
 from lexgraph_lah.cli.junit import build_junit_xml
 from lexgraph_lah.cli.sarif import CLIAuditFinding, build_sarif_210_log
+from lexgraph_lah.compliance.sectors import laws_to_check
 from lexgraph_lah.core.clock import today
 from lexgraph_lah.exposure import (
     ExposureCalculationRequest,
     InstrumentType,
     solve_quantitative_exposure,
 )
-from lexgraph_lah.graph.deontic_solver import normalize_regimes
 from lexgraph_lah.schemas.domain import RiskSeverity, TerritorialScope
 
 
@@ -69,8 +69,18 @@ def run_exposure_cli(argv: list[str] | None = None) -> int:
     src.add_argument("--file", type=Path)
     src.add_argument("--text", type=str)
     p.add_argument("--as-of", dest="as_of", type=_day, default=today())
-    p.add_argument("--regimes", default="ACT_709,ACT_854,ACT_378,ACT_53")
-    p.add_argument("--tcv-myr", dest="tcv_myr", type=_amount, default="500000.00")
+    p.add_argument(
+        "--regimes",
+        default="",
+        help="laws to check, separated by commas (default: those that fit the text)",
+    )
+    p.add_argument(
+        "--tcv-myr",
+        dest="tcv_myr",
+        type=_amount,
+        default="0",
+        help="contract value in RM; the stamp duty is worked out from it",
+    )
     p.add_argument("--instrument", default="service_agreement")
     p.add_argument("--days-late", dest="days_late", type=int, default=0)
     p.add_argument(
@@ -88,7 +98,7 @@ def run_exposure_cli(argv: list[str] | None = None) -> int:
         else args.text
     )
     eff_d = args.as_of
-    regs = normalize_regimes([r.strip() for r in args.regimes.split(",") if r.strip()])
+    regs = laws_to_check(raw, args.regimes.split(","))
     inst: InstrumentType = args.instrument
     rep = solve_quantitative_exposure(
         ExposureCalculationRequest(
@@ -114,6 +124,11 @@ def run_exposure_cli(argv: list[str] | None = None) -> int:
         for w in rep.cap_illusion_witnesses
     ]
     sd = rep.stamp_duty_assessment
+    notes = list(sd.notes)
+    if rep.credit_overcharge_myr:
+        notes.append(
+            f"The Rule of 78 adds RM {rep.credit_overcharge_myr} to the interest."
+        )
     rendered = render_findings_report(
         fmt=args.fmt,
         findings=findings,
@@ -123,11 +138,13 @@ def run_exposure_cli(argv: list[str] | None = None) -> int:
         table_text=(
             f"Cap={rep.effective_cap_myr} MYR | FineCeiling={rep.statutory_fine_ceiling_myr} MYR | "
             f"Unhedged={rep.unhedged_exposure_gap_myr} MYR | StampPayable={sd.total_payable_myr} MYR"
+            + "".join(f"\n{note}" for note in notes)
         ),
         markdown_text=(
             f"## Exposure Report ({rep.document_id})\n"
             f"- **Unhedged Gap:** `RM {rep.unhedged_exposure_gap_myr}`\n"
             f"- **Stamp Duty:** `RM {sd.total_payable_myr}`"
+            + "".join(f"\n- {note}" for note in notes)
         ),
         json_text=rep.model_dump_json(indent=2),
     )

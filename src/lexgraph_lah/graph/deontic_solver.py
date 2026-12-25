@@ -28,10 +28,10 @@ ACT_136|act_136;act 136;act136;akta 136;contracts act;contracts act 1950;akta ko
 ACT_658|act_658;act 658;act658;eca;eca 2006;electronic commerce act 2006;akta 658;akta perdagangan elektronik 2006
 ACT_864|act_864;act 864;act864;akta 864;data sharing act;data sharing act 2025;akta perkongsian data 2025
 ACT_866|act_866;act 866;act866;akta 866;onsa;online safety act;online safety act 2025;akta keselamatan dalam talian 2025
-ACT_873|act_873;act 873;act873;akta 873;skp;bnpl;consumer credit act;consumer credit act 2025;akta kredit pengguna 2025
+ACT_873|act_873;act 873;act873;akta 873;skp;bnpl;consumer credit act;consumer credit act 2025;akta kredit pengguna 2025;act 212;akta 212;hire-purchase act;hire-purchase act 1967;akta sewa beli 1967;act a1783;bnm/rh/pd 028-130
 ACT_562|act_562;act 562;act562;akta 562;dsa 1997;digital signature act 1997;akta tandatangan digital 1997
 ACT_563|act_563;act 563;act563;akta 563;cca 1997;computer crimes act 1997;akta jenayah komputer 1997
-ACT_378|act_378;act 378;act378;akta 378;stamp act;stamp act 1949;akta setem;akta setem 1949;sdsas;stamp duty;duti setem
+ACT_378|act_378;act 378;act378;akta 378;stamp act;stamp act 1949;akta setem;akta setem 1949;stsds;sdsas;stamp duty;duti setem
 ACT_53|act_53;act 53;act53;akta 53;income tax act 1967;akta cukai pendapatan 1967;myinvois;e-invoice;e-invoicing;s. 82c;82c
 MOSTI_AIGE|mosti_aige;mosti aige;aige;mosti;ai governance;ai ethics
 ACT_872|act_872;act 872;act872;akta 872;gig workers;gig workers act;pekerja gig;perkeso gig
@@ -57,20 +57,20 @@ _COND_RANK = {
 _REGIME_SUBSTR_DSL = """
 ACT_864|864;data sharing;perkongsian data
 ACT_866|866;online safety;keselamatan dalam talian;onsa
-ACT_873|873;consumer credit;kredit pengguna;bnpl;skp
+ACT_873|873;consumer credit;kredit pengguna;bnpl;skp;act 212;akta 212;hire-purchase;hire purchase;sewa beli;a1783;028-130
 ACT_562|562;digital signature;tandatangan digital
 CYBERCRIMES_BILL_2026|cybercrimes_bill_2026;cybercrimes bill;cybercrime bill;cybercrimes 2026;ruu jenayah siber;jenayah siber 2026;mydigital id
-ACT_777_BO|777;a1701;companies act;akta syarikat;division 8a;beneficial owner;pemunya benefisial;e-bos;ebos;pd 7/2021
+ACT_777_BO|777;a1701;companies act;akta syarikat;division 8a;beneficial owner;pemunya benefisial;e-bos;ebos;pd 7/2021;pd 9/2024;118/2024
 ACT_563|563;computer crimes;jenayah komputer
-ACT_378|378;stamp act;akta setem;sdsas;stamp duty
+ACT_378|378;stamp act;akta setem;stsds;sdsas;stamp duty
 ACT_53|act 53;act_53;akta 53;income tax;cukai pendapatan;myinvois;82c;120(1)(d)
 MOSTI_AIGE|aige;mosti;ai governance
 ACT_872|872;gig worker;pekerja gig
 ACT_694|694;macc;sprm;17a;rasuah;corruption;bribery;t.r.u.s.t;247/2020
-ACT_712|712;competition;persaingan;mycc;bid rigging;bid-rigging;384/2010
+ACT_712|712;competition;persaingan;mycc;bid rigging;bid-rigging;410/2010;490/2026
 ACT_758|758;financial services act;perkhidmatan kewangan;banking secrecy;kerahsiaan perbankan;schedule 11;jadual 11;276/2013
 ACT_712|713;act a1800;act a1801;a1800;a1801;competition amendment 2026
-ACT_599|599;consumer protection;perlindungan pengguna;part iiia;bahagian iiia;unfair contract;terma tidak adil;32/2011
+ACT_599|599;consumer protection;perlindungan pengguna;part iiia;bahagian iiia;unfair contract;terma tidak adil;48/2011
 ACT_877|877;insolvency;insolvensi;311/2026;299/2026;comi
 ACT_882|882;government procurement;perolehan kerajaan;procurement appeal tribunal
 ACT_854|854;219/2024;220/2024;221/2024;222/2024;47/2025;cyber

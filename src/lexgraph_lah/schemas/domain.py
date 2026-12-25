@@ -529,16 +529,9 @@ class StatutoryNode(_ActRef):
         return self.valid_to is None or as_of_date < self.valid_to
 
     def is_gazetted_pending_on(self, as_of_date: date) -> bool:
-        return (
-            self.status
-            in {
-                StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT,
-                StatutoryStatus.PASSED_PENDING_COMMENCEMENT,
-            }
-            and self.gazette_date is not None
-            and self.gazette_date
-            <= as_of_date
-            < (self.effective_from or self.valid_from)
+        """True from the day the provision was gazetted until the day it comes into force."""
+        return self.gazette_date is not None and self.gazette_date <= as_of_date < (
+            self.effective_from or self.valid_from
         )
 
 
@@ -733,6 +726,18 @@ class CompositeDeonticEnvelope(_AsOf, _Scope):
     )
     inter_regime_conflicts: list[InterRegimeConflictDelta] = Field(default_factory=list)
     envelope_hash: str = ""
+
+    @property
+    def bounds_in_force(self) -> dict[str, ResolvedMetricBound]:
+        """The limits that bind on the day of the check.
+
+        `resolved_bounds` also has those of laws that are published but have not started.
+        """
+        return {
+            k: b
+            for k, b in self.resolved_bounds.items()
+            if b.modality != "PRE_COMMENCEMENT_ADVISORY"
+        }
 
 
 class ContractClauseNode(BaseModel):
@@ -1714,6 +1719,8 @@ class PrecedentPlaybookRule(_Regimes, _AsOf):
     tier_1_preferred: str
     tier_2_fallback: str | None = None
     tier_3_statutory_floor: str
+    # The problems of the clause it was written for: rule ids of `compliance.clause_rules`.
+    settles: list[str] = Field(default_factory=list)
     statutory_floor_bounds: dict[str, Any] = Field(default_factory=dict)
     source_review_id: str | None = None
     source_decision: HITLDecision | None = None

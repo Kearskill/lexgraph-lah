@@ -40,7 +40,27 @@ _MALAY_NAMES = (
         "PDPD Guideline on Cross Border Personal Data Transfer",
         "Garis Panduan JPDP tentang Pemindahan Data Peribadi Rentas Sempadan",
     ),
+    ("e-Invoice Specific Guideline", "Garis Panduan Khusus e-Invois"),
+    ("e-Invoice Guideline", "Garis Panduan e-Invois"),
+    ("SKP Conduct Standards", "Standard Tatalaku SKP"),
 )
+
+
+_LAWS_WITHOUT_NUMBER = {
+    "BNM_RMIT": ("BNM RMiT", "RMiT BNM"),
+    "SABAH_CAP67": ("the Sabah Labour Ordinance", "Ordinan Buruh Sabah"),
+    "SARAWAK_CAP76": ("the Sarawak Labour Ordinance", "Ordinan Buruh Sarawak"),
+    "MOSTI_AIGE": ("the MOSTI AI guidelines", "garis panduan AI MOSTI"),
+    "CYBERCRIMES_BILL_2026": ("the Cybercrimes Act 2026", "Akta Jenayah Siber 2026"),
+}
+
+
+def law_name(regime_code: str, *, malay: bool = False) -> str:
+    """The name of a law for its code: "Act 709" for ACT_709."""
+    if names := _LAWS_WITHOUT_NUMBER.get(regime_code):
+        return names[malay]
+    number = regime_code.removeprefix("ACT_").partition("_")[0]
+    return f"{'Akta' if malay else 'Act'} {number}"
 
 
 def _malay_number(act_number: str) -> str:

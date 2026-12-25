@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -164,7 +164,9 @@ def test_prop_stamp_duty_monotonic_and_foreign_8pct(
         as_of_date=date(2026, 9, 15),
     )
     assert r2.base_duty_myr >= r1.base_duty_myr
-    assert r1.base_duty_myr == quantize_myr(tcv_small * Decimal("0.08"))
+    # RM8 for each RM100 "or part thereof"
+    hundreds = (tcv_small / 100).to_integral_value(ROUND_CEILING)
+    assert r1.base_duty_myr == quantize_myr(hundreds * 8)
 
 
 @given(
@@ -241,20 +243,24 @@ def test_prop_formula_dag_deterministic_sum(a: int, b: int) -> None:
 
 @given(
     amt=st.integers(min_value=10_001, max_value=250_000),
-    r78_phrase=st.sampled_from(
+    method=st.sampled_from(
         [
-            "Rule-of-78",
-            "rule of 78",
-            "sum of digits",
-            "peraturan 78",
-            "Flat rate",
-            "flat-rate",
-            "kadar rata",
-            "flat add-on",
+            ("Rule-of-78", True),
+            ("rule of 78", True),
+            ("sum of digits", True),
+            ("peraturan 78", True),
+            # No law bans a flat rate for credit in general.
+            ("Flat rate", False),
+            ("flat-rate", False),
+            ("kadar rata", False),
+            ("flat add-on", False),
         ]
     ),
 )
-def test_prop_review_copy_keeps_every_figure(amt: int, r78_phrase: str) -> None:
+def test_prop_review_copy_keeps_every_figure(
+    amt: int, method: tuple[str, bool]
+) -> None:
+    name, banned = method
     raw = assemble_xlsx_bytes(
         [
             (
@@ -262,7 +268,7 @@ def test_prop_review_copy_keeps_every_figure(amt: int, r78_phrase: str) -> None:
                 [
                     ["Item", "Amount MYR", "Notes"],
                     ["Consolidated Billing", amt, "Consolidated monthly bill"],
-                    ["Interest", r78_phrase, r78_phrase.upper()],
+                    ["Interest", name, name.upper()],
                 ],
             )
         ]
@@ -279,10 +285,8 @@ def test_prop_review_copy_keeps_every_figure(amt: int, r78_phrase: str) -> None:
     )
     assert {ref: after[ref] for ref in before} == before
     found = scan_xlsx_schedule(raw, as_of_date=as_of).schedule_findings
-    assert {f.rule_id for f in found} == {
-        "ACT_53_CONSOLIDATED_OVER_10K",
-        "ACT_873_RULE_OF_78",
-    }
+    credit = {"ACT_873_RULE_OF_78"} if banned else set()
+    assert {f.rule_id for f in found} == {"ACT_53_CONSOLIDATED_OVER_10K"} | credit
 
 
 @given(
@@ -541,11 +545,11 @@ def test_prop_lsp_content_length_framing_roundtrip(msg_id: int, text: str) -> No
 def test_prop_lsp_quickfix_eliminates_act53_diag(amt: str, lang: str) -> None:
     numeric_val = float(amt.replace(",", ""))
     if lang == "en":
-        txt = f"Clause 1: Supplier shall issue consolidated invoice RM {amt} monthly."
+        txt = f"Clause 1: Supplier shall issue consolidated e-invoice RM {amt} monthly."
     else:
         txt = f"Klausa 1: Pembekal mengeluarkan e-invois disatukan RM {amt} bulanan."
     diags_pre, _, _ = analyze_document("file:///p.txt", txt)
-    has_act53 = any(d["code"] == "LEX-ACT53-10K" for d in diags_pre)
+    has_act53 = any(d["code"] == "LEX-ACT53-CONSOLIDATED" for d in diags_pre)
     assert has_act53 == (numeric_val > 10_000.0)
     if not has_act53:
         return
@@ -571,11 +575,13 @@ def test_prop_lsp_quickfix_eliminates_act53_diag(amt: str, lang: str) -> None:
             },
         }
     )[0][0]["result"]
-    act53 = next(a for a in acts if a["diagnostics"][0]["code"] == "LEX-ACT53-10K")
+    act53 = next(
+        a for a in acts if a["diagnostics"][0]["code"] == "LEX-ACT53-CONSOLIDATED"
+    )
     ch = act53["edit"]["changes"]["file:///p.txt"][0]
     fixed = apply_incremental_change(txt, {"range": ch["range"], "text": ch["newText"]})
     post, _, _ = analyze_document("file:///p.txt", fixed)
-    assert not any(d["code"] == "LEX-ACT53-10K" for d in post)
+    assert not any(d["code"] == "LEX-ACT53-CONSOLIDATED" for d in post)
 
 
 @given(cap=st.integers(min_value=100, max_value=50_000))

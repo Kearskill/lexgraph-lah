@@ -127,14 +127,14 @@ def test_2026_statutory_cutovers_and_pending_disjointness() -> None:
     store = get_default_temporal_store()
     resolver = DeonticEnvelopeResolver(store)
 
-    # 1. 2026-01-01 Cutover: ACT_53, ACT_378, ACT_872
-    for reg, nid in (
-        ("ACT_53", "ACT-53-MYINVOIS-10K-V1"),
-        ("ACT_378", "ACT-378-SDSAS-2026-V1"),
-        ("ACT_872", "ACT-872-SEC-4-V1"),
+    # 1. Laws that started in the first half of 2026
+    for reg, nid, day in (
+        ("ACT_53", "ACT-53-MYINVOIS-10K-V1", date(2026, 1, 1)),
+        ("ACT_378", "ACT-378-SEC-35A-V1", date(2026, 1, 1)),
+        ("ACT_872", "ACT-872-SEC-14-V1", date(2026, 3, 31)),
     ):
-        env_pre = resolver.resolve([reg], date(2025, 12, 31))
-        env_eff = resolver.resolve([reg], date(2026, 1, 1))
+        env_pre = resolver.resolve([reg], day - timedelta(days=1))
+        env_eff = resolver.resolve([reg], day)
         assert nid not in env_pre.active_node_ids
         assert nid in env_eff.active_node_ids
         assert set(env_pre.active_node_ids).isdisjoint(
@@ -158,7 +158,7 @@ def test_2026_statutory_cutovers_and_pending_disjointness() -> None:
         set(env_877_eff.pending_commencement_node_ids)
     )
 
-    # 3. 2026-12-01 Cutover: ACT_712 (Act A1800) & ACT_713 (Act A1801)
+    # 3. 2026-12-01: the Competition (Amendment) Act 2026 [Act A1800]
     env_712_pre = resolver.resolve(["ACT_712"], date(2026, 11, 30))
     env_712_eff = resolver.resolve(["ACT_712"], date(2026, 12, 1))
     for retired_id in ("ACT-712-SEC-4-1-V1", "ACT-712-SEC-4-1-V1-BM"):
@@ -170,10 +170,8 @@ def test_2026_statutory_cutovers_and_pending_disjointness() -> None:
         "ACT-712-SEC-4-1-V2-BM",
         "ACT-712-SEC-11A-V1",
         "ACT-712-SEC-11A-V1-BM",
-        "ACT-712-SEC-64A-V1",
-        "ACT-712-SEC-64A-V1-BM",
-        "ACT-713-SEC-16-V2",
-        "ACT-713-SEC-16-V2-BM",
+        "ACT-712-SEC-34-V2",
+        "ACT-712-SEC-34-V2-BM",
     )
     for new_id in a1800_ids:
         assert new_id in env_712_pre.pending_commencement_node_ids
@@ -195,7 +193,7 @@ def test_2026_statutory_cutovers_and_pending_disjointness() -> None:
         for e in store.edges
     )
 
-    # MyCC whistleblower & market review gag fires strictly >= 2026-12-01
+    # Section 34 already protected complaints to MyCC: each version from its own day.
     gag_contract = (
         "Clause 1 Stamp Duty: Buyer shall stamp this Agreement under Stamp Act 1949 within 14 days.\n"
         "Clause 2 NDA: Employee and Contractor shall not report, disclose, or supply market review "
@@ -206,61 +204,47 @@ def test_2026_statutory_cutovers_and_pending_disjointness() -> None:
         raw_text=gag_contract,
         token_style="vault",
     )
-    pre_findings = evaluate_fiscal_aige_clauses(
-        ast_graph=ast_gag,
-        envelope=env_712_pre,
-        as_of_date=date(2026, 11, 30),
-        store=store,
-        active_statute_ids=set(env_712_pre.active_node_ids),
-    )
-    assert not any("Whistleblower" in f.category for f in pre_findings)
+    for env, day, cited in (
+        (env_712_pre, date(2026, 11, 30), ["ACT-712-SEC-34-V1"]),
+        (
+            env_712_eff,
+            date(2026, 12, 1),
+            ["ACT-712-SEC-34-V2", "ACT-712-SEC-11A-V1"],
+        ),
+    ):
+        (gag,) = evaluate_fiscal_aige_clauses(
+            ast_graph=ast_gag, envelope=env, as_of_date=day, store=store
+        )
+        assert gag.category == "Complaints To MyCC Restricted"
+        assert gag.severity == RiskSeverity.MEDIUM
+        assert gag.violated_statute_ids == cited
 
-    eff_findings = evaluate_fiscal_aige_clauses(
-        ast_graph=ast_gag,
-        envelope=env_712_eff,
-        as_of_date=date(2026, 12, 1),
-        store=store,
-        active_statute_ids=set(env_712_eff.active_node_ids),
-    )
-    gag_hits = [f for f in eff_findings if "Whistleblower" in f.category]
-    assert len(gag_hits) == 1
-    assert gag_hits[0].severity == RiskSeverity.CRITICAL
-    assert set(gag_hits[0].violated_statute_ids) == {
-        "ACT-712-SEC-64A-V1",
-        "ACT-712-SEC-11A-V1",
-        "ACT-713-SEC-16-V2",
-    }
-
-    # 4. 2027-01-01 Cutover: ACT_882 Government Procurement Act 2026
-    env_882_pre = resolver.resolve(["ACT_882"], date(2026, 12, 31))
-    env_882_eff = resolver.resolve(["ACT_882"], date(2027, 1, 1))
-    assert "ACT-882-SEC-28-V1" in env_882_pre.pending_commencement_node_ids
-    assert "ACT-882-SEC-28-V1" not in env_882_pre.active_node_ids
-    assert "ACT-882-SEC-28-V1" in env_882_eff.active_node_ids
-    assert set(env_882_pre.active_node_ids).isdisjoint(
-        set(env_882_pre.pending_commencement_node_ids)
-    )
-    assert set(env_882_eff.active_node_ids).isdisjoint(
-        set(env_882_eff.pending_commencement_node_ids)
-    )
+    # 4. Act 882 is published, but no date for its start: never in force, always "coming".
+    for day in (date(2026, 5, 26), date(2027, 1, 1), date(2036, 1, 1)):
+        env_882 = resolver.resolve(["ACT_882"], day)
+        assert "ACT-882-SEC-35-V1" in env_882.pending_commencement_node_ids
+        assert env_882.active_node_ids == []
+        assert env_882.bounds_in_force == {}
+    env_882_before = resolver.resolve(["ACT_882"], date(2026, 5, 25))
+    assert env_882_before.pending_commencement_node_ids == []
 
 
 def test_horizon_sweep_multiyear_cutovers_and_latency() -> None:
     store = get_default_temporal_store()
 
-    # Term A: 2025-06-01 -> 2027-06-01 spans 2026-01-01, 2026-08-28, 2026-12-01, 2027-01-01
+    # Term A: 2025-06-01 -> 2027-06-01
     term_a_text = (
         "Clause 1 Stamp Duty: Agreement shall be stamped under Stamp Act 1949 within 14 days.\n"
         "Clause 2 Billing: Supplier may issue a consolidated monthly e-invoice covering single "
         "transaction RM 15,000 under LHDN MyInvois.\n"
         "Clause 3 Insolvency: Any foreign cross-border insolvency proceeding automatically imposes stay "
         "over licensed bank financial institution under Act 877.\n"
-        "Clause 4 NDA: Party shall not report or disclose whistleblower complaints or supply market "
-        "review information to MyCC under Act 712 or Act 713.\n"
+        "Clause 4 Financing: The Bank computes the interest rebate on early settlement of the "
+        "personal financing by the Rule of 78.\n"
         "Clause 5 Procurement: Contractor may subcontract tender deliverables at its sole discretion "
         "without approval of the procuring authority under Act 882.\n"
     )
-    regimes_a = ["ACT_53", "ACT_378", "ACT_877", "ACT_712", "ACT_882"]
+    regimes_a = ["ACT_53", "ACT_378", "ACT_877", "ACT_873", "ACT_882"]
     cutovers_a = collect_statutory_cutover_dates(
         store,
         start_date=date(2025, 6, 1),
@@ -297,25 +281,26 @@ def test_horizon_sweep_multiyear_cutovers_and_latency() -> None:
     assert p50_ms < 15.0
     assert res_a.token_count == 0
     assert res_a.is_horizon_clean is False
-    bp_dates_a = {bp.effective_date for bp in res_a.breakpoints}
-    assert {
-        date(2026, 1, 1),
-        date(2026, 8, 28),
-        date(2026, 12, 1),
-        date(2027, 1, 1),
-    }.issubset(bp_dates_a)
+    # No start date is known for Act 882, so clause 5 is no turning point.
+    assert [
+        (bp.effective_date, bp.regime, bp.clause_id) for bp in res_a.breakpoints
+    ] == [
+        (date(2026, 1, 1), "ACT_53", "SEC-2"),
+        (date(2026, 8, 28), "ACT_877", "SEC-3"),
+        (date(2027, 1, 1), "ACT_873", "SEC-4"),
+    ]
 
-    # Term B: 2026-06-01 -> 2029-05-31 spans 2026-08-28, 2026-12-01, 2027-01-01
+    # Term B: 2026-06-01 -> 2029-05-31
     term_b_text = (
         "Clause 1 Stamp Duty: Agreement shall be stamped under Stamp Act 1949 within 14 days.\n"
         "Clause 2 Insolvency: Any foreign cross-border insolvency proceeding automatically imposes stay "
         "over licensed bank financial institution under Act 877.\n"
         "Clause 3 NDA: Party shall not report or disclose whistleblower complaints or supply market "
         "review information to MyCC under Act 712 or Act 713.\n"
-        "Clause 4 Procurement: Contractor may subcontract tender deliverables at its sole discretion "
-        "without approval of the procuring authority under Act 882.\n"
+        "Clause 4 Financing: The Bank computes the interest rebate on early settlement of the "
+        "personal financing by the Rule of 78.\n"
     )
-    regimes_b = ["ACT_378", "ACT_877", "ACT_712", "ACT_882"]
+    regimes_b = ["ACT_378", "ACT_877", "ACT_712", "ACT_873"]
     res_b = sweep_contract_horizon(
         document_id="HORIZON-TERM-B",
         raw_text=term_b_text,
@@ -340,16 +325,20 @@ def test_horizon_sweep_multiyear_cutovers_and_latency() -> None:
     assert res_b.token_count == 0
     assert p50_b < 15.0
     assert res_b.is_horizon_clean is False
-    bp_dates_b = {bp.effective_date for bp in res_b.breakpoints}
-    assert {date(2026, 8, 28), date(2026, 12, 1), date(2027, 1, 1)}.issubset(bp_dates_b)
-    assert date(2026, 1, 1) not in bp_dates_b
+    # The silence towards MyCC is a problem from the first day on, not only later.
+    assert [
+        (bp.effective_date, bp.regime, bp.clause_id) for bp in res_b.breakpoints
+    ] == [
+        (date(2026, 8, 28), "ACT_877", "SEC-2"),
+        (date(2027, 1, 1), "ACT_873", "SEC-4"),
+    ]
 
     # Clean multi-year contract across 2026-06-01 -> 2029-05-31 must remain horizon clean
     clean_text = (
         "Clause 1 Stamp Duty: Party A shall bear and pay stamp duty under Stamp Act 1949 within 14 days.\n"
         "Clause 2 PDPA: Data Processor shall notify Data Controller within 24 hours of any data breach.\n"
         "Clause 3 Whistleblower: Nothing in this Agreement shall prohibit protected whistleblower disclosures "
-        "to MyCC under Act 712 s. 64A or compulsory market review responses under s. 11A.\n"
+        "to MyCC under Act 712 s. 34 or compulsory market review responses under s. 11A.\n"
     )
     res_clean = sweep_contract_horizon(
         document_id="HORIZON-CLEAN-3Y",
@@ -387,15 +376,15 @@ async def test_horizon_sweep_api_opt_in_and_cache_isolation(
     contract_text = (
         "Clause 1 Personal Data: Data Processor shall maintain personal data security safeguards under "
         "Act 709 and notify within 24 hours of any personal data breach.\n"
-        "Clause 2 Stamp Duty: Agreement shall be stamped via LHDN SDSAS within 14 days under Stamp Act 1949.\n"
-        "Clause 3 NDA: Party shall not report or disclose whistleblower complaints or supply market "
-        "review information to MyCC under Act 712 or Act 713.\n"
+        "Clause 2 Stamp Duty: Agreement shall be stamped within 14 days under Stamp Act 1949.\n"
+        "Clause 3 Insolvency: Any foreign cross-border insolvency proceeding automatically imposes stay "
+        "over licensed bank financial institution under Act 877.\n"
     )
     base_payload: dict[str, Any] = {
         "document_id": "API-HORIZON-ISO-01",
         "raw_text": contract_text,
         "as_of_date": "2026-06-01",
-        "regimes": ["ACT_709", "ACT_378", "ACT_712"],
+        "regimes": ["ACT_709", "ACT_378", "ACT_877"],
     }
 
     async with httpx.AsyncClient(
@@ -425,7 +414,7 @@ async def test_horizon_sweep_api_opt_in_and_cache_isolation(
         assert hs2["is_horizon_clean"] is False
         assert hs2["token_count"] == 0
         assert any(
-            bp["effective_date"] == "2026-12-01" and bp["regime"] == "ACT_712"
+            bp["effective_date"] == "2026-08-28" and bp["regime"] == "ACT_877"
             for bp in hs2["breakpoints"]
         )
 
@@ -453,10 +442,8 @@ def test_horizon_sweep_cli_and_audit_flag(tmp_path: Path) -> None:
             "Clause 1 Stamp Duty: Agreement shall be stamped under Stamp Act 1949 within 14 days.\n"
             "Clause 2 Insolvency: Any foreign cross-border insolvency proceeding automatically imposes stay "
             "over licensed bank financial institution under Act 877.\n"
-            "Clause 3 NDA: Party shall not report or disclose whistleblower complaints or supply market "
-            "review information to MyCC under Act 712 or Act 713.\n"
-            "Clause 4 Procurement: Contractor may subcontract tender deliverables at its sole discretion "
-            "without approval of the procuring authority under Act 882.\n"
+            "Clause 3 Financing: The Bank computes the interest rebate on early settlement of the "
+            "personal financing by the Rule of 78.\n"
         ),
         encoding="utf-8",
     )
@@ -471,7 +458,7 @@ def test_horizon_sweep_cli_and_audit_flag(tmp_path: Path) -> None:
             "--end-date",
             "2029-05-31",
             "--regimes",
-            "ACT_378,ACT_877,ACT_712,ACT_882",
+            "ACT_378,ACT_877,ACT_873",
             "--format",
             "json",
             "--output",
@@ -483,7 +470,7 @@ def test_horizon_sweep_cli_and_audit_flag(tmp_path: Path) -> None:
     assert parsed["token_count"] == 0
     assert parsed["is_horizon_clean"] is False
     bp_dates = {bp["effective_date"] for bp in parsed["breakpoints"]}
-    assert {"2026-08-28", "2026-12-01", "2027-01-01"}.issubset(bp_dates)
+    assert bp_dates == {"2026-08-28", "2027-01-01"}
 
     # Clean file exits 0
     clean_file = tmp_path / "horizon_clean.txt"
@@ -521,7 +508,7 @@ def test_horizon_sweep_cli_and_audit_flag(tmp_path: Path) -> None:
         as_of_date=date(2026, 6, 1),
         territorial_scope=TerritorialScope.ALL_MALAYSIA,
         horizon_until=date(2029, 5, 31),
-        regimes=["ACT_378", "ACT_877", "ACT_712", "ACT_882"],
+        regimes=["ACT_378", "ACT_877", "ACT_873"],
         output_format="json",
         fail_on="BREACH",
     )
@@ -529,11 +516,7 @@ def test_horizon_sweep_cli_and_audit_flag(tmp_path: Path) -> None:
     audit_payload = json.loads(audit_raw)
     assert audit_payload["llm_tokens"] == 0
     rule_ids = {f["rule_id"] for f in audit_payload["findings"]}
-    assert {
-        "LEX-HORIZON-2026-08-28",
-        "LEX-HORIZON-2026-12-01",
-        "LEX-HORIZON-2027-01-01",
-    }.issubset(rule_ids)
+    assert {"LEX-HORIZON-2026-08-28", "LEX-HORIZON-2027-01-01"} <= rule_ids
 
     # CLI flag alias --horizon-end works identically
     end_out = tmp_path / "audit_horizon_end.json"
@@ -545,7 +528,7 @@ def test_horizon_sweep_cli_and_audit_flag(tmp_path: Path) -> None:
             "--horizon-end",
             "2029-05-31",
             "--regimes",
-            "ACT_378,ACT_877,ACT_712,ACT_882",
+            "ACT_378,ACT_877,ACT_873",
             "--format",
             "json",
             "--output",
@@ -555,7 +538,7 @@ def test_horizon_sweep_cli_and_audit_flag(tmp_path: Path) -> None:
     assert cli_end_code == 1
     end_payload = json.loads(end_out.read_text(encoding="utf-8"))
     assert end_payload["llm_tokens"] == 0
-    assert "LEX-HORIZON-2026-12-01" in {f["rule_id"] for f in end_payload["findings"]}
+    assert "LEX-HORIZON-2027-01-01" in {f["rule_id"] for f in end_payload["findings"]}
 
 
 def test_horizon_sweep_loc_ceiling() -> None:

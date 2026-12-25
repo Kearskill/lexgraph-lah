@@ -85,7 +85,7 @@ def derive_statutory_floors(
     )
 
     in_force = get_default_temporal_store().in_force
-    notice_bound = env.resolved_bounds.get("incident_notice_max_hours")
+    notice_bound = env.bounds_in_force.get("incident_notice_max_hours")
     # With no notice limit in force, 72h serves as a reference and cites no provision.
     stat_minutes, notice_nodes = 4320, list[str]()
     stat_window = "none in force (4320 used as reference)"

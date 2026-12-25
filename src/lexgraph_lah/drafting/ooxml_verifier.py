@@ -187,7 +187,6 @@ def _evaluate_accepted_ast_breaches(
             envelope=env,
             as_of_date=as_of_date,
             store=store,
-            active_statute_ids=set(env.active_node_ids),
         )
         if not (fc.is_voluntary_guideline or fc.is_pre_commencement_advisory)
     ]

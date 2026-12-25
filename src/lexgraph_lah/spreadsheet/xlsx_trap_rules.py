@@ -69,11 +69,13 @@ def check_consolidated_einvoices(
     if amount_col is None or as_of_date < INDIVIDUAL_EINVOICE_FROM:
         return [], 0
 
-    def finding(rule: str, row: int, summary: str, action: str) -> XlsxScheduleFinding:
+    def finding(
+        rule: str, row: int, summary: str, action: str, severity: str = "HIGH"
+    ) -> XlsxScheduleFinding:
         return XlsxScheduleFinding(
             rule_id=rule,
             regime="ACT_53",
-            severity="HIGH",
+            severity=severity,
             sheet=view.sheet.name,
             row=row,
             summary=summary,
@@ -94,7 +96,7 @@ def check_consolidated_einvoices(
                     "ACT_53_CONSOLIDATED_OVER_10K",
                     row,
                     f"Row {row}: {_rm(amount)} is billed in a consolidated e-invoice, but a sale above RM 10,000 needs its own e-invoice since 1 January 2026.",
-                    f"Issue an individual e-invoice for {_rm(amount)}.",
+                    f"Issue an individual e-invoice for {_rm(amount)}. A supplier with a yearly turnover of up to RM 5 million may still consolidate it until 31 December 2027.",
                 )
             )
         elif amount > 0:
@@ -111,6 +113,7 @@ def check_consolidated_einvoices(
                     parts[0][0],
                     f"Rows {rows} have the same order number, party and date and come to {_rm(total)}, each billed in a consolidated e-invoice.",
                     f"Check whether this is one sale. If so, issue one individual e-invoice for {_rm(total)}.",
+                    "MEDIUM",
                 )
             )
     return found, len(found)

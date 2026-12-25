@@ -2014,7 +2014,7 @@ async def get_graph_nodes(
         tcids = {t.overriding_clause_id for t in ag.shadow_override_traps} | {
             t.definition_clause_id for t in ag.narrow_definition_traps
         }
-        wnids = [b.dominating_node_id for b in env.resolved_bounds.values()][:2]
+        wnids = [b.dominating_node_id for b in env.bounds_in_force.values()][:2]
         for cn in ag.clauses:
             it = cn.clause_id in tcids
             cnodes.append(

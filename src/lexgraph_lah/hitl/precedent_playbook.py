@@ -6,12 +6,15 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, date, datetime
+from itertools import chain
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol, TypeGuard
 
 from lexgraph_lah.compliance.clause_checks import clause_issues
+from lexgraph_lah.compliance.clause_rules import RULES
+from lexgraph_lah.compliance.fiscal_aige_scanner import ClauseText, business_breaches
 from lexgraph_lah.config import settings
 from lexgraph_lah.core.clock import today
 from lexgraph_lah.core.rules import has_any, parse_dsl_rows
@@ -21,6 +24,7 @@ from lexgraph_lah.graph.temporal_store import (
     get_default_temporal_store,
 )
 from lexgraph_lah.hitl.review_store import HITLReviewLedger, default_hitl_review_ledger
+from lexgraph_lah.ingestion.business_patterns import TOPICS
 from lexgraph_lah.ingestion.clause_facts import read_clause, read_incident_notice
 from lexgraph_lah.ingestion.contract_ast import extract_clause_metrics
 from lexgraph_lah.schemas import domain as _d
@@ -66,6 +70,25 @@ _DEALS_WITH: dict[str, frozenset[str]] = {
     "cross_border_data_transfer": frozenset({"personal_data_sent_abroad_unprotected"}),
 }
 _DATA_METRICS = frozenset().union(*_DEALS_WITH.values())
+# The laws behind each kind of business clause, and what such a clause is about even if
+# it does not say so.
+_LAWS_OF_KIND: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "gig_workers_act_872": (
+        frozenset({"ACT_872"}),
+        frozenset({"gig_context_present"}),
+    ),
+    "gov_procurement_act_882": (
+        frozenset({"ACT_882"}),
+        frozenset({"gov_procurement_context_present"}),
+    ),
+    "fiscal_myinvois_and_stamp_duty": (frozenset({"ACT_53", "ACT_378"}), frozenset()),
+    "bnm_rmit_incident_and_outsourcing": (frozenset({"BNM_RMIT"}), frozenset()),
+    "data_sharing_public_agency_s17": (
+        frozenset({"ACT_864"}),
+        frozenset({"public_sector_data_present"}),
+    ),
+}
+_RULE_TITLED = {r.title: r for r in RULES}
 _BOUND_OF = {
     "incident_notice_refused": "incident_notice_max_hours",
     "subject_notice_refused": "data_subject_breach_notice_max_days",
@@ -127,11 +150,11 @@ def _sha256_hex(payload: Any) -> str:
 
 
 _ARCHETYPE_DSL = """
-gig_workers_act_872|ACT-872|gig_context_present;gig_service_schedule_omitted;gig_unilateral_algo_deactivation;gig_tribunal_waiver;gig_perkeso_omitted|gig worker;pekerja gig;perkeso;act 872
-gov_procurement_act_882|ACT-882|gov_procurement_context_present;gov_procurement_unauth_subcontract;gov_procurement_tribunal_ouster|government procurement;perolehan kerajaan;procurement appeal tribunal;act 882
+gig_workers_act_872|ACT-872|gig_context_present|gig worker;pekerja gig;act 872
+gov_procurement_act_882|ACT-882|gov_procurement_context_present|government procurement;perolehan kerajaan;procurement appeal tribunal;act 882
 mosti_aige_ai_governance|MOSTI-AIGE|aige_ai_system_present|mosti;aige;ai governance;human-in-the-loop
-fiscal_myinvois_and_stamp_duty|ACT-53;ACT-378|stamp_duty_excluded|myinvois;lhdn;stamp duty;sdsas;act 53;act 378
-bnm_rmit_incident_and_outsourcing|BNM-|bnm_crypto_key_owned_by_vendor;bnm_subcontractor_unrestricted;bnm_audit_right_excluded|rmit;bnm;cryptographic key;outsourcing
+fiscal_myinvois_and_stamp_duty|ACT-53;ACT-378|e_invoice_present;myinvois_consolidated_billing;stamp_duty_mentioned|myinvois;lhdn;stamp duty;act 53;act 378
+bnm_rmit_incident_and_outsourcing|BNM-|bnm_crypto_key_owned_by_vendor;bnm_subcontractor_unrestricted|rmit;bnm;cryptographic key;outsourcing
 ncii_cyber_incident_notice|ACT-854||ncii;nacsa;act 854;220/2024;cyber
 data_sharing_public_agency_s17|ACT-864||act 864;data sharing act;akta perkongsian data;s. 17(1)
 pdpa_breach_notification||incident_notice_max_hours;incident_notice_refused;full_report_max_days;subject_notice_max_days;subject_notice_refused|data breach;breach notice;breach notification;pelanggaran data;kebocoran data;insiden data;security incident;insiden keselamatan;s. 12b
@@ -153,27 +176,13 @@ _ARCHETYPE_RULES = tuple(
     for a, sp, mk, kw in parse_dsl_rows(_ARCHETYPE_DSL, 4)
 )
 _SPECIAL_METRICS: dict[str, tuple[str, ...]] = {
-    "fiscal_myinvois_and_stamp_duty": (
-        "myinvois_consolidated_billing",
-        "myinvois_consolidated_claim",
-        "stamp_duty_payment_days",
-    ),
     "employment_working_hours_and_overtime": ("weekly_hours",),
 }
-_BOOL_FLOOR_DSL = """
-gig_workers_tribunal_waiver_prohibited|gig_tribunal_waiver|Clause purports to waive Gig Workers Tribunal recourse under Act 872 s. 25.
-gig_unilateral_algorithmic_deactivation_prohibited|gig_unilateral_algo_deactivation|Clause permits unilateral algorithmic deactivation/rate cuts prohibited under Act 872 s. 12.
-gig_perkeso_deduction_remittance_required|gig_perkeso_omitted|Clause omits mandatory PERKESO social security remittance under Act 872 s. 38.
-gig_mandatory_service_agreement_schedule|gig_service_schedule_omitted|Clause omits mandatory written service agreement schedule under Act 872 s. 4.
-bnm_crypto_key_ownership_fi_retained|bnm_crypto_key_owned_by_vendor|Clause vests cryptographic key ownership with vendor contrary to BNM RMiT / Outsourcing.
-bnm_subcontractor_prior_notice_required|bnm_subcontractor_unrestricted|Clause lets the provider sub-contract without notice to the financial institution contrary to BNM Outsourcing.
-"""
-_BOOL_FLOOR_CHECKS = parse_dsl_rows(_BOOL_FLOOR_DSL, 3)
 _FLOOR_TMPL_DSL = """
 incident_notice_max_hours|Mandatory initial breach notification <= {v} {u} ({c} / {r})
 max_weekly_work_hours|Maximum statutory weekly working hours <= {v} {u} ({c})
-gig_mandatory_service_agreement_schedule|Mandatory written service agreement schedule, algorithmic notice/review, Gig Workers Tribunal non-waiver & PERKESO remittance (Act 872)
-myinvois_consolidated_over_10k_prohibited|Individual LHDN MyInvois validated e-invoice required for transactions exceeding RM 10,000 (Act 53 s. 82C)
+gig_agreement_contents_required|Written terms for the gig worker, notice and a hearing before deactivation, no waiver of rights, and PERKESO deductions (Act 872 ss 3, 8, 14 and 83)
+stamp_duty_return_max_days|Stamp duty return within {v} {u} of signing ({c})
 bnm_crypto_key_ownership_fi_retained|Encryption keys owned and controlled by the financial institution, prior notice of sub-contractors and audit access for BNM (BNM Outsourcing & RMiT)
 """
 _FLOOR_TEMPLATES = parse_dsl_rows(_FLOOR_TMPL_DSL, 2)
@@ -203,11 +212,16 @@ def infer_clause_archetype(
         if (
             spec
             or any(sp in sblob for sp in s_pats)
-            or any(metrics.get(mk) for mk in m_keys)
+            or any(metrics.get(mk) for mk in m_keys if mk not in TOPICS)
             or has_any(low, kws)
         ):
             return arch
-    return _UNSORTED
+    # A subject that is only touched on decides last: a breach notice that names a tax
+    # number is not about e-invoices.
+    return next(
+        (a for a, _, keys, _ in _ARCHETYPE_RULES if any(metrics.get(k) for k in keys)),
+        _UNSORTED,
+    )
 
 
 def compute_clause_ast_fingerprint(
@@ -254,8 +268,7 @@ def compute_statutory_floor_text(
                 "dominating_node_id",
             )
         }
-        for mk in sorted(envelope.resolved_bounds)
-        if (b := envelope.resolved_bounds[mk]).modality != "PRE_COMMENCEMENT_ADVISORY"
+        for mk, b in sorted(envelope.bounds_in_force.items())
     }
     clauses = [
         tmpl.format(
@@ -324,7 +337,7 @@ def _data_protection_violation(
         key = _BOUND_OF.get(issue.metric, issue.metric)
         value = metrics.get(issue.metric)
         node = store.nodes[issue.node_ids[0]]
-        bound = envelope.resolved_bounds.get(key)
+        bound = envelope.bounds_in_force.get(key)
         return StatutoryFloorViolationError(
             f"{issue.category}: {issue.texts[0]}",
             metric_key=key,
@@ -333,6 +346,43 @@ def _data_protection_violation(
             dominating_regime=bound.dominating_regime if bound else node.regime_code,
             dominating_citation=bound.dominating_citation if bound else node.citation,
             dominating_node_id=bound.dominating_node_id if bound else node.node_id,
+        )
+    return None
+
+
+def _business_problems(
+    text: str,
+    *,
+    clause_archetype: str,
+    envelope: _d.CompositeDeonticEnvelope,
+    store: TemporalGraphStore,
+) -> dict[str, _d.ClauseAudit]:
+    """What the business laws of `envelope` say against a text, by rule id."""
+    _, topics = _LAWS_OF_KIND.get(clause_archetype, (None, frozenset()))
+    clause = ClauseText("POSITION", text, extract_clause_metrics(text, topics=topics))
+    return dict(
+        business_breaches(
+            [clause], envelope.regimes_evaluated, envelope.as_of_date, store
+        )
+    )
+
+
+def _business_violation(
+    problems: dict[str, _d.ClauseAudit], store: TemporalGraphStore
+) -> StatutoryFloorViolationError | None:
+    for rule_id, finding in problems.items():
+        if finding.severity not in _BLOCKING:
+            continue
+        law = store.nodes[finding.violated_statute_ids[0]]
+        limit = finding.concession_headroom or {}
+        return StatutoryFloorViolationError(
+            f"{finding.category}: {finding.rationale}",
+            metric_key=str(limit.get("metric_key") or rule_id),
+            proposed_value=limit.get("current", "NON_COMPLIANT_CLAUSE"),
+            statutory_floor_value=limit.get("floor"),
+            dominating_regime=law.regime_code,
+            dominating_citation=law.citation,
+            dominating_node_id=law.node_id,
         )
     return None
 
@@ -347,16 +397,17 @@ def validate_against_statutory_floor(
     """Verify candidate text against mandatory IN_FORCE bounds."""
     if not (text := (candidate_text or "").strip()):
         return True, None
+    store = store or get_default_temporal_store()
     low, metrics, bounds = (
         text.lower(),
         extract_clause_metrics(text),
-        envelope.resolved_bounds,
+        envelope.bounds_in_force,
     )
     if found := _data_protection_violation(
         text,
         clause_archetype=clause_archetype,
         envelope=envelope,
-        store=store or get_default_temporal_store(),
+        store=store,
     ):
         return False, found
     if (hb := _mandatory_bound(bounds, "max_weekly_work_hours")) and _is_num(
@@ -373,30 +424,13 @@ def validate_against_statutory_floor(
                 fw,
                 hb,
             )
-    if (sb := _mandatory_bound(bounds, "stamp_duty_payment_max_days")) and _is_num(
-        sb.strictest_value
-    ):
-        cs = metrics.get("stamp_duty_payment_days")
-        if _is_num(cs) and float(cs) > (fs := float(sb.strictest_value)):
-            return False, _viol(
-                f"Proposed stamp duty payment window ({float(cs):g} days) exceeds mandatory SDSAS {fs:g}-day limit ({sb.dominating_citation}).",
-                "stamp_duty_payment_max_days",
-                cs,
-                fs,
-                sb,
-            )
-    for mk, mkey, reason in _BOOL_FLOOR_CHECKS:
-        if metrics.get(mkey) and (b := _mandatory_bound(bounds, mk)) is not None:
-            return False, _viol(
-                f"{reason} ({b.dominating_citation} / {b.dominating_regime})",
-                mk,
-                "NON_COMPLIANT_CLAUSE",
-                b.strictest_value,
-                b,
-            )
+    problems = _business_problems(
+        text, clause_archetype=clause_archetype, envelope=envelope, store=store
+    )
+    if broken := _business_violation(problems, store):
+        return False, broken
     if (ab := _mandatory_bound(bounds, "regulator_audit_access")) is not None and (
         metrics.get("regulator_audit_access") is False
-        or metrics.get("bnm_audit_right_excluded")
     ):
         return False, _viol(
             f"Clause excludes the regulator's right of audit. ({ab.dominating_citation} / {ab.dominating_regime})",
@@ -417,8 +451,15 @@ class HousePosition(NamedTuple):
 
     def deals_with(self, problem: str) -> bool:
         """True when the wording settles a problem, given as a clause metric or category."""
-        settled = _DEALS_WITH.get(self.rule.clause_archetype)
-        return problem not in _DATA_METRICS if settled is None else problem in settled
+        kind = self.rule.clause_archetype
+        if problem in _DATA_METRICS:
+            return problem in _DEALS_WITH.get(kind, ())
+        if broken := _RULE_TITLED.get(problem):
+            if self.rule.settles:
+                return broken.rule_id in self.rule.settles
+            laws, _ = _LAWS_OF_KIND.get(kind, (frozenset({broken.law}), None))
+            return broken.law in laws
+        return kind not in _DEALS_WITH
 
 
 class PlaybookBackend(Protocol):
@@ -709,6 +750,9 @@ class PrecedentPlaybookStore:
             ),
             None,
         )
+        settles = _business_problems(
+            src, clause_archetype=arch, envelope=env, store=self._store
+        )
         waiver_mid = waiver_by = None
         wrat = (request.waiver_rationale or request.rationale or "").strip()
         if viol is not None:
@@ -782,6 +826,7 @@ class PrecedentPlaybookStore:
                 tier_1_preferred=tier_1,
                 tier_2_fallback=tier_2,
                 tier_3_statutory_floor=floor_txt,
+                settles=sorted(settles),
                 statutory_floor_bounds=floor_bounds,
                 source_review_id=review.review_id if review else None,
                 source_decision=review.decision if review else None,
@@ -809,8 +854,12 @@ class PrecedentPlaybookStore:
         clause_text: str,
         regimes: list[str] | None = None,
         territorial_scope: str = _d.TerritorialScope.ALL_MALAYSIA.value,
+        problems: Collection[str] = (),
     ) -> _d.PrecedentPlaybookRule | None:
-        """Finds the rule saved for this very clause, or else the latest for its kind."""
+        """Finds the rule saved for this very clause, or else the latest for its kind.
+
+        Among rules of that kind, one written for the same `problems` (rule ids) comes first.
+        """
         if not (rules := self._backend.list_rules(tenant_id=tenant_id)):
             return None
         arch = infer_clause_archetype(clause_text)
@@ -821,19 +870,20 @@ class PrecedentPlaybookStore:
             territorial_scope=territorial_scope,
         )
         tgt = set(normalize_regimes(regimes)) if regimes else set()
+        latest_first = [
+            r
+            for r in reversed(rules)
+            if r.territorial_scope
+            in {territorial_scope, _d.TerritorialScope.ALL_MALAYSIA.value}
+            and (not tgt or not r.regimes or tgt & set(r.regimes))
+        ]
         return next(
-            (r for r in reversed(rules) if r.ast_fingerprint == fp),
-            next(
-                (
-                    r
-                    for r in reversed(rules)
-                    if r.clause_archetype == arch != _UNSORTED
-                    and r.territorial_scope
-                    in {territorial_scope, _d.TerritorialScope.ALL_MALAYSIA.value}
-                    and (not tgt or not r.regimes or bool(tgt & set(r.regimes)))
-                ),
-                None,
+            chain(
+                (r for r in reversed(rules) if r.ast_fingerprint == fp),
+                (r for r in latest_first if not set(problems).isdisjoint(r.settles)),
+                (r for r in latest_first if r.clause_archetype == arch != _UNSORTED),
             ),
+            None,
         )
 
     def position_for(
@@ -852,11 +902,19 @@ class PrecedentPlaybookStore:
         """
         if preferred_tier == "TIER_3_STATUTORY_FLOOR":
             return None
+        if not self._backend.list_rules(tenant_id=tenant_id):
+            return None
         rule = self.match_clause(
             tenant_id=tenant_id,
             clause_text=clause_text,
             regimes=list(envelope.regimes_evaluated),
             territorial_scope=envelope.territorial_scope.value,
+            problems=_business_problems(
+                clause_text,
+                clause_archetype=infer_clause_archetype(clause_text),
+                envelope=envelope,
+                store=self._store,
+            ),
         )
         if rule is None:
             return None

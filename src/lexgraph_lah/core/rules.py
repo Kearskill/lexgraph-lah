@@ -8,7 +8,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -20,7 +20,17 @@ if TYPE_CHECKING:
     from lexgraph_lah.graph.temporal_store import TemporalGraphStore
     from lexgraph_lah.security.attestation_ledger import AttestationLedger
 
-RM_AMOUNT_RE = re.compile(r"\bRM\s*([0-9][0-9,]*(?:\.\d+)?)\b", re.IGNORECASE)
+# "RM 15,000.00", "RM1.5 million", "MYR 4 juta", "RM10k"
+RM_AMOUNT_RE = re.compile(
+    r"\b(?:RM|MYR)\s*(?P<number>[0-9][0-9,]*(?:\.\d+)?)"
+    r"(?:\s*(?P<scale>million|mil|juta|billion|bilion|bn|thousand|ribu|[mk])\b|\b)",
+    re.IGNORECASE,
+)
+_SCALES = {
+    **dict.fromkeys(("thousand", "ribu", "k"), 1e3),
+    **dict.fromkeys(("million", "mil", "juta", "m"), 1e6),
+    **dict.fromkeys(("billion", "bilion", "bn"), 1e9),
+}
 _WHOLE_WORD_MAX_CHARS = 4
 SEVERITY_RANK: dict[_d.RiskSeverity, int] = {
     _d.RiskSeverity.LOW: 1,
@@ -96,14 +106,41 @@ def sha256_hex(data: str | bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def rm_amount(m: re.Match[str]) -> float:
+    """The amount that `RM_AMOUNT_RE` found, in ringgit."""
+    number = float(m["number"].replace(",", ""))
+    return round(number * _SCALES.get((m["scale"] or "").lower(), 1.0), 2)
+
+
 def extract_rm_amounts(text: str) -> list[float]:
-    out: list[float] = []
-    for m in RM_AMOUNT_RE.finditer(text):
-        try:
-            out.append(float(m.group(1).replace(",", "")))
-        except ValueError:
-            continue
-    return out
+    return [rm_amount(m) for m in RM_AMOUNT_RE.finditer(text)]
+
+
+def limit_headroom(
+    metric: str, limit: float, unit: str, purpose: str, current: float | None
+) -> dict[str, Any] | None:
+    """How a period in a clause compares with the legal limit, for the badge on a finding.
+
+    Years are a minimum; hours and days are a maximum.
+    """
+    if current is None:
+        return None
+    spare = current - limit if unit == "years" else limit - current
+    amount = f"{abs(spare):g} {unit if abs(spare) != 1 else unit[:-1]}"
+    least = "at least" if unit == "years" else "at most"
+    if spare < 0:
+        gap = f"{amount} {'short of' if unit == 'years' else 'over'} the legal limit"
+    else:
+        gap = f"{amount} to spare" if spare else "exactly at the legal limit"
+    return {
+        "metric_key": metric,
+        "current": current,
+        "floor": limit,
+        "headroom": round(spare, 2),
+        "unit": unit,
+        "status": "BREACHED" if spare < 0 else "WITHIN_FLOOR",
+        "label": f"{gap} ({least} {limit:g} {unit} {purpose})",
+    }
 
 
 def span_ids_for(store: TemporalGraphStore, node_ids: Iterable[str]) -> list[str]:
@@ -118,13 +155,6 @@ def span_ids_for(store: TemporalGraphStore, node_ids: Iterable[str]) -> list[str
                 seen.add(sp.span_id)
                 out.append(sp.span_id)
     return out
-
-
-def active_filter(active_ids: set[str], candidates: Sequence[str]) -> list[str]:
-    if not active_ids:
-        return list(candidates)
-    filtered = [c for c in candidates if c in active_ids]
-    return filtered or list(candidates)
 
 
 def parse_dsl_rows(table: str, ncols: int, sep: str = "|") -> list[tuple[str, ...]]:
@@ -152,49 +182,6 @@ def parse_kw_dsl(table: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
     return tuple(
         (key, tuple(k for k in raw.split(",") if k))
         for key, raw in parse_dsl_rows(table, 2)
-    )
-
-
-def ordered_clauses_schedules_first(
-    ast_graph: _d.ContractASTGraph,
-) -> list[_d.ContractClauseNode]:
-    return [c for c in ast_graph.clauses if c.section_type == "SCHEDULE"] + [
-        c for c in ast_graph.clauses if c.section_type != "SCHEDULE"
-    ]
-
-
-def make_clause_audit(
-    *,
-    clause_id: str,
-    category: str,
-    exact_quote: str,
-    severity: _d.RiskSeverity,
-    rationale: str,
-    recommended_redline: str,
-    store: TemporalGraphStore,
-    violated_statute_ids: Sequence[str],
-    active_ids: set[str] | None = None,
-    overriding_clause_id: str | None = None,
-    overriding_clause_quote: str | None = None,
-    addresses_shadow_override: bool = False,
-) -> _d.ClauseAudit:
-    vids = (
-        active_filter(active_ids, violated_statute_ids)
-        if active_ids is not None
-        else list(violated_statute_ids)
-    )
-    return _d.ClauseAudit(
-        clause_id=clause_id,
-        category=category,
-        exact_quote=exact_quote,
-        severity=severity,
-        rationale=rationale,
-        recommended_redline=recommended_redline,
-        violated_statute_ids=vids,
-        source_span_ids=span_ids_for(store, vids),
-        overriding_clause_id=overriding_clause_id,
-        overriding_clause_quote=overriding_clause_quote,
-        addresses_shadow_override=addresses_shadow_override,
     )
 
 

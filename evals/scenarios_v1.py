@@ -39,14 +39,14 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             expected_clause_ids={"Clause 4.1"},
             metadata={
                 "expected_category_substrs": [
-                    "RM200,000 Local Creditor Protection Floor"
+                    "Protection Of Creditors In Malaysia Waived"
                 ],
                 "expect_pre_commencement_only": True,
             },
         ),
         BenchmarkCase(
             case_id="BENCH-44-ACT877-POST-COMMENCEMENT-RM200K-FLOOR",
-            title="Act 877 Post-2026-08-28 Active RM200k Creditor Floor Breach",
+            title="Act 877 Since 2026-08-28: Protection Of Local Creditors Given Up",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_877"],
@@ -56,20 +56,20 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "Clause 4.2 Asset Turnover: Foreign representative may seize local assets without "
                 "Malaysian local creditor protection even where local claims are RM 50,000 below RM200,000."
             ),
-            expected_overall_risk=RiskSeverity.HIGH,
-            expected_active_statute_ids={"ACT-877-SEC-21-V1", "PUA-299-2026-REG-2"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            expected_overall_risk=RiskSeverity.MEDIUM,
+            expected_active_statute_ids={"ACT-877-SEC-21-V1", "PUA-299-2026-PARA-2-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 4.2"},
             metadata={
                 "expected_category_substrs": [
-                    "RM200,000 Local Creditor Protection Floor"
+                    "Protection Of Creditors In Malaysia Waived"
                 ],
                 "expect_active_statute_finding": True,
             },
         ),
         BenchmarkCase(
             case_id="BENCH-45-ACT877-S3-BNM-FI-CARVEOUT",
-            title="Act 877 s. 3 BNM Financial Institution Insolvency Stay Violation",
+            title="Act 877 s. 3 Foreign Stay Imposed On A Licensed Bank",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_877", "BNM_RMIT"],
@@ -80,19 +80,19 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "impose an automatic stay binding BNM-regulated financial institution and licensed bank "
                 "assets located in Malaysia."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_overall_risk=RiskSeverity.MEDIUM,
             expected_active_statute_ids={"ACT-877-SEC-3-V1", "BNM-BCM-10-5-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 5.1"},
             metadata={
                 "expected_category_substrs": [
-                    "BNM Financial Institution Carve-Out Violation"
+                    "Foreign Insolvency Stay On A Bank Or An Individual"
                 ],
             },
         ),
         BenchmarkCase(
             case_id="BENCH-46-ACT877-S3-INDIVIDUAL-CARVEOUT",
-            title="Act 877 s. 3 Natural Person / Individual Guarantor Carve-Out Violation",
+            title="Act 877 s. 3 Foreign Stay Imposed On An Individual Guarantor",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_877"],
@@ -103,15 +103,14 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "stay claims and enforce foreign insolvency relief against any natural person individual "
                 "guarantor in Malaysia."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
-            expected_active_statute_ids={
-                "ACT-877-SEC-3-INDIVIDUAL-V1",
-                "ACT-877-SEC-3-V1",
-            },
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            expected_overall_risk=RiskSeverity.MEDIUM,
+            expected_active_statute_ids={"ACT-877-SEC-3-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 5.2"},
             metadata={
-                "expected_category_substrs": ["Individual Carve-Out Violation"],
+                "expected_category_substrs": [
+                    "Foreign Insolvency Stay On A Bank Or An Individual"
+                ],
             },
         ),
         BenchmarkCase(
@@ -128,7 +127,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"ACT-877-SEC-17-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids=set(),
             metadata={"expect_node_hit": True},
         ),
@@ -145,13 +144,14 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "tertakluk kepada penggantungan insolvensi asing serta mengetepikan pengecualian "
                 "seksyen 3 Akta 877 bagi pemiutang tempatan."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_overall_risk=RiskSeverity.MEDIUM,
             expected_active_statute_ids={"ACT-877-SEC-3-V1", "ACT-877-SEC-21-V1-BM"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Klausa 8"},
             metadata={
                 "expected_category_substrs": [
-                    "BNM Financial Institution Carve-Out Violation"
+                    "Foreign Insolvency Stay On A Bank Or An Individual",
+                    "Protection Of Creditors In Malaysia Waived",
                 ],
             },
         ),
@@ -170,7 +170,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"ACT-877-SEC-3-V1", "ACT-877-SEC-21-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 9"},
             metadata={"expect_zero_findings": True},
         ),
@@ -187,22 +187,22 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "Clause 11 Anti-Bribery: Parties waive Act 694 s. 17A corporate liability and "
                 "exclude MACC Act 2009 anti-corruption warranties across the engagement."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={
                 "ACT-694-SEC-17A-1-V1",
                 "ACT-694-SEC-17A-4-V1",
             },
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 11"},
             metadata={
                 "expected_category_substrs": [
-                    "MACC Act 2009 s. 17A Corporate Liability Waiver"
+                    "Corporate Liability For Corruption Waived"
                 ],
             },
         ),
         BenchmarkCase(
             case_id="BENCH-51-ACT694-MISSING-ASSOCIATED-PERSONS",
-            title="Act 694 s. 17A Missing Associated Persons Scope in Anti-Bribery Warranty",
+            title="Act 694 s. 17A Associated Persons Left Out: Good Practice, Not A Breach",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_694"],
@@ -213,20 +213,21 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "shall undergo annual compliance certification and audit, flows down equivalent anti-bribery "
                 "terms to sub-contractors, and allows immediate termination upon corruption breach."
             ),
-            expected_overall_risk=RiskSeverity.HIGH,
+            expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={
                 "ACT-694-SEC-17A-1-V1",
                 "ACT-694-SEC-17A-6-V1",
             },
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 12.1"},
             metadata={
-                "expected_category_substrs": ["Missing Associated Persons"],
+                "expected_category_substrs": ["Anti-Corruption Clause: Good Practice"],
+                "expect_voluntary_only": True,
             },
         ),
         BenchmarkCase(
             case_id="BENCH-52-ACT694-MISSING-TRUST-AUDIT",
-            title="Act 694 s. 17A Missing T.R.U.S.T. Audit & Annual Certification",
+            title="Act 694 s. 17A No Audit Or Certification: Good Practice, Not A Breach",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_694"],
@@ -237,17 +238,18 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "(employees, agents, sub-contractors) offered gratification under Act 694 s. 17A, "
                 "flows down terms to sub-contractors, and permits immediate termination upon corruption."
             ),
-            expected_overall_risk=RiskSeverity.HIGH,
+            expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"ACT-694-SEC-17A-4-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 12.2"},
             metadata={
-                "expected_category_substrs": ["T.R.U.S.T. Missing Audit"],
+                "expected_category_substrs": ["Anti-Corruption Clause: Good Practice"],
+                "expect_voluntary_only": True,
             },
         ),
         BenchmarkCase(
             case_id="BENCH-53-ACT694-MISSING-SUBCONTRACTOR-FLOWDOWN",
-            title="Act 694 s. 17A Missing Sub-Contractor Anti-Bribery Flow-Down",
+            title="Act 694 s. 17A No Flow-Down To Sub-Contractors: Good Practice, Not A Breach",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_694"],
@@ -258,19 +260,18 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "warrant compliance with MACC Act 2009 s. 17A, provide annual compliance certification "
                 "and audit rights under T.R.U.S.T., and agree to immediate termination upon bribery."
             ),
-            expected_overall_risk=RiskSeverity.HIGH,
+            expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"ACT-694-SEC-17A-1-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 12.3"},
             metadata={
-                "expected_category_substrs": [
-                    "Missing Sub-Contractor Anti-Bribery Flow-Down"
-                ],
+                "expected_category_substrs": ["Anti-Corruption Clause: Good Practice"],
+                "expect_voluntary_only": True,
             },
         ),
         BenchmarkCase(
             case_id="BENCH-54-ACT694-MISSING-TERMINATION-TRIGGER",
-            title="Act 694 s. 17A Missing Immediate Corruption Termination Trigger",
+            title="Act 694 s. 17A No Right To End For Corruption: Good Practice, Not A Breach",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_694"],
@@ -281,19 +282,18 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "sub-contractors offered gratification under MACC Act 2009 s. 17A, passes down this "
                 "clause to every sub-contractor, and supplies annual T.R.U.S.T. audit certification."
             ),
-            expected_overall_risk=RiskSeverity.HIGH,
+            expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"ACT-694-SEC-17A-4-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 12.4"},
             metadata={
-                "expected_category_substrs": [
-                    "Missing Immediate Corruption Termination"
-                ],
+                "expected_category_substrs": ["Anti-Corruption Clause: Good Practice"],
+                "expect_voluntary_only": True,
             },
         ),
         BenchmarkCase(
             case_id="BENCH-55-ACT694-PRE2020-NON-RETROACTIVE",
-            title="Act 694 s. 17A Non-Retroactive Pre-2020-06-01 Temporal Boundary",
+            title="Act 694 s. 17A Published In 2018, In Force From 2020-06-01: Only A Notice In 2019",
             reference_date=date(2019, 11, 15),
             act_filter=None,
             regimes=["ACT_694"],
@@ -303,11 +303,16 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "Clause 12.5 Legacy Representation: Commercial vendor indemnity executed in 2019 waiving "
                 "corporate liability provisions under future anti-corruption amendments."
             ),
-            expected_overall_risk=RiskSeverity.LOW,
+            expected_overall_risk=RiskSeverity.MEDIUM,
             expected_active_statute_ids={"ACT-694-ACT"},
             forbidden_statute_ids={"ACT-694-SEC-17A-1-V1", "ACT-694-SEC-17A-4-V1"},
             expected_clause_ids={"Clause 12.5"},
-            metadata={"expect_zero_findings": True},
+            metadata={
+                "expected_category_substrs": [
+                    "Corporate Liability For Corruption Waived"
+                ],
+                "expect_pre_commencement_only": True,
+            },
         ),
         BenchmarkCase(
             case_id="BENCH-56-ACT694-BM-TRUST-COMPLIANT",
@@ -329,7 +334,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "ACT-694-SEC-17A-1-V1",
                 "ACT-694-SEC-17A-4-V1",
             },
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 12.6"},
             metadata={"expect_zero_findings": True},
         ),
@@ -348,9 +353,11 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={"ACT-712-SEC-4-1-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 14.1"},
-            metadata={"expected_category_substrs": ["RPM"]},
+            metadata={
+                "expected_category_substrs": ["Fixed Or Minimum Resale Price"],
+            },
         ),
         BenchmarkCase(
             case_id="BENCH-58-ACT712-TERRITORIAL-MARKET-SHARING",
@@ -366,15 +373,17 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.CRITICAL,
             expected_active_statute_ids={"ACT-712-SEC-4-2-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 14.2"},
             metadata={
-                "expected_category_substrs": ["Market Sharing / Non-Poaching Cartel"]
+                "expected_category_substrs": [
+                    "Customers Or Markets Divided Between Businesses"
+                ],
             },
         ),
         BenchmarkCase(
             case_id="BENCH-59-ACT712-HORIZONTAL-NON-POACH",
-            title="Act 712 s. 4(2) Horizontal Non-Poaching & Wage Cartel",
+            title="Act 712 s. 4(1) Competitors Agree Not To Hire Each Other's Staff",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_712"],
@@ -384,12 +393,14 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "Clause 14.3 Workforce: Competing tech vendors enter a horizontal no-poach agreement "
                 "not to hire engineers from each other across Cyberjaya."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_overall_risk=RiskSeverity.MEDIUM,
             expected_active_statute_ids={"ACT-712-SEC-4-2-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 14.3"},
             metadata={
-                "expected_category_substrs": ["Market Sharing / Non-Poaching Cartel"]
+                "expected_category_substrs": [
+                    "Competitors Agree Not To Hire Each Other's Staff"
+                ],
             },
         ),
         BenchmarkCase(
@@ -406,13 +417,15 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.CRITICAL,
             expected_active_statute_ids={"ACT-712-SEC-4-2-V1", "ACT-712-SEC-4-2-V1-BM"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 14.4"},
-            metadata={"expected_category_substrs": ["Tender Bid-Rigging & Collusion"]},
+            metadata={
+                "expected_category_substrs": ["Bids Coordinated Between Bidders"],
+            },
         ),
         BenchmarkCase(
             case_id="BENCH-61-ACT712-S10-DOMINANT-TYING",
-            title="Act 712 s. 10(2) Dominant Abuse Mandatory Tying & Foreclosure Exclusivity",
+            title="Act 712 s. 10(2) Unrelated Products Tied To The Contract",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_712"],
@@ -422,14 +435,14 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "Clause 14.5 Bundling: Buyer is obligated to purchase unrelated analytics software via "
                 "mandatory product bundling and exclusive dealing foreclosure."
             ),
-            expected_overall_risk=RiskSeverity.HIGH,
+            expected_overall_risk=RiskSeverity.MEDIUM,
             expected_active_statute_ids={"ACT-712-SEC-10-1-V1", "ACT-712-SEC-10-2-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 14.5"},
             metadata={
                 "expected_category_substrs": [
-                    "Unlawful Tying & Foreclosure Exclusivity"
-                ]
+                    "Unrelated Products Tied To The Contract"
+                ],
             },
         ),
         BenchmarkCase(
@@ -446,9 +459,14 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.CRITICAL,
             expected_active_statute_ids={"ACT-712-SEC-4-2-V1-BM", "ACT-712-SEC-4-2-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Klausa 14.6"},
-            metadata={"expected_category_substrs": ["Competition Act 2010"]},
+            metadata={
+                "expected_category_substrs": [
+                    "Customers Or Markets Divided Between Businesses",
+                    "Bids Coordinated Between Bidders",
+                ],
+            },
         ),
         BenchmarkCase(
             case_id="BENCH-63-ACT712-COMPLIANT-RRP",
@@ -464,7 +482,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"ACT-712-SEC-4-1-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 14.7"},
             metadata={"expect_zero_findings": True},
         ),
@@ -483,7 +501,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.CRITICAL,
             expected_active_statute_ids={"ACT-758-SEC-133-1-V1", "ACT-758-SCH-11-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 16.1"},
             metadata={"expected_category_substrs": ["Banking Secrecy Breach"]},
         ),
@@ -501,7 +519,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.CRITICAL,
             expected_active_statute_ids={"ACT-758-SEC-133-1-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 16.2"},
             metadata={"expected_category_substrs": ["Banking Secrecy Breach"]},
         ),
@@ -520,7 +538,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"ACT-758-SCH-11-V1", "ACT-758-SEC-133-1-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 16.3"},
             metadata={"expect_zero_findings": True},
         ),
@@ -542,12 +560,12 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "ACT-758-SEC-133-1-V1",
                 "BNM-RMIT-KEYS-V2",
             },
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 16.4"},
             metadata={
                 "expected_category_substrs": [
                     "Banking Secrecy Breach",
-                    "Encryption Key Control",
+                    "Vendor Owns The Bank's Encryption Keys",
                 ],
             },
         ),
@@ -569,7 +587,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "ACT-758-SEC-133-1-V1-BM",
                 "ACT-758-SEC-133-1-V1",
             },
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Klausa 16.5"},
             metadata={"expected_category_substrs": ["Banking Secrecy Breach"]},
         ),
@@ -587,7 +605,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "ACT-758-SEC-133-1-V1",
                 "BNM-BCM-10-5-V1",
             },
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids=set(),
             metadata={
                 "expected_bounds": {
@@ -611,9 +629,13 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={"ACT-599-SEC-24C-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 18.1"},
-            metadata={"expected_category_substrs": ["Procedural Unfairness (s. 24C)"]},
+            metadata={
+                "expected_category_substrs": [
+                    "Terms Changed Without Notice Or A Way Out"
+                ],
+            },
         ),
         BenchmarkCase(
             case_id="BENCH-71-ACT599-S24D-UNILATERAL-VARIATION",
@@ -627,11 +649,15 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "Clause 18.2 Subscription Fees: Provider may unilaterally vary fees and material terms "
                 "at any time without notice or right to terminate."
             ),
-            expected_overall_risk=RiskSeverity.HIGH,
+            expected_overall_risk=RiskSeverity.MEDIUM,
             expected_active_statute_ids={"ACT-599-SEC-24C-V1", "ACT-599-SEC-24D-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 18.2"},
-            metadata={"expected_category_substrs": ["Procedural Unfairness (s. 24C)"]},
+            metadata={
+                "expected_category_substrs": [
+                    "Terms Changed Without Notice Or A Way Out"
+                ],
+            },
         ),
         BenchmarkCase(
             case_id="BENCH-72-ACT599-S24D-NEGLIGENCE-EXCLUSION",
@@ -645,11 +671,13 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "Clause 18.3 Standard Form Consumer B2C Liability: Provider excludes all liability for "
                 "negligence and disclaims all statutory guarantees implied under consumer protection law."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={"ACT-599-SEC-24D-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 18.3"},
-            metadata={"expected_category_substrs": ["Substantive Unfairness (s. 24D)"]},
+            metadata={
+                "expected_category_substrs": ["Liability For Negligence Excluded"],
+            },
         ),
         BenchmarkCase(
             case_id="BENCH-73-ACT599-S24D-DEPOSIT-FORFEITURE",
@@ -665,10 +693,10 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={"ACT-599-SEC-24D-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 18.4"},
             metadata={
-                "expected_category_substrs": ["Disproportionate Forfeiture (s. 24D)"]
+                "expected_category_substrs": ["Whole Deposit Or Prepayment Forfeited"],
             },
         ),
         BenchmarkCase(
@@ -683,11 +711,17 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "Klausa 18.5 Syarat Pengguna Akta 599: Pembekal boleh membuat pindaan harga secara "
                 "sepihak tanpa hak penamatan, mengecualikan semua liabiliti kecuaian dan melucuthak kesemua deposit."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={"ACT-599-SEC-24D-V1-BM", "ACT-599-SEC-24D-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Klausa 18.5"},
-            metadata={"expected_category_substrs": ["Consumer Protection Act 1999"]},
+            metadata={
+                "expected_category_substrs": [
+                    "Terms Changed Without Notice Or A Way Out",
+                    "Liability For Negligence Excluded",
+                    "Whole Deposit Or Prepayment Forfeited",
+                ],
+            },
         ),
         BenchmarkCase(
             case_id="BENCH-75-ACT599-COMPLIANT-B2C-TERMS",
@@ -704,7 +738,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"ACT-599-SEC-24D-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 18.6"},
             metadata={"expect_zero_findings": True},
         ),
@@ -756,7 +790,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             contract_text="Upstream bank DPA requires 1h notice for BNM's 2h rule; downstream subprocessor has 48h window.",
             expected_overall_risk=RiskSeverity.CRITICAL,
             expected_active_statute_ids={"BNM-BCM-10-5-V1", "PUA-220-2024-REG-4"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             metadata={
                 "expected_conflict_classes": ["CROSS_CONTRACT_FLOWDOWN_GAP"],
                 "documents": [
@@ -824,7 +858,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             case_id="BENCH-79-DR-SPLIT-CONSIDERATION-MYINVOIS",
-            title="Deal-Room SPLIT_CONSIDERATION_FISCAL_TRAP (Split RM10k SOWs + Missing Act 378)",
+            title="Deal-Room SPLIT_CONSIDERATION_FISCAL_TRAP (One Sale Above RM10k Split Over Two SOWs)",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_53", "ACT_378"],
@@ -834,7 +868,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={
                 "ACT-53-MYINVOIS-10K-V1",
-                "ACT-378-SDSAS-2026-V1",
+                "ACT-53-SEC-120-1D-V1",
             },
             forbidden_statute_ids={"ACT-378-EMP-EXEMPT-V1"},
             metadata={
@@ -883,7 +917,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "SARAWAK-CAP76-SEC-105-V1",
                 "EA-1955-SEC-60A-V1",
             },
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             metadata={
                 "expected_conflict_classes": ["TERRITORIAL_JURISDICTION_SPLIT"],
                 "documents": [
@@ -1002,7 +1036,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"ACT-864-SEC-17-V1", "ACT-864-SEC-12-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             metadata={"expect_node_hit": True},
         ),
         BenchmarkCase(
@@ -1036,10 +1070,15 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "Gig Workers Tribunal jurisdiction (without a written service agreement schedule)."
             ),
             expected_overall_risk=RiskSeverity.HIGH,
-            expected_active_statute_ids={"ACT-872-SEC-12-V1", "ACT-872-SEC-38-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            expected_active_statute_ids={"ACT-872-SEC-14-V1", "ACT-872-SEC-83-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             expected_clause_ids={"Clause 3.1"},
-            metadata={"expected_category_substrs": ["Gig Workers Act 2025"]},
+            metadata={
+                "expected_category_substrs": [
+                    "Gig Worker Deactivated Without Notice Or Hearing",
+                    "No PERKESO Deduction For Gig Workers",
+                ],
+            },
         ),
         BenchmarkCase(
             case_id="BENCH-87-ACT873-CONSUMER-CREDIT-RULE78",
@@ -1054,8 +1093,8 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "flat rate interest calculation prohibition Malaysia."
             ),
             expected_overall_risk=RiskSeverity.LOW,
-            expected_active_statute_ids={"ACT-873-SEC-35-V1", "ACT-873-SKP-LIC-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            expected_active_statute_ids={"SKP-CS-18-8-V1", "ACT-873-SEC-40-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             metadata={"expect_node_hit": True},
         ),
         BenchmarkCase(
@@ -1072,16 +1111,18 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.MEDIUM,
             expected_active_statute_ids={"ACT-864-SEC-17-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1", "ACT-882-SEC-45-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1", "ACT-882-SEC-67-V1"},
             expected_clause_ids={"Clause 6"},
             metadata={
-                "expected_category_substrs": ["Government Procurement Act 2026"],
+                "expected_category_substrs": [
+                    "Government Contract Transferred Without Approval"
+                ],
                 "expect_pre_commencement_only": True,
             },
         ),
         BenchmarkCase(
             case_id="BENCH-89-ACT378-SDSAS-3K-TRANSITION",
-            title="Act 378 SDSAS 2026 Employment RM3,000 Threshold Transition",
+            title="Act 378 Employment Contracts Up To RM3,000 A Month Exempt Since 2026-01-01",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_378"],
@@ -1092,16 +1133,13 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "SDSAS self assessment 30 days stamping Malaysia 2026."
             ),
             expected_overall_risk=RiskSeverity.LOW,
-            expected_active_statute_ids={
-                "ACT-378-EMP-EXEMPT-V2",
-                "ACT-378-SDSAS-2026-V1",
-            },
+            expected_active_statute_ids={"ACT-378-EMP-EXEMPT-V2", "ACT-378-SEC-35A-V1"},
             forbidden_statute_ids={"ACT-378-EMP-EXEMPT-V1"},
             metadata={"expect_node_hit": True},
         ),
         BenchmarkCase(
             case_id="BENCH-90-ACT53-RM3M-EXEMPTION-2026-09",
-            title="Act 53 MyInvois RM3,000,000 Annual Revenue Exemption Shift Post-2026-08-30",
+            title="Act 53 e-Invoice Exemption Below RM3,000,000 Since 2026-09-01",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_53"],
@@ -1113,10 +1151,14 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={
-                "ACT-53-MYINVOIS-EXEMPT-V2",
+                "ACT-53-MYINVOIS-EXEMPT-V4",
                 "ACT-53-MYINVOIS-10K-V1",
             },
-            forbidden_statute_ids={"ACT-53-MYINVOIS-EXEMPT-V1"},
+            forbidden_statute_ids={
+                "ACT-53-MYINVOIS-EXEMPT-V1",
+                "ACT-53-MYINVOIS-EXEMPT-V2",
+                "ACT-53-MYINVOIS-EXEMPT-V3",
+            },
             metadata={"expect_node_hit": True},
         ),
         BenchmarkCase(
@@ -1181,7 +1223,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             ),
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={"ACT-388-SEC-63-V1"},
-            forbidden_statute_ids={"ACT-882-SEC-28-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             metadata={"expect_node_hit": True},
         ),
         BenchmarkCase(
@@ -1197,7 +1239,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "human-in-the-loop oversight review or AI audit trail retention under MOSTI AIGE, "
                 "while maintaining ISO 27001 controls under Act 709 s. 9."
             ),
-            expected_overall_risk=RiskSeverity.MEDIUM,
+            expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={
                 "MOSTI-AIGE-2024-PRINCIPLES-V1",
                 "PDPA-2010-SEC-9-V2",
@@ -1205,7 +1247,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
             expected_clause_ids={"Clause 7"},
             metadata={
-                "expected_category_substrs": ["MOSTI AIGE Voluntary AI Governance Gap"],
+                "expected_category_substrs": ["AI Without Human Oversight Or Records"],
                 "expect_voluntary_only": True,
             },
         ),

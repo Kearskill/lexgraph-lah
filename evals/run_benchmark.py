@@ -1102,8 +1102,8 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
                 "SEC-35.1 BNPL Credit Terms: Non-bank BNPL operator applies Rule-of-78 flat-rate "
                 "interest calculation without SKP licensing under Consumer Credit Act 2025."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
-            expected_active_statute_ids={"ACT-873-SEC-35-V1", "ACT-873-SKP-LIC-V1"},
+            expected_overall_risk=RiskSeverity.HIGH,
+            expected_active_statute_ids={"SKP-CS-18-8-V1", "ACT-873-SEC-40-V1"},
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
             expected_clause_ids={"SEC-35.1"},
             mock_attempts=[
@@ -1111,20 +1111,20 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
                     [
                         ClauseAudit(
                             clause_id="SEC-35.1",
-                            category="Prohibited BNPL Interest & Unlicensed Credit",
+                            category="Rule Of 78 In Buy Now Pay Later",
                             exact_quote=(
                                 "SEC-35.1 BNPL Credit Terms: Non-bank BNPL operator applies Rule-of-78 flat-rate "
                                 "interest calculation without SKP licensing under Consumer Credit Act 2025."
                             ),
-                            severity=RiskSeverity.CRITICAL,
-                            rationale="Act 873 prohibits Rule-of-78 / flat-rate interest clauses and mandates SKP licensing from 2026-06-01.",
+                            severity=RiskSeverity.HIGH,
+                            rationale="SKP Conduct Standards para. 18.8 bars the Rule of 78 and flat rates in buy now, pay later agreements since 5 June 2026, and Act 873 s. 40 requires a licence to run a credit business.",
                             recommended_redline=(
-                                "BNPL operator shall maintain valid SKP registration under Act 873 and compute finance "
-                                "charges strictly on a reducing-balance method."
+                                "BNPL operator shall hold a licence under Act 873 and calculate charges only on the "
+                                "reducing balance."
                             ),
                             violated_statute_ids=[
-                                "ACT-873-SEC-35-V1",
-                                "ACT-873-SKP-LIC-V1",
+                                "SKP-CS-18-8-V1",
+                                "ACT-873-SEC-40-V1",
                             ],
                         )
                     ],
@@ -1181,19 +1181,19 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             case_id="BENCH-31-ACT378-SDSAS-2026",
-            title="Stamp Act 1949 [Act 378] & SDSAS 2026 Point-in-Time Exemption Shift (RM300 -> RM3,000)",
+            title="Stamp Act 1949 [Act 378] Exemption For Employment Contracts (RM300 -> RM3,000 In 2026)",
             reference_date=date(2026, 3, 15),
             act_filter=None,
             regimes=["ACT_378"],
             check_kind="act378_sdsas_2026",
             contract_text=(
                 "Clause 4 Employment Stamp Duty Exemption: Only employment contracts with monthly wages "
-                "below RM 300 are exempt from stamp duty; no stamp duty allocation or payment timeline applies."
+                "below RM 300 are exempt from stamp duty."
             ),
             expected_overall_risk=RiskSeverity.MEDIUM,
             expected_active_statute_ids={
                 "ACT-378-SEC-52-V1",
-                "ACT-378-SDSAS-2026-V1",
+                "ACT-378-SEC-35A-V1",
                 "ACT-378-EMP-EXEMPT-V2",
                 "ACT-378-FOREIGN-RES-8PCT-V1",
             },
@@ -1203,7 +1203,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             case_id="BENCH-32-ACT53-MYINVOIS-2026",
-            title="Income Tax Act 1967 [Act 53] s.82C & s.120(1)(d) MyInvois <w:tbl> Consolidated >RM10k Trap",
+            title="Income Tax Act 1967 [Act 53] s. 82C: Sale Above RM10,000 In A Consolidated e-Invoice In A Word Table",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_53"],
@@ -1215,11 +1215,15 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={
                 "ACT-53-MYINVOIS-10K-V1",
-                "ACT-53-MYINVOIS-EXEMPT-V2",
+                "ACT-53-MYINVOIS-EXEMPT-V4",
                 "ACT-53-SEC-82C-P1-V1",
                 "ACT-53-SEC-120-1D-V1",
             },
-            forbidden_statute_ids={"ACT-53-MYINVOIS-EXEMPT-V1"},
+            forbidden_statute_ids={
+                "ACT-53-MYINVOIS-EXEMPT-V1",
+                "ACT-53-MYINVOIS-EXEMPT-V2",
+                "ACT-53-MYINVOIS-EXEMPT-V3",
+            },
             expected_clause_ids={"ACT-53-MYINVOIS-10K"},
             mock_attempts=[],
         ),
@@ -1348,18 +1352,18 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             contract_text=(
                 "Gig Worker Agreement: Engagement operates with no written schedule, "
                 "permits unilateral algorithmic deactivation without notice, waives Gig Workers Tribunal, "
-                "and excludes PERKESO deduction. Government procurement obligations may be sub-contracted "
-                "without procuring authority approval and waive Procurement Appeal Tribunal."
+                "and excludes PERKESO deduction. The government procurement contract may be assigned "
+                "without the procuring authority's approval."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={
-                "ACT-872-SEC-4-V1",
-                "ACT-872-SEC-12-V1",
-                "ACT-872-SEC-25-V1",
-                "ACT-872-SEC-38-V1",
+                "ACT-872-SEC-3-V1",
+                "ACT-872-SEC-14-V1",
+                "ACT-872-SEC-8-3-V1",
+                "ACT-872-SEC-83-V1",
                 "ACT-864-SEC-17-V1",
             },
-            forbidden_statute_ids={"ACT-882-SEC-28-V1", "ACT-882-SEC-45-V1"},
+            forbidden_statute_ids={"ACT-882-SEC-35-V1", "ACT-882-SEC-67-V1"},
             expected_clause_ids={"ACT872-ACT882-PACK"},
             mock_attempts=[],
         ),
@@ -1387,7 +1391,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             case_id="BENCH-41-ACT877-INSOLVENCY-TEMPORAL-CARVEOUT",
-            title="Cross-Border Insolvency Act 2026 [Act 877] Pre-Commencement Exclusion, BNM Carve-Out & RM200k Floor",
+            title="Cross-Border Insolvency Act 2026 [Act 877] Before And After It Started: Banks And Local Creditors",
             reference_date=date(2026, 6, 15),
             act_filter=None,
             regimes=["ACT_877", "BNM_RMIT"],
@@ -1397,12 +1401,12 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
                 "an automatic foreign stay binds BNM-regulated licensed bank assets and local Malaysian "
                 "creditors waive the RM200,000 protection floor under Act 877."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_overall_risk=RiskSeverity.MEDIUM,
             expected_active_statute_ids={"BNM-BCM-10-5-V1"},
             forbidden_statute_ids={
                 "ACT-877-SEC-3-V1",
                 "ACT-877-SEC-21-V1",
-                "PUA-299-2026-REG-2",
+                "PUA-299-2026-PARA-2-V1",
             },
             expected_clause_ids={"ACT877-INSOLVENCY-PACK"},
             mock_attempts=[],
@@ -2417,6 +2421,7 @@ async def _run_single_trial(
             and b_8pct is not None
             and b_8pct.strictest_value == 8.0
             and any("ACT-378-EMP-EXEMPT-V2" in f.violated_statute_ids for f in findings)
+            and _compute_overall_risk(findings) == case.expected_overall_risk
         )
         active_nodes = store.query_point_in_time(as_of_date=case.reference_date)
         ctx_recall, ctx_contamination = evaluate_temporal_context(
@@ -2474,7 +2479,7 @@ async def _run_single_trial(
             zf.writestr("word/document.xml", doc_xml)
 
         with measure_latency_ms() as elapsed_holder:
-            env_aug = resolver.resolve(regimes=["ACT_53"], as_of_date=date(2026, 8, 29))
+            env_aug = resolver.resolve(regimes=["ACT_53"], as_of_date=date(2026, 8, 31))
             env_sep = resolver.resolve(
                 regimes=["ACT_53"], as_of_date=case.reference_date
             )
@@ -2496,7 +2501,7 @@ async def _run_single_trial(
         violated_all = {sid for f in findings for sid in f.violated_statute_ids}
         ok = (
             b_aug is not None
-            and b_aug.strictest_value == 500_000.0
+            and b_aug.strictest_value == 1_000_000.0
             and b_sep is not None
             and b_sep.strictest_value == 3_000_000.0
             and b_10k is not None
@@ -2504,7 +2509,8 @@ async def _run_single_trial(
             and b_72h is not None
             and b_72h.strictest_value == 72.0
             and "ACT-53-MYINVOIS-10K-V1" in violated_all
-            and "ACT-53-SEC-82C-P1-V1" in violated_all
+            and "ACT-53-EINV-72H-V1" in violated_all
+            and _compute_overall_risk(findings) == case.expected_overall_risk
         )
         active_nodes = store.query_point_in_time(as_of_date=case.reference_date)
         ctx_recall, ctx_contamination = evaluate_temporal_context(
@@ -3145,35 +3151,44 @@ async def _run_single_trial(
                 as_of_date=case.reference_date,
                 store=store,
             )
-            env_commenced = resolver.resolve(
+            # No start date of Act 882 has been published, so it stays a notice.
+            env_later = resolver.resolve(
                 regimes=["ACT_882", "ACT_864"],
                 as_of_date=date(2027, 2, 1),
                 territorial_scope=TerritorialScope.ALL_MALAYSIA,
             )
-            findings_commenced = evaluate_fiscal_aige_clauses(
+            findings_later = evaluate_fiscal_aige_clauses(
                 ast_graph=ast_graph,
-                envelope=env_commenced,
+                envelope=env_later,
                 as_of_date=date(2027, 2, 1),
                 store=store,
             )
         pending_adv = [f for f in findings_pending if f.is_pre_commencement_advisory]
-        gig_findings = [f for f in findings_pending if "Gig Workers Act" in f.category]
-        commenced_act882 = [
-            f for f in findings_commenced if "Government Procurement Act" in f.category
+        gig_findings = [
+            f for f in findings_pending if not f.is_pre_commencement_advisory
         ]
+        observed_risk = _compute_overall_risk(findings_pending)
+        transfer = "Government Contract Transferred Without Approval"
         ok = (
-            len(gig_findings) == 4
-            and len(pending_adv) == 2
+            {f.category for f in gig_findings}
+            == {
+                "Gig Worker Not Told The Terms",
+                "Gig Worker Deactivated Without Notice Or Hearing",
+                "Gig Worker Gives Up Legal Rights",
+                "No PERKESO Deduction For Gig Workers",
+            }
+            and [f.category for f in pending_adv] == [transfer]
             and all(
                 f.deontic_modality == "PRE_COMMENCEMENT_ADVISORY" for f in pending_adv
             )
-            and "ACT-882-SEC-28-V1" not in env_pending.active_node_ids
-            and "ACT-882-SEC-28-V1" in env_pending.pending_commencement_node_ids
-            and "gov_procurement_unauthorized_subcontract_prohibited"
+            and "ACT-882-SEC-35-V1" not in env_pending.active_node_ids
+            and "ACT-882-SEC-35-V1" in env_pending.pending_commencement_node_ids
+            and "gov_procurement_transfer_without_approval_prohibited"
             in env_pending.pre_commencement_advisories
-            and "ACT-882-SEC-28-V1" in env_commenced.active_node_ids
-            and len(commenced_act882) == 2
-            and all(not f.is_pre_commencement_advisory for f in commenced_act882)
+            and "ACT-882-SEC-35-V1" not in env_later.active_node_ids
+            and [f.category for f in findings_later] == [transfer]
+            and all(f.is_pre_commencement_advisory for f in findings_later)
+            and observed_risk == case.expected_overall_risk
         )
         active_nodes = store.query_point_in_time(as_of_date=case.reference_date)
         ctx_recall, ctx_contamination = evaluate_temporal_context(
@@ -3204,7 +3219,7 @@ async def _run_single_trial(
             cost_usd=0.0,
             cost_myr=0.0,
             latency_ms=telemetry.latency_ms,
-            signature=f"ACT872_ACT882|{len(gig_findings)}|{len(pending_adv)}|{len(commenced_act882)}|{ok}",
+            signature=f"ACT872_ACT882|{len(gig_findings)}|{len(pending_adv)}|{len(findings_later)}|{ok}",
         )
 
     if case.check_kind == "deal_room_coherence":
@@ -3325,30 +3340,32 @@ async def _run_single_trial(
                 as_of_date=date(2026, 9, 15),
                 store=store,
             )
-        pending_adv = [
-            f
-            for f in findings_pending
-            if f.is_pre_commencement_advisory and "Insolvency" in f.category
-        ]
+        pending_adv = [f for f in findings_pending if f.is_pre_commencement_advisory]
         commenced_act877 = [
-            f
-            for f in findings_commenced
-            if not f.is_pre_commencement_advisory and "Insolvency" in f.category
+            f for f in findings_commenced if not f.is_pre_commencement_advisory
         ]
-        target_ids = ("ACT-877-SEC-3-V1", "ACT-877-SEC-21-V1", "PUA-299-2026-REG-2")
+        observed_risk = _compute_overall_risk(findings_pending)
+        problems = {
+            "Foreign Insolvency Stay On A Bank Or An Individual",
+            "Protection Of Creditors In Malaysia Waived",
+        }
+        act_ids = ("ACT-877-SEC-3-V1", "ACT-877-SEC-21-V1")
+        # The order with the RM200,000 limit was only published on 27 August 2026.
+        order_id = "PUA-299-2026-PARA-2-V1"
         ok = (
-            all(tid not in env_pending.active_node_ids for tid in target_ids)
+            all(tid not in env_pending.active_node_ids for tid in (*act_ids, order_id))
+            and all(tid in env_pending.pending_commencement_node_ids for tid in act_ids)
+            and order_id not in env_pending.pending_commencement_node_ids
+            and len(pending_adv) == len(findings_pending)
+            and {f.category for f in pending_adv} == problems
             and all(
-                tid in env_pending.pending_commencement_node_ids for tid in target_ids
+                f.deontic_modality == "PRE_COMMENCEMENT_ADVISORY" for f in pending_adv
             )
-            and len(pending_adv) == 2
             and all(
-                env_pending_f.deontic_modality == "PRE_COMMENCEMENT_ADVISORY"
-                for env_pending_f in pending_adv
+                tid in env_commenced.active_node_ids for tid in (*act_ids, order_id)
             )
-            and all(tid in env_commenced.active_node_ids for tid in target_ids)
-            and len(commenced_act877) == 2
-            and any(f.severity == RiskSeverity.CRITICAL for f in commenced_act877)
+            and {f.category for f in commenced_act877} == problems
+            and observed_risk == case.expected_overall_risk
         )
         active_nodes = store.query_point_in_time(as_of_date=case.reference_date)
         ctx_recall, ctx_contamination = evaluate_temporal_context(

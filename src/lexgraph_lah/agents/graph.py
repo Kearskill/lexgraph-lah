@@ -38,6 +38,7 @@ from lexgraph_lah.graph.temporal_store import (
     get_default_temporal_store,
 )
 from lexgraph_lah.hitl.precedent_playbook import default_precedent_playbook_store
+from lexgraph_lah.ingestion.business_facts import business_facts
 from lexgraph_lah.ingestion.clause_facts import read_clause
 from lexgraph_lah.ingestion.clause_split import clause_name
 from lexgraph_lah.ingestion.contract_ast import (
@@ -48,7 +49,7 @@ from lexgraph_lah.ingestion.contract_ast import (
 from lexgraph_lah.ingestion.text_canonicalizer import in_language_of, is_malay
 from lexgraph_lah.middleware.pii_scrubber import ReversiblePIIVault
 from lexgraph_lah.schemas import domain as _d
-from lexgraph_lah.schemas.citation import short_citation
+from lexgraph_lah.schemas.citation import law_name, short_citation
 from lexgraph_lah.schemas.state import AgentState
 from lexgraph_lah.security.doc_firewall import scan_document_security
 from lexgraph_lah.telemetry.cost_tracker import (
@@ -78,7 +79,7 @@ _LEGAL_DOMAIN_ANCHOR_RE = re.compile(
     r"act\s+563|akta\s+563|computer\s+crimes|mssp|soc\s+monitoring|penetration\s+testing|"
     r"p\.u\.\s*\(a\)\s*221/2024|biometric|data\s+portability|breach\s+register|"
     r"affected\s+data\s+subject|act\s+378|akta\s+378|stamp\s+act|stamp\s+duty|duti\s+setem|"
-    r"sdsas|act\s+53|akta\s+53|income\s+tax|myinvois|e-?invoic|e-?invois|82c|120\(1\)\(d\)|"
+    r"stsds|act\s+53|akta\s+53|income\s+tax|myinvois|e-?invoic|e-?invois|82c|120\(1\)\(d\)|"
     r"mosti|aige|ai\s+governance|human-in-the-loop|kecerdasan\s+buatan|cryptographic\s+key|"
     r"byok|sub-?contract|outsourcing|penyumberan\s+luar|gig\s+worker|pekerja\s+gig|perkeso|"
     r"platform\s+provider|algorithmic\s+deactivation|government\s+procurement|perolehan\s+kerajaan|"
@@ -91,32 +92,6 @@ _LEGAL_DOMAIN_ANCHOR_RE = re.compile(
     r"jadual\s+pembayaran|billing\s+schedule|payment\s+schedule|monthly\s+salary)\b",
     re.IGNORECASE,
 )
-_EXTRA_ENV_SPECS = tuple(
-    (
-        mk,
-        tuple(k1.split(";")),
-        None if k2 == "-" else tuple(k2.split(";")),
-        cat,
-        _d.RiskSeverity.CRITICAL if sv == "C" else _d.RiskSeverity.HIGH,
-        rat,
-        red,
-    )
-    for mk, k1, k2, cat, sv, rat, red in _rl.parse_dsl_rows(
-        """
-mssp_soc_pentest_nacsa_license_required|unlicensed;without nacsa license;without nacsa licence;no nacsa licence;tanpa lesen nacsa|soc;penetration test;pentest;mssp;managed security|MSSP NACSA Licensing Breach|H|Vendor provides managed SOC monitoring or penetration testing without a mandatory NACSA licence under Cyber Security Act 2024 s. 27 & P.U. (A) 221/2024.|Vendor shall maintain a valid NACSA Cyber Security Service Provider Licence under P.U. (A) 221/2024 throughout the term for all managed SOC and penetration testing services.
-public_sector_third_party_data_protection|public sector;public-sector;government;shared data;data migration;analytics|no statutory duty;disclaims;waives;exempt from act 864;not bound|Public-Sector Shared Data Vendor Liability|C|Under Data Sharing Act 2025 [Act 864] s. 17(1), statutory shared-data protection obligations extend directly to third-party vendors performing migration, integration, or analytics.|Contractor acknowledges and assumes direct statutory duties under Section 17(1) of the Data Sharing Act 2025 [Act 864] to protect all public-sector shared data.
-rule_of_78_interest_prohibition|rule of 78;rule-of-78;flat-rate interest;flat rate interest;peraturan 78|-|Prohibited Consumer Credit Interest Clause|H|Rule-of-78 / flat-rate interest calculation clauses are prohibited under Consumer Credit Act 2025 [Act 873] s. 35.|Finance charges shall be calculated strictly on a reducing-balance basis in compliance with Consumer Credit Act 2025 [Act 873] and SKP licensing requirements.
-""",
-        7,
-    )
-)
-_FISCAL_RAW = (
-    "LHDN MyInvois|Stamp|Omitted Stamp|Foreign Residential|MyInvois|MOSTI AIGE|"
-    "BNM Outsourcing|Gig Workers Act|Government Procurement Act|"
-    "Cross-Border Insolvency Act|MACC Act 2009|Competition Act 2010|"
-    "Financial Services Act 2013|Consumer Protection Act 1999"
-)
-_FISCAL_CAT_PFX = tuple(_FISCAL_RAW.split("|"))
 _NEUT_KWS = (
     "notwithstanding",
     "supersedes",
@@ -169,7 +144,7 @@ def _build_executive_summary(
     )
     ns = (
         f" Strictest incident notice envelope: <= {b.strictest_value}h ({b.dominating_regime})."
-        if envelope and (b := envelope.resolved_bounds.get("incident_notice_max_hours"))
+        if envelope and (b := envelope.bounds_in_force.get("incident_notice_max_hours"))
         else ""
     )
     return _format_rationale(
@@ -325,7 +300,6 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                         "narrow_definition",
                     ),
                 )
-        rb = env.resolved_bounds if env is not None else {}
         for cn in ast_g.clauses:
             if cn.clause_id in cov:
                 continue
@@ -364,45 +338,25 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                         else None,
                     )
                 )
-            elif rb:
-                lc = cn.text.lower()
-                for mk, k1, k2, cat, sev, rat, red in _EXTRA_ENV_SPECS:
-                    if (
-                        mk in rb
-                        and _rl.has_any(lc, k1)
-                        and (k2 is None or _rl.has_any(lc, k2))
-                    ):
-                        _emit(
-                            cn.clause_id,
-                            cat,
-                            cn.text,
-                            sev,
-                            rat,
-                            red,
-                            [rb[mk].dominating_node_id],
-                            edits=edits_where(
-                                cn.text,
-                                lambda s, words=k1: _rl.has_any(s.lower(), words),  # type: ignore[misc]
-                                red,
-                                cat,
-                            ),
-                        )
-                        break
         for fg in evaluate_fiscal_aige_clauses(
             ast_graph=ast_g,
             envelope=env,
             as_of_date=eff_d,
             store=_DEFAULT_TEMPORAL_STORE,
-            active_statute_ids=aids,
         ):
-            if fg.clause_id not in cov or fg.category.startswith(_FISCAL_CAT_PFX):
-                clauses.append(fg)
-                standard.append(fg)
-                cov.add(fg.clause_id)
+            clauses.append(fg)
+            standard.append(fg)
+            cov.add(fg.clause_id)
 
     if not clauses:
         checked = [(c.clause_id, c.text) for c in ast_g.clauses] if ast_g else []
         checked = checked or [("SEC-1.0", safe_text.strip())]
+        regimes = env.regimes_evaluated if env else ["ACT_709"]
+        names, names_bm = (
+            ", ".join(law_name(r, malay=malay) for r in regimes)
+            for malay in (False, True)
+        )
+        basis = [pdpa] if "ACT_709" in regimes else []
         unclear = next(
             (
                 (cid, text, phrase)
@@ -418,11 +372,20 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                 "General Regulatory Review",
                 text,
                 _d.RiskSeverity.MEDIUM,
-                f"Contains '{kw}'. No specific statutory conflict was found, so a person should review this clause against {pdpa}.",
-                f"Confirm that this clause does not limit any duty under {pdpa} or {ph:g}-hour incident reporting.",
+                _fmt(
+                    f"Contains '{kw}'. No rule of {names} is clearly broken, so a person should read this clause.",
+                    f"This clause says '{kw}'. The check found nothing clearly wrong, so ask someone to read it.",
+                    f"Mengandungi '{kw}'. Tiada peraturan {names_bm} yang jelas dilanggar, jadi klausa ini perlu dibaca oleh seseorang.",
+                    f"Klausa ini menyebut '{kw}'. Semakan tidak menemui kesalahan yang jelas, jadi minta seseorang membacanya.",
+                ),
+                in_language_of(
+                    text,
+                    f"Confirm that this clause does not limit any duty under {names}."
+                    f" | BM: Pastikan klausa ini tidak mengehadkan apa-apa kewajipan di bawah {names_bm}.",
+                ),
                 [],
                 edits=[],
-                ss=[pdpa],
+                ss=basis,
             )
         else:
             _emit(
@@ -430,11 +393,19 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                 "Statutory Compliance Review",
                 checked[0][1],
                 _d.RiskSeverity.LOW,
-                f"No conflict with {pdpa} or the other limits in force was found in {len(checked)} clause(s).",
-                "No redline required — clause is compliant with active statutes.",
+                _fmt(
+                    f"No conflict was found in {len(checked)} clause(s) checked against {names}.",
+                    f"The check found no problem in {len(checked)} clause(s).",
+                    f"Tiada percanggahan ditemui dalam {len(checked)} klausa yang disemak dengan {names_bm}.",
+                    f"Semakan tidak menemui masalah dalam {len(checked)} klausa.",
+                ),
+                in_language_of(
+                    checked[0][1],
+                    "No change is suggested. | BM: Tiada pindaan dicadangkan.",
+                ),
                 [],
                 edits=[],
-                ss=[pdpa],
+                ss=basis,
             )
 
     if env and (tid := str(state.get("tenant_id") or "").strip()):
@@ -628,7 +599,9 @@ def _compute_text_relevance(
         (not passed)
         and best < threshold
         and not _LEGAL_DOMAIN_ANCHOR_RE.search(safe_text)
+        # What the rules can read is checked, whether or not the search knows a law for it.
         and not read_clause(safe_text)
+        and not business_facts(safe_text)
     )
     if best < threshold and active_statutes:
         from lexgraph_lah.retrieval.hybrid_retriever import default_hybrid_retriever
@@ -681,7 +654,7 @@ async def deontic_temporal_retriever_node(state: AgentState) -> dict[str, Any]:
         "max_relevance_score": msc,
         "prompt_tokens": 0,
         "completion_tokens": 0,
-        "abstention_reason": f"ABSTAINED: Document returned 0 verified Malaysian statutory SourceSpans above relevance threshold {thr:.2f} (max_score={msc:.4f})."
+        "abstention_reason": f"ABSTAINED: Nothing was checked. No Malaysian law in the corpus matches this text closely enough (best match {msc:.2f}, needed {thr:.2f})."
         if is_ab
         else None,
     }
@@ -758,6 +731,7 @@ async def cross_clause_risk_assessor_node(state: AgentState) -> dict[str, Any]:
             + "\n".join(
                 f"- {k}: {v['operator']} {v['strictest_value']} {v.get('unit', '')} (dominating: {v['dominating_regime']} / {v['dominating_node_id']})"
                 for k, v in ed["resolved_bounds"].items()
+                if v.get("modality") != "PRE_COMMENCEMENT_ADVISORY"
             )
         )
     if isinstance(ad, dict) and (
@@ -902,7 +876,7 @@ async def counterfactual_auditor_node(state: AgentState) -> dict[str, Any]:
                 ),
             ):
                 if (
-                    (b := env.resolved_bounds.get(mk)) is not None
+                    (b := env.bounds_in_force.get(mk)) is not None
                     and sv is not None
                     and sv > float(b.strictest_value)
                 ):
@@ -910,7 +884,7 @@ async def counterfactual_auditor_node(state: AgentState) -> dict[str, Any]:
                         f"[Invariant-C Deontic Envelope] {cl.clause_id}: {fn}={sv}{u} violates strictest bound <= {float(b.strictest_value)}{u} ({b.dominating_regime} {b.dominating_citation})."
                     )
                     ok = False
-            if "processor_direct_liability" in env.resolved_bounds and any(
+            if "processor_direct_liability" in env.bounds_in_force and any(
                 k in rc.lower()
                 for k in ("zero statutory liability", "bear no statutory liability")
             ):

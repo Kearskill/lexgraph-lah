@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from lexgraph_lah.graph.bo_statutes_data import _parse_dc
+
+def _parse_dc(raw: str) -> list[tuple[Any, ...]]:
+    return [
+        (p[0], p[1], p[2], p[3], p[4] == "B1" or p[4], p[5], p[6])
+        for item in raw.split(";;")
+        if item
+        for p in (item.split("~"),)
+    ]
+
 
 CYBERCRIMES_META: dict[str, Any] = {
     "lifecycle_status": "PASSED_PENDING_COMMENCEMENT",

@@ -73,7 +73,7 @@ def _eval_snapshot(
 ) -> dict[tuple[str, str], _Hit]:
     """Returns `(clause_id, category) -> (excerpt, severity, trigger_ids, msg)`."""
     env = resolver.resolve(regimes, eval_date, scope)
-    b = env.resolved_bounds
+    b = env.bounds_in_force
     nb, rb = b.get("incident_notice_max_hours"), b.get("full_report_max_days")
     ab, lb = b.get("regulator_audit_access"), b.get("processor_direct_liability")
     hits: dict[tuple[str, str], _Hit] = {}
@@ -97,13 +97,11 @@ def _eval_snapshot(
             msg = f"Clause {cid} excludes liability for data incidents ({lb.dominating_citation})."
             hits[(cid, _CATS[3])] = (q, _S.CRITICAL, [lb.dominating_node_id], msg)
 
-    active = set(env.active_node_ids)
     fa_rows = evaluate_fiscal_aige_clauses(
         ast_graph=ast_graph,
         envelope=env,
         as_of_date=eval_date,
         store=store,
-        active_statute_ids=active,
     )
     for fa in fa_rows:
         if not (fa.is_voluntary_guideline or fa.is_pre_commencement_advisory):

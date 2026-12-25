@@ -280,7 +280,7 @@ def _eval_stamp_subkind(
         as_of_date=date(2025, 12, 31),
     )
     ok = post.base_duty_myr == Decimal("80000.00") and pre.base_duty_myr == Decimal(
-        "24000.00"
+        "40000.00"
     )
     return ok, f"FR8|{post.base_duty_myr}|{pre.base_duty_myr}|{ok}"
 
@@ -504,14 +504,14 @@ def _eval_xlsx_and_runtime_lsp(case: BenchmarkCase, subkind: str) -> tuple[bool,
             },
         }
     )[0][0]["result"]
-    ch = next(a for a in acts if a["diagnostics"][0]["code"] == "LEX-ACT53-10K")[
-        "edit"
-    ]["changes"]["u"][0]
+    ch = next(
+        a for a in acts if a["diagnostics"][0]["code"] == "LEX-ACT53-CONSOLIDATED"
+    )["edit"]["changes"]["u"][0]
     fixed = apply_incremental_change(
         case.contract_text, {"range": ch["range"], "text": ch["newText"]}
     )
     post, _, _ = analyze_document("u", fixed)
-    ok = not any(d["code"] == "LEX-ACT53-10K" for d in post)
+    ok = not any(d["code"] == "LEX-ACT53-CONSOLIDATED" for d in post)
     return ok, f"LSPQF|{ok}"
 
 

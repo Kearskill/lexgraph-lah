@@ -85,7 +85,7 @@ def solve_quantitative_exposure(
         non_compliant_invoice_count=req.non_compliant_invoice_count,
         invoice_penalty_mode=req.invoice_penalty_mode,
         worldwide_turnover_myr=req.worldwide_turnover_myr,
-        act_873_overcharge_myr=overcharge_873,
+        contract_value_myr=req.total_contract_value_myr,
     )
     principal_val = (
         req.principal_value_myr
@@ -187,6 +187,7 @@ def solve_quantitative_exposure(
         parsed_cap=parsed,
         regime_penalties=penalties,
         stamp_duty_assessment=stamp,
+        credit_overcharge_myr=overcharge_873,
         act_136_s75_lad_risk=lad_risk,
         cap_illusion_witnesses=witnesses,
         manifest_id=manifest_id,

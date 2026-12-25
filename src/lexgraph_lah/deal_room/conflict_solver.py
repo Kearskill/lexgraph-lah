@@ -22,6 +22,7 @@ from lexgraph_lah.deal_room.precedence_dag import (
 )
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
+from lexgraph_lah.ingestion.business_facts import bills_by_consolidated_invoice
 from lexgraph_lah.ingestion.text_canonicalizer import (
     canonicalize_legal_text,
     is_consolidated_einvoice_prohibited,
@@ -50,17 +51,30 @@ _BIOMETRIC_EXCL_RE = re.compile(
     r"\b(?:personal\s+data|data\s+peribadi)\b.{0,140}\b(?:excludes?|excluding|shall\s+not\s+include|tidak\s+termasuk)\b.{0,80}\b(?:biometric|biometrik|nric|metadata)\b",
     re.IGNORECASE | re.DOTALL,
 )
-_CONSOL_KWS = (
-    "consolidated e-invoice",
-    "consolidated einvoice",
-    "consolidated invoice",
-    "consolidated billing",
-    "monthly consolidated",
-    "consolidated myinvois",
-    "e-invois disatukan",
-    "split monthly",
-)
 _DEFAULT_REGIMES = ["ACT_709", "ACT_854", "BNM_RMIT", "ACT_864", "ACT_378", "ACT_53"]
+_EINVOICE_LIMIT = Decimal(10_000)
+# Terms whose meaning the Personal Data Protection Act 2010 fixes -> its provisions.
+_DATA_TERMS = {
+    "personal data": ["PDPA-2010-SEC-9-V2", "PDPA-2010-SEC-12B-V1"],
+    "sensitive personal data": [
+        "PDPA-2010-SEC-4-BIOMETRIC-V1",
+        "PDPA-2010-SEC-9-V2",
+        "PDPA-2010-SEC-12B-V1",
+    ],
+    "security incident": ["PDPA-2010-SEC-9-V2", "PDPA-2010-SEC-12B-V1"],
+}
+# Each part of Malaysia has its own labour law.
+_LABOUR_LAWS = {
+    "Peninsular Malaysia": "EA-1955-SEC-60A-V1",
+    "Sabah": "SABAH-CAP67-SEC-104-V1",
+    "Sarawak": "SARAWAK-CAP76-SEC-105-V1",
+    "Labuan": "LABUAN-FSA-SEC-10-V1",
+}
+_WORK_RE = re.compile(
+    r"\b(?:employ\w*|labour|working hours|overtime|personnel|shifts?|pekerja\w*|buruh|waktu kerja"
+    r"|kerja lebih masa|cap\.?\s*(?:67|76)|(?:act|akta)\s*265)\b",
+    re.IGNORECASE,
+)
 _BILLING_ROLES = {"MSA", "SOW_PRICING", "AMENDMENT_SIDE_LETTER", "SLA_SCHEDULE"}
 
 # KEY|EN|BM
@@ -72,7 +86,9 @@ prec|On personal data and incident notices, the data processing agreement and th
 flow|Add to {sub}: the sub-processor shall {needs_en}.|Tambah dalam {sub}: subpemproses hendaklah {needs_bm}.
 term|Harmonized Statutory Definitions: Align '{term}' across all deal-room instruments with Act 709 / Act A1727 (explicitly including biometric data as Sensitive Personal Data and banning silent incident/confidentiality carve-outs).|Penyelarasan Tafsiran Berkanun: Selaraskan takrifan '{term}' merentasi semua dokumen mengikut Akta 709 / Akta A1727 (termasuk data biometrik serta tanpa pengecualian insiden).
 bio|Harmonized Statutory Definitions: Align 'Personal Data' across all deal-room instruments with Act 709 / Act A1727 (explicitly including biometric data as Sensitive Personal Data).|Penyelarasan Tafsiran Berkanun: Selaraskan takrifan 'Data Peribadi' merentasi semua dokumen mengikut Akta 709 / Akta A1727 (termasuk data biometrik).
-fisc|Fiscal Compliance Schedule: Supplier shall issue individual validated LHDN MyInvois e-invoices with full buyer TIN for any single or split commercial consideration exceeding RM 10,000 (Act 53 s. 82C) and file SDSAS stamp duty returns/payments for both principal and subsidiary instruments within 30 days of execution (Act 378 s. 52).|Jadual Pematuhan Fiskal: Pembekal hendaklah mengeluarkan e-Invois MyInvois LHDN individu bagi sebarang transaksi atau nilai kontrak melebihi RM 10,000 (Akta 53 s. 82C) serta menyerahkan duti setem SDSAS bagi instrumen prinsipal dan subsidiari dalam tempoh 30 hari (Akta 378).
+same|The documents shall give '{term}' one and the same meaning, or state whose definition prevails.|Dokumen-dokumen itu hendaklah memberikan maksud yang sama kepada '{term}', atau menyatakan takrif dokumen mana yang mengatasi.
+fisc|Supplier shall issue a separate validated e-invoice for each sale above RM10,000, including a sale paid in instalments, and shall not include it in a consolidated e-invoice.|Pembekal hendaklah mengeluarkan e-Invois berasingan yang disahkan bagi setiap jualan melebihi RM10,000, termasuk jualan yang dibayar secara ansuran, dan tidak memasukkannya dalam e-Invois disatukan.
+local|State which law governs the work in each place: labour law differs between Peninsular Malaysia, Sabah, Sarawak and Labuan.|Nyatakan undang-undang yang terpakai bagi kerja di setiap tempat: undang-undang buruh berbeza antara Semenanjung Malaysia, Sabah, Sarawak dan Labuan.
 terr|Territorial & Governing Law Harmonization: Designate Malaysian Federal Law and explicitly partition Peninsular Malaysia (Act 265), Sabah (Cap. 67), Sarawak (Cap. 76), and Labuan (Act 704) statutory schedules without foreign seat ouster.|Penyelarasan Bidang Kuasa Wilayah: Tetapkan Undang-Undang Persekutuan Malaysia dan asingkan jadual wilayah Semenanjung (Akta 265), Sabah (Bab 67), Sarawak (Bab 76), dan Labuan (Akta 704) tanpa pengecualian undang-undang asing.
 """,
         3,
@@ -97,12 +113,12 @@ _PACKETS_DSL = """
 MY-CLOUD-DEAL-2026-04|DOC-1-MSA|Master Cloud Services Agreement (Principal MSA)|MSA||Clause 1.2 Order of Precedence: In the event of conflict, the terms of this MSA shall prevail over and take precedence over the DPA, SLA Schedule, and any Statutory Compliance Addendum. Clause 3.1 Definitions: 'Personal Data' excludes biometric facial templates processed for fraud analytics. Clause 9.1 Incident Notice: Provider notifies Client within 14 days of confirmation. Clause 12.4 Liability Cap: Provider's maximum aggregate liability shall not exceed RM 250,000. Clause 18 Governing Law: This MSA is governed by the laws of Delaware excluding Malaysian statutory remedies.
 MY-CLOUD-DEAL-2026-04|DOC-2-DPA|Malaysian Data Processing & Regulatory Addendum (DPA)|DPA||Section 2 Scope & Definitions: 'Personal Data' under PDPA 2010 [Act 709 / Act A1727] includes sensitive biometric data processed for BNM financial institution operations and public-sector data shared under Act 864 s. 17(1). Section 5 Breach SLA & Audits: Provider (DPO Ali Bin Abu, NRIC 900101-14-5678, dpo@cloud-my.example) shall maintain Client BYOK cryptographic key ownership, BNM regulator audit rights, Act 709 s. 129 (CBPDT Guideline) cross-border adequacy safeguards, and report NCII / RMiT incidents strictly within 30 minutes. Territorial Coverage: Peninsular Malaysia.
 MY-CLOUD-DEAL-2026-04|DOC-3-SUBPROC|Downstream Sub-Processor Telemetry Flow-Down Schedule|SUBPROCESSOR_FLOWDOWN||Clause 4 Incident Reporting: Downstream Sub-Processor shall notify Prime Vendor of any security or cyber incident within 72 hours of root-cause confirmation. Clause 6 Offshore Telemetry: Telemetry replicates freely to regional nodes without adequacy transfer checks and without customer audit access or encryption key escrow. Jurisdiction: Sabah (Cap. 67).
-MY-CLOUD-DEAL-2026-04|DOC-4-SOW|SOW-01 & Split Commercial Milestone Table (MyInvois / SDSAS)|SOW_PRICING|Milestone Item^Settlement Method^Amount (MYR)~Tranche A - Core Setup^Monthly Consolidated e-Invoice^RM 6,000~Tranche B - Go-Live Turnkey^Monthly Consolidated e-Invoice^RM 6,500|Schedule 1 Fee Milestones: Single platform onboarding project billed via split monthly consolidated e-invoice tranches under LHDN MyInvois rather than individual invoices (Milestone A: RM 6,000; Milestone B: RM 6,500; aggregate single contract consideration RM 12,500). Payment Terms: Net 30 days.
+MY-CLOUD-DEAL-2026-04|DOC-4-SOW|SOW-01 & Split Commercial Milestone Table (MyInvois)|SOW_PRICING|Milestone Item^Settlement Method^Amount (MYR)~Tranche A - Core Setup^Monthly Consolidated e-Invoice^RM 6,000~Tranche B - Go-Live Turnkey^Monthly Consolidated e-Invoice^RM 6,500|Schedule 1 Fee Milestones: Single platform onboarding project billed via split monthly consolidated e-invoice tranches under LHDN MyInvois rather than individual invoices (Milestone A: RM 6,000; Milestone B: RM 6,500; aggregate single contract consideration RM 12,500). Payment Terms: Net 30 days.
 MY-FINTECH-CLOUD-2026-05|FIN-1-MSA|Enterprise FinTech Cloud Master Services Agreement (MSA)|MSA||Clause 1.2 Order of Precedence: In the event of conflict, this MSA shall prevail over the DPA, SLA Schedule, and SOW Pricing. Clause 2.1 Definitions: 'Personal Data' excludes biometric KYC templates processed for e-KYC analytics. Clause 9.1 Notice: Vendor notifies Financial Institution within 14 days of confirmation. Clause 12.2 Liability Cap: Maximum aggregate liability RM 250,000. Clause 18 Governing Law: Governed by the laws of Delaware excluding Malaysian statutory protections. Entity SSM 202001012345 (1358123-K), TIN C25845632000.
 MY-FINTECH-CLOUD-2026-05|FIN-2-DPA|Malaysian Banking Data Processing Addendum (DPA)|DPA||Section 2 Definitions: 'Personal Data' means any personal data under Act 709 / Act A1727 including sensitive biometric data processed for BNM-licensed operations and public-sector records shared under Act 864 s. 17(1). Section 5 Cross-Border & Keys: Vendor (DPO Farah Binti Ahmad, NRIC 910202-14-5678, dpo@fintech-my.example, SSM 202001012345 (1358123-K)) shall preserve Client BYOK key ownership, BNM regulator audit rights, and Act 709 s. 129 (CBPDT Guideline) transfer adequacy. Jurisdiction: Peninsular Malaysia.
 MY-FINTECH-CLOUD-2026-05|FIN-3-SLA|Tier-0 Core Banking SLA Schedule (BNM RMiT & NACSA NCII)|SLA_SCHEDULE||Schedule 2 Incident SLA: Critical core-banking and NCII cyber incidents shall be escalated within 30 minutes, ahead of the notice due to BNM within 2 hours (Business Continuity Management para. 10.5) and to NACSA within 6 hours (P.U. (A) 220/2024), with downstream sub-processors bound within 1 hour.
 MY-FINTECH-CLOUD-2026-05|FIN-4-SUBPROC|Downstream Cloud Telemetry Sub-Processor Flow-Down|SUBPROCESSOR_FLOWDOWN||Clause 4 Telemetry Incident Notice: Downstream Sub-Processor notifies Prime Vendor within 72 hours after internal root-cause confirmation. Clause 6 Offshore Sharding: Logs replicate freely across regional zones without CBPDT adequacy agreements, without customer audit access, and without BYOK encryption escrow. Seat: Sabah (Cap. 67).
-MY-FINTECH-CLOUD-2026-05|FIN-5-SOW|SOW-01 Core Onboarding Commercial Schedule (MyInvois / SDSAS)|SOW_PRICING|Tranche Item^Billing Mode^Consideration (MYR)~Tranche 1 - Core Gateway^Monthly Consolidated e-Invoice^RM 6,200~Tranche 2 - Biometric e-KYC^Monthly Consolidated e-Invoice^RM 6,800|Schedule 1 Fee Tranches: Single turnkey banking onboarding split across monthly consolidated e-invoice billing under LHDN MyInvois (TIN C25845632000). Payment Terms: Net 30 days.
+MY-FINTECH-CLOUD-2026-05|FIN-5-SOW|SOW-01 Core Onboarding Commercial Schedule (MyInvois)|SOW_PRICING|Tranche Item^Billing Mode^Consideration (MYR)~Tranche 1 - Core Gateway^Monthly Consolidated e-Invoice^RM 6,200~Tranche 2 - Biometric e-KYC^Monthly Consolidated e-Invoice^RM 6,800|Schedule 1 Fee Tranches: Single turnkey banking onboarding split across monthly consolidated e-invoice billing under LHDN MyInvois (TIN C25845632000). Payment Terms: Net 30 days.
 """
 
 
@@ -144,7 +160,7 @@ def _has_active_consolidated_myinvois(
     doc: AnalyzedDealDoc, curative_fn: Callable[[str], list[AnalyzedDealDoc]]
 ) -> bool:
     return (
-        _rl.has_any(canonicalize_legal_text(doc.scrubbed_text).lower(), _CONSOL_KWS)
+        bills_by_consolidated_invoice(doc.scrubbed_text)
         and not is_consolidated_einvoice_prohibited(doc.scrubbed_text)
         and not any(
             is_consolidated_einvoice_prohibited(a.scrubbed_text)
@@ -357,7 +373,6 @@ def verify_deal_room_coherence(
         msas = [d for d in analyzed if d.role == "MSA"] or analyzed[:1]
         dpas = [d for d in analyzed if d.role in {"DPA", "SLA_SCHEDULE"}]
         subprocs = [d for d in analyzed if d.role == "SUBPROCESSOR_FLOWDOWN"]
-        sows = [d for d in analyzed if d.role == "SOW_PRICING"]
         all_terms = [e for d in analyzed for e in d.defined_terms]
 
         # 1. PRECEDENCE_INVERSION
@@ -459,7 +474,7 @@ def verify_deal_room_coherence(
 
         # 2. CROSS_CONTRACT_FLOWDOWN_GAP
         up_docs, up_anchor = dpas + msas, (dpas[0] if dpas else msas[0])
-        strictest = _strictest_notice_obligation(envelope.resolved_bounds)
+        strictest = _strictest_notice_obligation(envelope.bounds_in_force)
         max_sub_h = round(strictest[0] * 0.75, 2) if strictest else None
 
         def _eval_flow(
@@ -623,25 +638,20 @@ def verify_deal_room_coherence(
                 f"Defined term '{se.term}' drifts across {se.doc_id} and {te.doc_id}",
                 se.clause_id,
             )
-            st_n = (
-                ["PDPA-2010-SEC-9-V2", "PDPA-2010-SEC-12B-V1"]
-                if nt
-                in {"personal data", "sensitive personal data", "security incident"}
-                else ["PDPA-2010-SEC-9-V2"]
-            )
+            by_law = _DATA_TERMS.get(nt)
             _add(
                 "DR-TERM",
                 "DEFINED_TERM_DRIFT",
-                _d.RiskSeverity.HIGH,
+                _d.RiskSeverity.HIGH if by_law else _d.RiskSeverity.MEDIUM,
                 f"Defined term '{se.term}' narrowed in {se.doc_id} ({se.clause_id}) contrary to {te.doc_id} ({te.clause_id})",
-                st_n,
+                by_law or [],
                 se.doc_id,
                 te.doc_id,
                 se.clause_id,
                 te.clause_id,
                 [se.doc_id, te.doc_id],
                 f"{se.doc_id} ({se.clause_id}, {se.language.upper()}) narrows defined term '{se.term}' via exclusion ({'; '.join(se.exclusions) or se.definition_text[:100]}), conflicting with {te.doc_id} ({te.clause_id}, {te.language.upper()}).",
-                "term",
+                "term" if by_law else "same",
                 term=se.term,
             )
         if not drift_seen and (
@@ -686,114 +696,82 @@ def verify_deal_room_coherence(
             )
 
         # 4. SPLIT_CONSIDERATION_FISCAL_TRAP
-        has_stamp = any(
-            bool(c.extracted_metrics.get("stamp_duty_mentioned"))
-            for d in analyzed
-            for c in d.ast_graph.clauses
-        )
         b_docs = [
             d
             for d in analyzed
             if d.role in _BILLING_ROLES and not is_statutory_remediation_addendum(d)
         ]
-        tranches = [
-            (d, v) for d in b_docs for v in _extract_commercial_tranche_amounts(d)
-        ]
-        sub10k = [(d, v) for d, v in tranches if 0.0 < v <= 10_000.0]
-        consol = [
-            d for d in b_docs if _has_active_consolidated_myinvois(d, _curative_for)
-        ]
-        tot_sub = sum((Decimal(str(v)) for _, v in sub10k), Decimal("0.00"))
-        max_tx = max((Decimal(str(v)) for _, v in tranches), default=Decimal("0.00"))
-        d26 = date(2026, 1, 1)
-        split_trap = (
-            bool(consol)
-            and (
-                (len(sub10k) >= 2 and tot_sub > Decimal("10000.00"))
-                or max_tx > Decimal("10000.00")
-            )
-            and eff_date >= d26
-        )
-        no_sdsas = bool(sows) and not has_stamp and eff_date >= d26
-        if split_trap or no_sdsas:
-            non_msa = [
-                d
-                for d in [*consol, *(d for d, _ in sub10k), *sows]
-                if d.doc_id != msas[0].doc_id
-            ]
-            p_sow = (
-                non_msa[0]
-                if non_msa
-                else (consol[0] if consol else (sows[0] if sows else b_docs[0]))
-            )
-            for bd in b_docs:
-                if bd.doc_id != msas[0].doc_id:
-                    dag.mark_edge_conflict(bd.doc_id, msas[0].doc_id)
-            f_reasons, f_nodes = [], []
-            if split_trap:
-                cn = (
-                    ", ".join(
-                        dict.fromkeys(
-                            [d.doc_id for d in consol] + [d.doc_id for d, _ in sub10k]
-                        )
-                    )
-                    or p_sow.doc_id
-                )
-                f_reasons.append(
-                    f"{cn} splits commercial tranches ({', '.join(f'RM {x:,.0f}' for _, x in sub10k) or f'RM {max_tx:,.0f}'}; sub-RM10k aggregate RM {tot_sub:,.0f}) for monthly consolidated MyInvois e-invoicing contrary to Act 53 s. 82C"
-                )
-                f_nodes.extend(["ACT-53-MYINVOIS-10K-V1", "ACT-53-SEC-120-1D-V1"])
-            if no_sdsas:
-                f_reasons.append(
-                    "principal MSA and subsidiary SOW omit Act 378 SDSAS 30-day stamp duty responsibility (s. 52 inadmissibility risk)"
-                )
-                f_nodes.extend(["ACT-378-SDSAS-2026-V1", "ACT-378-SEC-52-V1"])
+        consolidated = {
+            d.doc_id
+            for d in b_docs
+            if _has_active_consolidated_myinvois(d, _curative_for)
+        }
+        amounts = {
+            d.doc_id: [Decimal(str(v)) for v in _extract_commercial_tranche_amounts(d)]
+            for d in b_docs
+        }
 
-            def _fisc_unsat(ss: set[str]) -> bool:
-                sdocs = [d for d in b_docs if d.doc_id in ss]
-                if not sdocs:
-                    return False
-                sv = [
-                    Decimal(str(v))
-                    for d in sdocs
-                    for v in _extract_commercial_tranche_amounts(d)
-                ]
-                s10 = [v for v in sv if Decimal(0) < v <= Decimal(10000)]
-                bad_my = (
-                    any(d in consol for d in sdocs)
-                    and eff_date >= d26
-                    and (
-                        (len(s10) >= 2 and sum(s10, Decimal(0)) > Decimal(10000))
-                        or max(sv, default=Decimal(0)) > Decimal(10000)
-                    )
-                )
-                return (not split_trap or bad_my) and (
-                    not no_sdsas or msas[0].doc_id in ss
-                )
+        def _amounts_in(ids: set[str]) -> list[Decimal]:
+            return [v for i in amounts if i in ids for v in amounts[i]]
 
-            mus = compute_minimal_unsat_core(
-                [
+        def _one_sale_too_large(ids: set[str]) -> bool:
+            return bool(ids & consolidated) and any(
+                v > _EINVOICE_LIMIT for v in _amounts_in(ids)
+            )
+
+        def _parts_too_large(ids: set[str]) -> bool:
+            parts = [v for v in _amounts_in(ids) if v <= _EINVOICE_LIMIT]
+            return (
+                bool(ids & consolidated)
+                and len(parts) > 1
+                and sum(parts) > _EINVOICE_LIMIT
+            )
+
+        if (
+            consolidated
+            and "ACT_53" in eff_regimes
+            and graph_store.in_force(["ACT-53-MYINVOIS-10K-V1"], eff_date)
+        ):
+            billed = ", ".join(i for i in amounts if i in consolidated)
+            mus = compute_minimal_unsat_core(list(amounts), _one_sale_too_large)
+            if mus:
+                f_sev = _d.RiskSeverity.HIGH
+                f_rule = "A sale above RM10,000 needs an e-invoice of its own"
+                f_desc = (
+                    f"{billed} bills by consolidated e-invoice, and the documents name"
+                    f" a price of RM {max(_amounts_in(set(mus))):,.0f}. A single transaction"
+                    " above RM10,000 cannot go into a consolidated e-invoice (IRBM e-Invoice"
+                    " Specific Guideline para. 3.7.2). Suppliers with a yearly turnover of up"
+                    " to RM5 million may still consolidate until 31 December 2027."
+                )
+            elif mus := compute_minimal_unsat_core(list(amounts), _parts_too_large):
+                parts = [v for v in _amounts_in(set(mus)) if v <= _EINVOICE_LIMIT]
+                f_sev = _d.RiskSeverity.MEDIUM
+                f_rule = "Instalments that may be one sale above RM10,000"
+                f_desc = (
+                    f"{billed} bills by consolidated e-invoice, and the instalments"
+                    f" ({', '.join(f'RM {v:,.0f}' for v in parts)}) add up to"
+                    f" RM {sum(parts):,.0f}. If they are parts of one sale above RM10,000, the"
+                    " tax authority may ask for a separate e-invoice (IRBM e-Invoice Specific"
+                    " Guideline para. 3.7.2, which does not mention instalments)."
+                )
+            if mus:
+                other = next((i for i in mus if i != msas[0].doc_id), mus[0])
+                dag.mark_edge_conflict(other, msas[0].doc_id)
+                _add(
+                    "DR-FISC",
+                    "SPLIT_CONSIDERATION_FISCAL_TRAP",
+                    f_sev,
+                    f_rule,
+                    ["ACT-53-MYINVOIS-10K-V1", "ACT-53-SEC-120-1D-V1"],
+                    other,
                     msas[0].doc_id,
-                    *(d.doc_id for d in sows),
-                    *(d.doc_id for d in consol),
-                    *(d.doc_id for d, _ in tranches),
-                ],
-                _fisc_unsat,
-            )
-            _add(
-                "DR-FISC",
-                "SPLIT_CONSIDERATION_FISCAL_TRAP",
-                _d.RiskSeverity.HIGH,
-                "Split commercial milestones > RM10,000 cannot use consolidated MyInvois or omit Act 378 SDSAS 30-day stamping",
-                f_nodes,
-                p_sow.doc_id,
-                msas[0].doc_id,
-                "Schedule / Pricing Table",
-                "Principal Consideration",
-                mus,
-                "; ".join(f_reasons) + ".",
-                "fisc",
-            )
+                    "Schedule / Pricing Table",
+                    "Payment Terms",
+                    mus,
+                    f_desc,
+                    "fisc",
+                )
 
         # 5. TERRITORIAL_JURISDICTION_SPLIT
         def _seats(d: AnalyzedDealDoc) -> set[str]:
@@ -815,7 +793,13 @@ def verify_deal_room_coherence(
             )
             for d in analyzed
         )
-        if len(all_seats) > 1 and not has_harm:
+        labour = (
+            [law for place, law in _LABOUR_LAWS.items() if place in all_seats]
+            if any(_WORK_RE.search(d.scrubbed_text) for d in analyzed)
+            else []
+        )
+        # Contract law is the same in all of Malaysia, but labour law is not.
+        if (all_foreign or len(labour) > 1) and len(all_seats) > 1 and not has_harm:
             s_docs = [d for d in analyzed if _seats(d)]
             da = s_docs[0]
             db = next((d for d in s_docs[1:] if _seats(d) != _seats(da)), s_docs[-1])
@@ -841,24 +825,22 @@ def verify_deal_room_coherence(
                         > 1
                     ),
                 )
-                t_nodes = (
-                    ["EA-1955-SEC-60A-V1", "SABAH-CAP67-SEC-104-V1"]
-                    + (["SARAWAK-CAP76-SEC-105-V1"] if "Sarawak" in all_seats else [])
-                    + (["LABUAN-FSA-SEC-10-V1"] if "Labuan" in all_seats else [])
-                )
+                places = ", ".join(sorted(all_seats))
                 _add(
                     "DR-TERR",
                     "TERRITORIAL_JURISDICTION_SPLIT",
-                    _d.RiskSeverity.HIGH,
-                    f"Conflicting territorial/governing-law seats ({', '.join(sorted(all_seats))}) across linked transaction instruments",
-                    t_nodes,
+                    _d.RiskSeverity.HIGH if all_foreign else _d.RiskSeverity.MEDIUM,
+                    f"The documents choose different governing laws or places ({places})",
+                    labour,
                     mus[0] if mus else da.doc_id,
                     mus[-1] if mus else db.doc_id,
                     "Governing Law / Jurisdiction",
                     "Jurisdiction / Territory",
                     mus,
-                    f"Linked deal instruments declare conflicting territorial/governing-law seats: {', '.join(sorted(all_seats))}.",
-                    "terr",
+                    f"The documents choose different governing laws or places: {places}."
+                    if all_foreign
+                    else f"The documents cover work in {places}, where different labour laws apply.",
+                    "terr" if all_foreign else "local",
                 )
 
     overall_risk = (

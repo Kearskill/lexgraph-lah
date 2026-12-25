@@ -24,7 +24,7 @@ def get_v13_expansion_scenarios() -> list[BenchmarkCase]:
                 "shareholder only and need not disclose natural-person beneficial owners; SSM e-BOS "
                 "change lodgement extends to 45 days and BO records are retained for 2 years."
             ),
-            expected_overall_risk=RiskSeverity.CRITICAL,
+            expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={
                 "ACT-777-SEC-60A-V1",
                 "ACT-777-SEC-60B-1-V1",
@@ -34,7 +34,14 @@ def get_v13_expansion_scenarios() -> list[BenchmarkCase]:
             },
             forbidden_statute_ids=set(),
             expected_clause_ids={"Clause 8.1"},
-            metadata={"expect_active_statute_finding": True},
+            metadata={
+                "expected_category_substrs": [
+                    "Beneficial Owner Not Disclosed",
+                    "Beneficial Ownership Change Lodged After 14 Days",
+                    "Beneficial Ownership Records Kept Under Seven Years",
+                ],
+                "expect_active_statute_finding": True,
+            },
         ),
         BenchmarkCase(
             case_id="BENCH-102-ACT777-BO-COMPLIANT-SAFE-HARBOR",

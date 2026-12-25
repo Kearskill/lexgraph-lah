@@ -1,90 +1,72 @@
-"""Exact Decimal Stamp Act 1949 [Act 378] SDSAS, s. 47A & s. 52 calculator."""
+"""Stamp duty on common instruments, and the penalty for stamping late (Stamp Act 1949).
+
+The duty follows the day an instrument was signed. When that day is not known, the date
+of the check stands in for it.
+"""
 
 from __future__ import annotations
 
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Literal
 
+from lexgraph_lah.exposure.duty_rates import ACT, ZERO, base_duty
 from lexgraph_lah.exposure.fx import quantize_myr
 from lexgraph_lah.exposure.models import InstrumentType, StampDutyAssessment
 from lexgraph_lah.schemas.domain import TerritorialScope
 
-ZERO = Decimal("0.00")
-SDSAS_CUTOVER = date(2026, 1, 1)
+SELF_ASSESSMENT_FROM = date(2026, 1, 1)
+_STAMP_WITHIN = timedelta(days=30)
+_LABUAN_NOTE = (
+    "An instrument that a Labuan entity makes for its Labuan business activity can be"
+    " exempt (Stamp Duty (Exemption) (No. 3) Order 2012); this amount assumes that it is"
+    " not."
+)
+_WAIVER_NOTE = (
+    "No late penalty: the Inland Revenue Board waives it for instruments signed from 1"
+    " January 2023 to 31 December 2025 that are stamped and paid by 31 December 2026."
+)
+_Bracket = Literal["NONE", "UP_TO_3_MONTHS", "OVER_3_MONTHS"]
 
 
-def _compute_mot_progressive_duty(principal: Decimal) -> Decimal:
-    """Pre-2026 progressive Malaysian transfer duty brackets (1%, 2%, 3%, 4%)."""
-    remaining = max(ZERO, principal)
-    duty = ZERO
-    tiers = (
-        (Decimal(100000), Decimal("0.01")),
-        (Decimal(400000), Decimal("0.02")),
-        (Decimal(500000), Decimal("0.03")),
+def _months_after(day: date, months: int) -> date:
+    years, month = divmod(day.month - 1 + months, 12)
+    year, month = day.year + years, month + 1
+    first_of_next = date(year + month // 12, month % 12 + 1, 1)
+    last = (first_of_next - timedelta(days=1)).day
+    return date(year, month, min(day.day, last))
+
+
+def _late_penalty(
+    missing: Decimal, days_late: int, *, stamped: date, due: date | None
+) -> tuple[Decimal, _Bracket]:
+    """Section 47A: the higher of a fixed sum and a share of the missing duty."""
+
+    def within(months: int) -> bool:
+        if due:
+            return stamped <= _months_after(due, months)
+        return days_late <= 30 * months
+
+    soon = within(3)
+    if stamped >= date(2025, 1, 1):
+        least, share = (50, 10) if soon else (100, 20)
+    elif soon:
+        least, share = 25, 5
+    else:
+        least, share = (50, 10) if within(6) else (100, 20)
+    part = (missing * share / 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return max(quantize_myr(Decimal(least)), part), (
+        "UP_TO_3_MONTHS" if soon else "OVER_3_MONTHS"
     )
-    for span, rate in tiers:
-        if remaining <= ZERO:
-            break
-        chunk = min(remaining, span)
-        duty += chunk * rate
-        remaining -= chunk
-    if remaining > ZERO:
-        duty += remaining * Decimal("0.04")
-    return quantize_myr(duty)
 
 
-def _compute_base_duty(
-    *,
-    instrument_type: InstrumentType,
-    principal: Decimal,
-    monthly_salary: Decimal | None,
-    as_of_date: date,
-    is_principal_security: bool,
-) -> tuple[Decimal, bool, str, list[str]]:
-    citations = ["Stamp Act 1949 [Act 378] s. 52"]
-    if as_of_date >= SDSAS_CUTOVER:
-        citations.append("Stamp Act 1949 [Act 378] SDSAS (eff. 2026-01-01)")
-
-    if instrument_type == "employment_contract":
-        threshold = Decimal(3000) if as_of_date >= SDSAS_CUTOVER else Decimal(300)
-        sal = monthly_salary if monthly_salary is not None else principal
-        if sal <= threshold:
-            citations.append("Stamp Act 1949 [Act 378] First Schedule Item 4")
-            return (
-                ZERO,
-                True,
-                f"Monthly salary RM {quantize_myr(sal)} <= RM {threshold} exemption threshold.",
-                citations,
-            )
-        citations.append("Stamp Act 1949 [Act 378] First Schedule Item 4")
-        return Decimal("10.00"), False, "", citations
-
-    if instrument_type == "foreign_residential_transfer":
-        citations.append("Stamp Act 1949 [Act 378] First Schedule Item 32AB")
-        if as_of_date >= SDSAS_CUTOVER:
-            return (
-                quantize_myr(max(ZERO, principal) * Decimal("0.08")),
-                False,
-                "",
-                citations,
-            )
-        return _compute_mot_progressive_duty(principal), False, "", citations
-
-    if instrument_type == "corporate_guarantee":
-        citations.append("Stamp Act 1949 [Act 378] First Schedule Item 27")
-        if is_principal_security and principal > ZERO:
-            blocks = int((principal * Decimal(100) + Decimal(99999)) // Decimal(100000))
-            return quantize_myr(Decimal(blocks) * Decimal("5.00")), False, "", citations
-        return Decimal("10.00"), False, "", citations
-
-    if instrument_type == "service_agreement":
-        citations.append("Stamp Act 1949 [Act 378] First Schedule Item 22(1)(b)")
-        if principal <= ZERO:
-            return Decimal("10.00"), False, "", citations
-        blocks = int((principal * Decimal(100) + Decimal(99999)) // Decimal(100000))
-        return quantize_myr(Decimal(blocks) * Decimal("5.00")), False, "", citations
-
-    return Decimal("10.00"), False, "", citations
+def _is_waived(signed: date | None, stamped: date) -> bool:
+    """The Inland Revenue Board's voluntary disclosure programme for 2026."""
+    return (
+        signed is not None
+        and date(2023, 1, 1) <= signed <= date(2025, 12, 31)
+        and date(2026, 1, 1) <= stamped <= date(2026, 12, 31)
+    )
 
 
 def calculate_stamp_duty(
@@ -100,79 +82,66 @@ def calculate_stamp_duty(
     duty_paid_myr: Decimal = ZERO,
     territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA,
 ) -> StampDutyAssessment:
-    """Computes exact Act 378 duty, s. 47A late-stamping penalty, and s. 52 flag."""
+    """The duty on an instrument, what is still owed, and the penalty for stamping late."""
     principal = quantize_myr(max(ZERO, principal_value_myr))
     paid = quantize_myr(max(ZERO, duty_paid_myr))
-    sal_opt = (
-        quantize_myr(max(ZERO, monthly_salary_myr))
-        if monthly_salary_myr is not None
-        else None
+    wage = (
+        None
+        if monthly_salary_myr is None
+        else quantize_myr(max(ZERO, monthly_salary_myr))
     )
-
-    base_duty, is_exempt, exempt_reason, citations = _compute_base_duty(
-        instrument_type=instrument_type,
-        principal=principal,
-        monthly_salary=sal_opt,
-        as_of_date=as_of_date,
+    duty = base_duty(
+        instrument_type,
+        principal,
+        wage,
+        execution_date or as_of_date,
         is_principal_security=is_principal_security,
     )
-    if territorial_scope == TerritorialScope.LABUAN and instrument_type in {
-        "service_agreement",
-        "corporate_guarantee",
-        "general_agreement",
-    }:
-        base_duty, is_exempt = ZERO, True
-        exempt_reason = "Labuan offshore commercial instrument exempt under Act 704 & Stamp Duty (Exemption) (No. 3) Order 2000."
-        citations.append("Labuan Financial Services and Securities Act 2010 [Act 704]")
-    elif territorial_scope in {TerritorialScope.SABAH, TerritorialScope.SARAWAK}:
-        citations.append(f"Act 378 East Malaysia scope ({territorial_scope.value})")
+    citations, notes = [duty.rests_on], list[str]()
+    if as_of_date >= SELF_ASSESSMENT_FROM and not duty.exempt_because:
+        citations.append(f"{ACT} ss 35A and 36 (since 1 January 2026)")
+    if territorial_scope == TerritorialScope.LABUAN:
+        notes.append(_LABUAN_NOTE)
 
+    stamped = stamping_date or as_of_date
+    due: date | None = None
     if days_late is not None:
-        eff_days_late = max(0, days_late)
-    elif execution_date is not None and stamping_date is not None:
-        sdsas_due = execution_date + timedelta(days=30)
-        eff_days_late = max(0, (stamping_date - sdsas_due).days)
+        late = max(0, days_late)
+    elif execution_date and stamping_date:
+        due = execution_date + _STAMP_WITHIN
+        late = max(0, (stamping_date - due).days)
     else:
-        eff_days_late = 0
-
-    deficient = quantize_myr(max(ZERO, base_duty - paid))
-    penalty = ZERO
-    bracket: str = "NONE"
-
-    if not is_exempt and deficient > ZERO and eff_days_late > 0:
-        citations.append("Stamp Act 1949 [Act 378] s. 47A")
-        if eff_days_late <= 90:
-            bracket = "UP_TO_3_MONTHS"
-            pct_pen = (deficient * Decimal("0.10")).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
-            )
-            penalty = max(Decimal("50.00"), pct_pen)
+        late = 0
+    missing = quantize_myr(max(ZERO, duty.amount - paid))
+    penalty, bracket = ZERO, "NONE"
+    if missing > ZERO and late > 0:
+        citations.append(f"{ACT} s. 47A")
+        if _is_waived(execution_date, stamped):
+            notes.append(_WAIVER_NOTE)
         else:
-            bracket = "OVER_3_MONTHS"
-            pct_pen = (deficient * Decimal("0.20")).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
-            )
-            penalty = max(Decimal("100.00"), pct_pen)
-
-    total_payable = quantize_myr(deficient + penalty)
-    inadmissible_s52 = (not is_exempt) and (deficient > ZERO)
-
+            penalty, bracket = _late_penalty(missing, late, stamped=stamped, due=due)
+    if missing > ZERO:
+        citations.append(f"{ACT} s. 52")
     return StampDutyAssessment(
         instrument_type=instrument_type,
         as_of_date=as_of_date,
         execution_date=execution_date,
         stamping_date=stamping_date,
         principal_value_myr=principal,
-        monthly_salary_myr=sal_opt,
-        is_exempt=is_exempt,
-        exemption_reason=exempt_reason,
-        base_duty_myr=base_duty,
+        monthly_salary_myr=wage,
+        is_exempt=bool(duty.exempt_because),
+        exemption_reason=duty.exempt_because,
+        base_duty_myr=duty.amount,
         duty_paid_myr=paid,
-        deficient_duty_myr=deficient,
-        days_late=eff_days_late,
+        deficient_duty_myr=missing,
+        days_late=late,
         penalty_bracket=bracket,  # type: ignore[arg-type]
         late_penalty_s47a_myr=penalty,
-        total_payable_myr=total_payable,
-        inadmissible_s52=inadmissible_s52,
+        total_payable_myr=quantize_myr(missing + penalty),
+        inadmissible_s52=missing > ZERO,
+        notes=notes,
         statutory_citations=citations,
     )
+
+
+__all__ = ["calculate_stamp_duty"]

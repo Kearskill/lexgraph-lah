@@ -214,7 +214,7 @@ def test_demo_workbench_presets_and_hitl_controls():
         assert "quickSampleScenarioBar" in html
         assert "1. Clean 2026 Malaysian SaaS MSA" in html
         assert "2. Oblique Cross-Border &amp; SLA Cascade Trap" in html
-        assert "3. 2026 MyInvois &gt;RM10k &amp; SDSAS Stamp Duty Defect" in html
+        assert "3. Sale Above RM10,000 In A Consolidated e-Invoice" in html
         assert "4. Adversarial Prompt-Injected Snippet" in html
         assert "submitHitlReview(" in html
         assert "/api/v1/hitl/reviews" in html

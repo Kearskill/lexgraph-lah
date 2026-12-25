@@ -3,7 +3,8 @@
 Bank Negara Malaysia's policy documents bind financial institutions, and the incident
 limits of the Cyber Security Act 2024 bind entities that run critical information
 infrastructure. When the caller names no laws, these rules count only in a contract that
-mentions the sector.
+mentions the sector. Likewise the rules on consumer contracts count only in a contract with
+consumers.
 """
 
 from __future__ import annotations
@@ -58,7 +59,25 @@ _SECTORS: dict[str, tuple[str, str | None]] = {
         ),
         None,
     ),
+    # Terms that speak to "you" are written for consumers, unless they are a deal between
+    # businesses.
+    "ACT_599": (
+        (
+            r"\b(?:act|akta)\s+599\b|\bconsumer\s+protection\s+act\b|\bb2c\b|\bpart\s+iiia\b|\bbahagian\s+iiia\b"
+            r"|\bconsumers?\s+(?:shall|may|must|will|can|cannot|agrees?|is|has)\b|\bconsumer\s+(?:contract|agreement|terms)\b"
+            r"|\bpengguna\s+(?:boleh|hendaklah|bersetuju|berhak)\b|\bkontrak\s+pengguna\b"
+        ),
+        (
+            r"\bconsumers?\b(?!\s+(?:price|goods|products?|electronics|brands?|markets?)\b)"
+            r"|\byou(?:r|rs)?\b|\banda\b|\bpengguna\b"
+        ),
+    ),
 }
+_BUSINESS_DEAL_RE = re.compile(
+    r"\b(?:franchis\w*|re-?sellers?|distributors?|merchants?|licensees?|licensors?|sub-?contractors?|statements?\s+of\s+work"
+    r"|purchase\s+orders?|independent\s+contractors?|your\s+(?:company|business|employees|staff)|francaisi|pengedar|subkontraktor)\b",
+    re.IGNORECASE,
+)
 _SECTOR_RES = {
     code: (
         re.compile(sure, re.IGNORECASE),
@@ -72,6 +91,8 @@ def _mentions(text: str, code: str) -> bool:
     sure, weak = _SECTOR_RES[code]
     if sure.search(text):
         return True
+    if code == "ACT_599" and _BUSINESS_DEAL_RE.search(text):
+        return False
     return weak is not None and any(
         not _ORDINARY_BANKING_RE.search(
             text, max(0, m.start() - _NEARBY), m.end() + _NEARBY

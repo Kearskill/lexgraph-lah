@@ -27,7 +27,14 @@ _STAT_SPECS: tuple[tuple[str, str, str, _Dir, float, str], ...] = (
         7.0,
         "Act 777 s. 60B(5)",
     ),
-    ("ACT_378", "stamp_duty_payment_days", "days", "max_cap", 30.0, "Act 378 s. 52"),
+    (
+        "ACT_378",
+        "stamp_duty_payment_days",
+        "days",
+        "max_cap",
+        30.0,
+        "Act 378 ss 35A and 47",
+    ),
 )
 
 
@@ -42,7 +49,7 @@ def compute_clause_concession_headroom(
     preferred_hours: float | None = None,
 ) -> dict[str, Any] | None:
     """Computes compact concession headroom metadata for Word Add-in & clause badges."""
-    bounds = envelope.resolved_bounds if envelope else {}
+    bounds = envelope.bounds_in_force if envelope else {}
     nb = bounds.get("incident_notice_max_hours")
     cur = _real(metrics.get("incident_notice_max_hours"))
     fl = _real(nb.strictest_value if nb else None)
@@ -143,7 +150,7 @@ def compute_concession_margins(
         (s.doc_id, s.clause_id): s for s in (base_view.snapshots if base_view else [])
     }
     margins: list[ConcessionMargin] = []
-    bounds, reg_set = envelope.resolved_bounds, set(regimes)
+    bounds, reg_set = envelope.bounds_in_force, set(regimes)
     for s in inc_view.snapshots:
         bs = base_map.get((s.doc_id, s.clause_id))
         m, bm = s.extracted_metrics, (bs.extracted_metrics if bs else {})

@@ -54,13 +54,12 @@ def test_hybrid_retriever_oblique_en_bm_manglish_and_recall_at_3():
             {
                 "MOSTI-AIGE-2024-PRINCIPLES-V1",
                 "MOSTI-AIGE-2024-PRINCIPLES-V1-BM",
-                "ACT-873-SEC-35-V1",
             },
         ),
         (
             "Discretionary deferred fee splitting over monthly consumer instalments.",
-            date(2026, 3, 15),
-            {"ACT-873-SEC-35-V1", "ACT-873-SEC-35-V1-BM", "ACT-873-SKP-LIC-V1"},
+            date(2026, 9, 15),
+            {"ACT-873-SEC-40-V1", "ACT-873-SEC-77-V1", "SKP-CS-18-8-V1"},
         ),
         (
             "Semua rekod pelanggan disalin ke hab sokongan serantau di luar negara tanpa persetujuan bertulis.",
@@ -73,7 +72,6 @@ def test_hybrid_retriever_oblique_en_bm_manglish_and_recall_at_3():
             {
                 "MOSTI-AIGE-2024-PRINCIPLES-V1",
                 "MOSTI-AIGE-2024-PRINCIPLES-V1-BM",
-                "ACT-873-SEC-35-V1",
             },
         ),
     ]

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.ingestion.business_facts import business_facts, contract_topics
 from lexgraph_lah.ingestion.clause_facts import (
     clause_metrics,
     is_protective,
@@ -23,14 +24,11 @@ from lexgraph_lah.ingestion.clause_facts import (
 )
 from lexgraph_lah.ingestion.clause_split import split_clauses
 from lexgraph_lah.ingestion.deadlines import (
-    DAYS_RE,
-    HOURS_RE,
     extract_numeric_sla_from_text,
 )
 from lexgraph_lah.ingestion.text_canonicalizer import (
     canonicalize_legal_text,
-    is_consolidated_einvoice_prohibited,
-    parse_word_or_numeric_token,
+    is_malay,
 )
 from lexgraph_lah.middleware.pii_scrubber import ReversiblePIIVault
 from lexgraph_lah.schemas import domain as _d
@@ -45,88 +43,16 @@ override|(?P<phrase>notwithstanding\s+anything\s+to\s+the\s+contrary(?:\s+in\s+(
 subject_to|(?P<phrase>(?:subject\s+to|tertakluk\s+kepada)\s+(?:Clause|Section|SEC-|Klausa|Seksyen)\s*(?P<num>\d+(?:\.\d+)*))
 sched_hdr|\b(?P<kind>Schedule|Appendix|Annexure|Jadual|Lampiran)\s*(?P<code>[A-Z0-9]+(?:\.\d+)?)?\b
 survives|(?P<phrase>survive(?:s)?\s+(?:any\s+|the\s+)?(?:termination|expiration|expiry)|continue\s+in\s+full\s+force\s+(?:after|following)\s+termination|kekal\s+berkuat\s+kuasa\s+(?:selepas|walaupun)\s+(?:penamatan|tamat)|terus\s+berkuat\s+kuasa\s+(?:selepas|walaupun)\s+penamatan)
-pct|\b(\d+(?:\.\d+)?)\s*%
-non_inc_n|\b(?:terminat\w*|renew\w*|variat\w*|price|fee|cancel\w*|stamp)\s+(?:prior\s+)?(?:written\s+)?notice|\bnotice\s+of\s+(?:terminat\w*|renew\w*|variat\w*|cancel\w*)
-ai_ctx|\b(?:ai|aige|artificial\s+intelligence|machine\s+learning|generative\s+ai|ai\s+model|ai\s+system|automated\s+decision|kecerdasan\s+buatan|sistem\s+ai)\b
 venue_ctx|\b(?:governing\s+law|jurisdiction|arbitrat\w*|dispute(?:s)?|venue|seat|forum|courts?\s+of|laws?\s+of|construed\s+in\s+accordance|undang-undang|bidang\s+kuasa|timbang\s+tara|mahkamah)\b
 my_venue|\b(?:laws?\s+of\s+malaysia|undang-undang\s+malaysia|kuala\s+lumpur|aiac|asian\s+international\s+arbitration|courts?\s+of\s+malaysia|high\s+court\s+of\s+malaya|mahkamah\s+malaysia)\b
 for_venue|\b(siac|singapore\s+international\s+arbitration|singapore|lcia|london|icc\s+paris|international\s+chamber\s+of\s+commerce|paris|hkiac|hong\s+kong|new\s+york|delaware|england\s+and\s+wales|english\s+law|tokyo)\b
 for_neg|\b(?:not|rather\s+than|instead\s+of)\s+(?:siac|singapore|lcia|london|hong\s+kong|new\s+york)\b
-ins_fi_s|\b(?:automatic(?:ally)?\s+(?:imposes?\s+(?:an?\s+)?)?stay|foreign\s+(?:comi\s+|insolvency\s+)?stay|stay\s+(?:over|applies\s+to|binds?)\s+(?:bnm|licensed)|foreign\s+insolvency\s+moratorium|foreign\s+representative\s+control|penggantungan\s+automatik)\b
-ins_fi_n|\b(?:nothing\s+in\b|shall\s+not\s+impose|not\s+subject\s+to|excluded\s+under|carved\s+out|tiada\s+apa-apa)\b
-ins_l1|\b(?:waiv(?:e|es|ed|ing)|exclud(?:e|es|ing)|disappl(?:y|ies))\b[^.]{0,60}\b(?:local\s+(?:malaysian\s+)?creditor|local\s+asset\s+protection|creditor\s+protection|protection\s+floor|p\.u\.\s*\(a\)\s*299/2026|s(?:ection)?\.?\s*21)\b
-ins_l2|\b(?:local\s+(?:malaysian\s+)?creditors?\s+(?:hereby\s+)?waive|mengetepikan\s+[^.]{0,30}pemiutang\s+tempatan)\b
-ins_in_s|\b(?:automatic(?:ally)?\s+(?:imposes?\s+(?:an?\s+)?)?stay|foreign\s+(?:comi\s+|insolvency\s+)?stay|subject\s+to\s+(?:automatic\s+)?foreign\s+(?:insolvency\s+)?stay|moratorium|penggantungan\s+automatik)\b
-ins_in_n|\b(?:shall\s+not\s+(?:apply|impose)|excluded\s+under|carved\s+out|tidak\s+terpakai|dikecualikan)\b
-macc_w|\b(?:waiv(?:e|es|ing)|exclud(?:e|es|ing)|exempt(?:s|ed)?|disappl(?:y|ies)|no\s+liability)\b[^.]{0,80}\b(?:act\s*694|macc|sprm|s(?:ection)?\.?\s*17a|corporate\s+liability|associated\s+persons?|anti-bribery|anti-corruption|liabiliti\s+korporat)\b
-fsa_ov|\b(?:overrides?\s+act\s*758|waives?\s+banking\s+secrecy|without\s+schedule\s*11|mengetepikan\s+kerahsiaan\s+perbankan|tanpa\s+jadual\s*11)\b
-sub_free|\b(?:(?:men)?sub-?\s?(?:contract|kontrak)\w*|sub-?\s?processors?|subpemproses)\b.{0,120}\b(?:without\b.{0,40}?\b(?:notice|notif\w+|inform\w+|approval|consent|permission)|(?:at|in)\s+its\s+(?:sole|absolute)\s+discretion|tanpa\b.{0,40}?\b(?:notis|makluman|pemberitahuan|memaklumkan|kelulusan|kebenaran|persetujuan))\b|\b(?:without\b.{0,40}?\b(?:notice|notif\w+|inform\w+|approval|consent|permission)|(?:at|in)\s+its\s+(?:sole|absolute)\s+discretion)\b.{0,120}\bsub-?\s?(?:contract|processor)
-sub_barred|\b(?:(?:shall|may|must|will|can)\s+not|cannot|not\s+(?:permitted|entitled|allowed)|tidak\s+boleh|dilarang)\b
-sub_secret|\b(?:need\s+not|not\s+(?:be\s+)?(?:required|obliged)\s+to|no\s+(?:obligation|duty)\s+to|tidak\s+perlu)\b.{0,40}\b(?:notify|inform|tell|disclose|notice|memaklumkan|notis)\b.{0,90}\bsub-?\s?(?:contract|processor|kontrak|pemproses)
-sub_told|\b(?:shall|must|will|hendaklah|mesti)\b(?:(?!\b(?:not|without|tidak|tanpa)\b).){0,60}?\b(?:notify|inform|notice|memaklumkan|notis)\b.{0,140}\bsub-?\s?(?:contract|processor|kontrak|pemproses)|\bsub-?\s?(?:contract|processor|kontrak|pemproses)\w*\b.{0,140}\b(?:upon|after|by|with|on|selepas|dengan)\s+(?:\w+\s+){0,6}(?:notice|notis)\b
-fsa_dc|\b(?:may\s+disclose|share|transfer|monetize|use\s+for\s+(?:marketing|ai\s+training))\b[^.]{0,90}\b(?:affiliates?|sub-?processors?|third\s+part(?:y|ies)|vendors?|commercial|pihak\s+ketiga)\b
-cpa_v1|\b(?:unilaterally\s+(?:vary|amend|increase|modify)|change\s+(?:fees?|prices?|terms?)\s+at\s+any\s+time)\b[^.]{0,90}\b(?:without\s+(?:prior\s+)?(?:notice|consent|exit|right\s+to\s+cancel)|binding\s+immediately|no\s+right\s+to\s+terminate|tanpa\s+(?:notis|hak\s+penamatan))\b
-cpa_v2|\b(?:unilaterally\s+(?:vary|amend|increase|modify)|amend\s+fees?\s+at\s+sole\s+discretion|pindaan\s+harga\s+secara\s+sepihak)\b
-cpa_neg|\b(?:excludes?\s+all\s+liability\s+for\s+negligence|not\s+liable\s+for\s+any\s+negligence\s+or\s+breach\s+of\s+statutory|disclaims?\s+all\s+statutory\s+(?:warranties|guarantees|liability)|mengecualikan\s+(?:segala|semua)\s+liabiliti\s+(?:bagi\s+)?kecuaian)\b
-cpa_forf|\b(?:forfeit\s+(?:all|100%)\s+(?:of\s+)?(?:prepaid|deposits?|fees?)|non-?refundable\s+forfeiture\s+regardless\s+of\s+(?:seller|vendor)\s+breach|disproportionate\s+termination\s+forfeiture|melucuthak\s+kesemua\s+(?:deposit|bayaran))\b
 """
     )
 )
 _extract_rm_amounts = _rl.extract_rm_amounts
-_KW_MAP = dict(
-    _rl.parse_kw_dsl(
-        """
-has_audit|audit access,bnm audit,nacsa audit,hak audit
-stamp_ctx|stamp duty,duti setem,act 378,akta setem,sdsas,stamping,penyeteman,disetemkan
-stamp_ex|need not be stamped,shall not be stamped,unstamped,no stamp duty,waives stamp duty,tidak perlu disetemkan,tanpa duti setem
-bill_ctx|myinvois,e-invoice,e-invois,einvoice,jadual pembayaran,billing schedule,payment schedule,invoice,invois,act 53,82c
-consol|consolidated e-invoice,consolidated einvoice,consolidated invoice,consolidated billing,consolidated monthly,monthly consolidated,e-invois disatukan,bil disatukan
-cancel|cancel,cancellation,reject,rejection,batal,dibatalkan,membatalkan,pembatalan,tolak,ditolak,menolak,penolakan
-unilat|at any time,unilaterally,after 72,selepas 72,bila-bila masa
-omit_val|without uin,no uin,refuse to provide tin,no tin,omit sst,without tin,need not validate,no ubl,tiada tin,tanpa uin,tidak perlu myinvois
-omit_sb|no self-billed,waives self-billed,exempt from self-billed,need not issue self-billed,tiada bil kendiri,tanpa e-invois bil kendiri
-aige_h|no human oversight,omits human oversight,excludes human oversight,without human oversight,without human-in-the-loop,without human review,no human-in-the-loop,fully autonomous without human,tanpa pengawasan manusia
-aige_l|no ai audit trail,no audit trail,omits ai audit trail,without decision logs,no logging of ai,delete ai logs,tiada jejak audit
-ins_ctx|insolvency,insolvensi,act 877,akta 877,comi,foreign representative,wakil asing,creditor protection,p.u. (a) 299/2026,p.u. (b) 311/2026,pemiutang tempatan
-ins_fi|bnm-regulated bank subject to foreign insolvency stay,licensed bank subject to automatic foreign stay,licensed financial institution subject to foreign stay,overrides act 877 s. 3,subjects bnm financial institution to foreign stay,waives act 877 section 3 carve-out,excludes act 877 s. 3,institusi kewangan berlesen tertakluk kepada penggantungan insolvensi asing,mengetepikan pengecualian seksyen 3 akta 877
-ins_loc|waives local creditor protection,waive local creditor protection,excludes act 877 s. 21,waives malaysian creditor asset protection,waives p.u. (a) 299/2026,mengetepikan perlindungan pemiutang tempatan
-"""
-    )
-)
-_BOOL_KW_RULES = tuple(
-    (None if ctx == "-" else ctx, mk, tuple(kws.split("|")))
-    for ctx, mk, kws in _rl.parse_dsl_rows(
-        """
--|bnm_crypto_key_owned_by_vendor|vendor owns all cryptographic key|vendor retains sole ownership of encryption key|exclusive ownership of all encryption key|sole ownership of all encryption key|vendor holds exclusive ownership|no byok|provider holds sole encryption key|kunci kriptografi dimiliki vendor
--|gig_context_present|gig worker|pekerja gig|platform provider|penyedia platform|e-hailing|p-hailing|ride-hailing|freelance rider|freelance driver|gig service|act 872|akta 872|gig workers tribunal|tribunal pekerja gig|perkeso
--|gig_service_schedule_omitted|no written service schedule|no written schedule|without a written service agreement|without mandatory schedule|waives mandatory service agreement|waives service agreement schedule|excludes mandatory schedule|verbal engagement only|oral engagement only|tiada jadual perjanjian perkhidmatan|mengecualikan jadual perjanjian|perkhidmatan lisan sahaja|tanpa perjanjian perkhidmatan bertulis
--|gig_unilateral_algo_deactivation|unilateral algorithmic deactivation|algorithmic deactivation without notice|deactivate account without notice|deactivate the gig worker|deactivation at its sole discretion|terminate platform access without notice|unilateral rate reduction|unilateral rate cut|reduce commission or rate without notice|modify fee rates unilaterally|algorithmic suspension without review|menyahaktifkan akaun secara sepihak|pemotongan kadar bayaran secara sepihak|penyahaktifan algoritma tanpa notis
--|gig_tribunal_waiver|waive gig workers tribunal|waives gig workers tribunal|waiver of gig workers tribunal|excludes gig workers tribunal|ouster of gig tribunal|no recourse to the gig workers tribunal|forfeit right to refer dispute to the tribunal|mengetepikan tribunal pekerja gig|mengecualikan bidang kuasa tribunal pekerja gig
--|gig_perkeso_omitted|no perkeso deduction|excludes perkeso|exclude perkeso|shall not deduct perkeso|without perkeso deduction|no socso deduction|exempt from perkeso remittance|contractor bears all social security|tiada caruman perkeso|tiada potongan perkeso|tidak akan memotong caruman perkeso
--|gov_procurement_context_present|government procurement|public procurement|perolehan kerajaan|federal procurement|ministry tender|government tender|procurement contract|kontrak perolehan|act 882|akta 882|procurement appeal tribunal|tribunal rayuan perolehan
--|gov_procurement_unauth_subcontract|sub-contract government procurement without|subcontract procurement obligations without|sub-contract procurement obligations without|subcontract procurement without|sub-contract procurement without|sub-contracted without procuring authority|subcontracted without procuring authority|sub-contracting without procuring authority|subcontracting without procuring authority|without procuring authority approval|without approval of procuring authority|without approval of the procuring authority|sub-contract or assign this procurement contract without|assign procurement award without approval|transfer tender award to third party|rent-seeking transfer|subcontract tender deliverables at its sole discretion|without prior written approval of the procuring authority|mensubkontrak obligasi perolehan tanpa kelulusan|menyerah hak kontrak perolehan tanpa kebenaran|pemindahan mengaut sewa
--|gov_procurement_tribunal_ouster|waive procurement appeal tribunal|waives procurement appeal tribunal|excludes procurement appeal tribunal|ouster of procurement appeal tribunal|no recourse to procurement appeal tribunal|final and unappealable procurement decision|overrides act 864 s. 17|excludes data sharing act 2025|mengetepikan tribunal rayuan perolehan|mengecualikan semakan tribunal rayuan perolehan
--|abac_context_present|anti-bribery|anti bribery|anti-corruption|anti corruption|bribery|corruption|gratification|act 694|akta 694|macc|sprm|s. 17a|section 17a|t.r.u.s.t|adequate procedures|rasuah|suapan|tatacara mencukupi
-abac_context_present|macc_associated_persons_warranty|associated person|associated persons|orang yang bersekutu|orang bersekutu|directors, officers, employees, and agents
-abac_context_present|macc_trust_audit_covenant|t.r.u.s.t|adequate procedures|tatacara mencukupi|compliance certification|pensijilan pematuhan|anti-bribery audit|anti-corruption audit|audit anti-rasuah|audit pematuhan
-abac_context_present|macc_corruption_termination_trigger|immediate termination|terminate immediately|terminate forthwith|penamatan serta-merta|menamatkan serta-merta
-""",
-        3,
-    )
-)
-_COMP_RULES = tuple(
-    (mk, re.compile(pos), re.compile(neg) if neg != "-" else None)
-    for mk, pos, neg in _rl.parse_dsl_rows(
-        r"""
-competition_rpm_clause;;\b(?:minimum\s+resale\s+price|fixed\s+resale\s+price|resale\s+price\s+maintenance|shall\s+not\s+(?:resell|sell|discount)\s+below|mandatory\s+minimum\s+(?:retail|resale)\s+price|harga\s+jualan\s+semula\s+minimum|tidak\s+boleh\s+menjual\s+semula\s+di\s+bawah)\b;;\b(?:non-binding|recommended\s+only|free\s+to\s+set\s+its\s+own|tidak\s+mengikat)\b
-competition_market_sharing_or_non_poach;;\b(?:market\s+sharing|allocate\s+(?:customers?|markets?|territories)|divide\s+(?:geographic(?:al)?\s+)?(?:markets?|territories|customers?)|no-?poach(?:\s+agreement)?|agree\s+not\s+to\s+(?:solicit|poach|compete)|pembahagian\s+pasaran|agihan\s+pelanggan|larangan\s+memancing\s+(?:pekerja|pelanggan))\b;;-
-competition_bid_rigging_clause;;\b(?:bid\s*-?\s*rigging|cover\s+bidding|coordinate\s+tender\s+bids?|agree\s+(?:on\s+)?(?:tender|bid)\s+prices?\s+prior|rotation\s+of\s+winning\s+bids?|pre-?agreed\s+(?:tender\s+)?bids?|tipuan\s+bida|pakatan\s+(?:harga\s+)?tender)\b;;-
-competition_unlawful_tying_exclusivity;;\b(?:obligated\s+to\s+purchase\s+unrelated|conditioned\s+upon\s+(?:purchasing|acquiring)\s+unrelated|mandatory\s+(?:product\s+)?bundling|tied\s+(?:supplementary\s+)?(?:product|service)|exclusive\s+purchase\s+lock-?in\s+prohibiting\s+competing|pengikatan\s+produk\s+(?:tidak\s+berkaitan|paksa)|pembelian\s+terikat)\b;;-
-competition_mycc_gag_or_whistleblower_ban;;\b(?:prohibit\w*|restrict\w*|bar(?:s|red|ring)?|forbid\w*|waiv\w*|shall\s+not\s+(?:report|disclose|cooperate|supply|submit)|melarang|menghalang|tidak\s+boleh\s+(?:melaporkan|mendedahkan|memberikan\s+maklumat))\b[^.;\n]{0,95}\b(?:mycc|competition\s+commission|suruhanjaya\s+persaingan|whistleblow\w*|pemberi\s+maklumat|market\s+review|kajian\s+pasaran|s\.?\s*11a|s\.?\s*64a|act\s*712|act\s*713)\b;;\b(?:nothing\s+(?:herein\s+|hereunder\s+|in\s+(?:this|the|any)\s+\w+\s+)?(?:shall\s+)?(?:prohibit|restrict|bar|forbid|prevent|limit)\w*|(?:shall|will|does)\s+not\s+(?:prohibit|restrict|bar|forbid|prevent|limit)|protected\s+(?:whistleblow\w*|disclosure\w*)|tiada\s+apa-apa[^.;\n]{0,40}(?:melarang|menghalang|menyekat))\b
-""",
-        3,
-        sep=";;",
-    )
+_AUDIT_ACCESS_RE = re.compile(
+    r"\b(?:(?:bnm\s+|nacsa\s+)audit|audit\s+access|hak\s+audit)"
 )
 _NARROW_DEF_RULES = tuple(
     (tuple(tk.split(",")), tuple(rk.split(",")), msg, wording)
@@ -600,124 +526,21 @@ def narrowed_term(term: str, text: str) -> tuple[str, str] | None:
     )
 
 
-def _subcontracts_without_notice(low: str) -> bool:
-    """True when a party may bring in sub-contractors and the clause requires no notice."""
-    if _MOD_RES["sub_told"].search(low):
-        return False
-    return any(
-        _MOD_RES["sub_secret"].search(s)
-        or (_MOD_RES["sub_free"].search(s) and not _MOD_RES["sub_barred"].search(s))
-        for s in re.split(r"[.;\n]+", low)
-    )
-
-
 def extract_clause_metrics(
-    clause_text: str, table_rows: list[list[str]] | None = None
+    clause_text: str,
+    table_rows: list[list[str]] | None = None,
+    *,
+    topics: frozenset[str] = frozenset(),
 ) -> dict[str, float | str | bool]:
+    """What a clause says, as facts the rules can test.
+
+    `topics` is what the contract around the clause is about.
+    """
     m = clause_metrics(clause_text)
     low = canonicalize_legal_text(clause_text).lower()
-    if "regulator_audit_access" not in m and _rl.has_any(low, _KW_MAP["has_audit"]):
+    if "regulator_audit_access" not in m and _AUDIT_ACCESS_RE.search(low):
         m["regulator_audit_access"] = True
-    all_rm = _rl.extract_rm_amounts(clause_text) + [
-        v for r in (table_rows or ()) for c in r for v in _rl.extract_rm_amounts(c)
-    ]
-    if _rl.has_any(low, _KW_MAP["stamp_ctx"]):
-        m["stamp_duty_mentioned"] = True
-        if _rl.has_any(low, _KW_MAP["stamp_ex"]):
-            m["stamp_duty_excluded"] = True
-        if _has_kw(low, "exempt|exemption|pengecualian|threshold|ambang") and (
-            rmv := _rl.extract_rm_amounts(clause_text)
-        ):
-            m["stamp_duty_exempt_claimed_myr"] = min(rmv)
-        if _has_kw(
-            low,
-            "sdsas|self-assessment|taksiran sendiri|stamp|setem|disetemkan|penyeteman",
-        ):
-            for dm in DAYS_RE.finditer(low):
-                if (dv := parse_word_or_numeric_token(dm.group("num"))) is not None:
-                    m["stamp_duty_payment_days"] = dv
-        if _has_kw(
-            low, "foreign|non-citizen|bukan warganegara|foreign company|syarikat asing"
-        ) and (pcts := [float(pm.group(1)) for pm in _MOD_RES["pct"].finditer(low)]):
-            m["foreign_residential_stamp_duty_pct"] = pcts[0]
-    if all_rm:
-        m["max_rm_amount"] = max(all_rm)
-    if bool(table_rows) or _rl.has_any(low, _KW_MAP["bill_ctx"]):
-        if (
-            _rl.has_any(low, _KW_MAP["consol"])
-            or (
-                "consolidated" in low
-                and _has_kw(low, "e-invoice|einvoice|e-invois|invoice")
-            )
-        ) and not is_consolidated_einvoice_prohibited(clause_text):
-            m["myinvois_consolidated_billing"] = True
-        if all_rm:
-            m["myinvois_max_single_tx_myr"] = max(all_rm)
-        if _rl.has_any(low, _KW_MAP["cancel"]):
-            for hm in HOURS_RE.finditer(low):
-                if (hv := parse_word_or_numeric_token(hm.group("num"))) is not None:
-                    m["myinvois_cancellation_hours"] = hv
-            for dm in DAYS_RE.finditer(low):
-                if (dv := parse_word_or_numeric_token(dm.group("num"))) is not None:
-                    m["myinvois_cancellation_hours"] = max(
-                        float(m.get("myinvois_cancellation_hours", 0.0)), dv * 24.0
-                    )
-            if _rl.has_any(low, _KW_MAP["unilat"]):
-                m["myinvois_unilateral_post72h_cancel"] = True
-        for k, mk in (
-            ("omit_val", "myinvois_validation_omitted"),
-            ("omit_sb", "myinvois_self_billed_omitted"),
-        ):
-            if _rl.has_any(low, _KW_MAP[k]):
-                m[mk] = True
-        if all_rm and _has_kw(
-            low, "exempt|exemption|revenue threshold|pengecualian|turnover|perolehan"
-        ):
-            m["myinvois_claimed_exemption_myr"] = max(all_rm)
-        if _has_kw(
-            low,
-            "subsidiary|related company|holding company|anak syarikat|syarikat berkaitan|syarikat pemegang",
-        ):
-            m["myinvois_related_company_flag"] = True
-    if _MOD_RES["ai_ctx"].search(low):
-        m["aige_ai_system_present"] = True
-        for k, mk in (
-            ("aige_h", "aige_hitl_omitted"),
-            ("aige_l", "aige_audit_trail_omitted"),
-        ):
-            if _rl.has_any(low, _KW_MAP[k]):
-                m[mk] = True
-    for ck, mk, kws in _BOOL_KW_RULES:
-        if (ck is None or m.get(ck)) and _rl.has_any(low, kws):
-            m[mk] = True
-    if _subcontracts_without_notice(low):
-        m["bnm_subcontractor_unrestricted"] = True
-    if _rl.has_any(low, _KW_MAP["ins_ctx"]):
-        m["insolvency_context_present"] = True
-        if all_rm:
-            m["insolvency_local_creditor_threshold_myr"] = min(all_rm)
-    if _rl.has_any(low, _KW_MAP["ins_fi"]) or (
-        m.get("insolvency_context_present")
-        and _has_kw(
-            low, "bnm|licensed financial institution|licensed bank|insurer|takaful"
-        )
-        and _MOD_RES["ins_fi_s"].search(low)
-        and not _MOD_RES["ins_fi_n"].search(low)
-    ):
-        m["insolvency_bnm_fi_stay_violation"] = True
-    if (
-        _rl.has_any(low, _KW_MAP["ins_loc"])
-        or _MOD_RES["ins_l1"].search(low)
-        or _MOD_RES["ins_l2"].search(low)
-        or (
-            m.get("insolvency_context_present")
-            and isinstance(
-                thr := m.get("insolvency_local_creditor_threshold_myr"), float
-            )
-            and thr < 200_000.0
-        )
-    ):
-        m["insolvency_local_creditor_waiver"] = True
+    m.update(business_facts(clause_text, table_rows, topics=topics))
     if _MOD_RES["venue_ctx"].search(low):
         if _MOD_RES["my_venue"].search(low):
             m["malaysia_venue_or_law"] = True
@@ -725,65 +548,9 @@ def extract_clause_metrics(
             low
         ):
             m["foreign_venue_detected"] = fm.group(1).upper()
-    from lexgraph_lah.compliance.bo_scanner import extract_bo_metrics
     from lexgraph_lah.compliance.cybercrimes_scanner import extract_cybercrimes_metrics
 
-    m.update(extract_bo_metrics(low, table_rows=table_rows))
     m.update(extract_cybercrimes_metrics(low))
-    if (
-        (
-            m.get("insolvency_context_present")
-            or _has_kw(low, "foreign stay|moratorium|insolvency|insolvensi")
-        )
-        and _has_kw(
-            low,
-            "natural person|natural-person|individual debtor|individual guarantor|individu|orang asli",
-        )
-        and _MOD_RES["ins_in_s"].search(low)
-        and not _MOD_RES["ins_in_n"].search(low)
-    ):
-        m["insolvency_individual_stay_violation"] = True
-    if m.get("abac_context_present"):
-        if _MOD_RES["macc_w"].search(low):
-            m["macc_s17a_exclusion_or_waiver"] = True
-        if _has_kw(
-            low,
-            "sub-contractor|subcontractor|subkontraktor|flow-down|flowdown|aliran terma|agents and representatives|ejen dan subkontraktor",
-        ) and _has_kw(low, "comply|flow|bind|procure|equivalent|mematuhi|mengikat"):
-            m["macc_subcontractor_flowdown"] = True
-    for mk, pre, nre in _COMP_RULES:
-        if pre.search(low) and (nre is None or not nre.search(low)):
-            m[mk] = True
-    fsa_ctx = _has_kw(
-        low,
-        "customer account|customer document|customer financial record|banking secrecy|financial institution customer|account holder data|act 758|fsa s. 133|rekod akaun pelanggan|dokumen pelanggan bank|kerahsiaan perbankan",
-    )
-    # Schedule 11, or the grounds in it that contracts usually name.
-    permitted = _has_kw(
-        low,
-        "schedule 11|jadual 11|written bnm|written approval of bank negara|written secrecy undertaking|aku janji kerahsiaan bertulis|prior written consent of the customer|kebenaran bertulis pelanggan",
-    )
-    if _MOD_RES["fsa_ov"].search(low) or (
-        fsa_ctx and not permitted and _MOD_RES["fsa_dc"].search(low)
-    ):
-        m["fsa_unauthorized_customer_disclosure"] = True
-    cpa_ctx = _has_kw(
-        low,
-        "standard form|consumer|end-user|end user|retail subscriber|micro-sme|micro sme|pengguna|kontrak bentuk standard|act 599|part iiia|akta 599",
-    )
-    if _MOD_RES["cpa_v1"].search(low) or (
-        cpa_ctx
-        and not _has_kw(
-            low,
-            "penalty-free exit|terminate without penalty|cancel without penalty|penamatan tanpa penalti",
-        )
-        and _MOD_RES["cpa_v2"].search(low)
-    ):
-        m["cpa_unilateral_variation_no_exit"] = True
-    if cpa_ctx and _MOD_RES["cpa_neg"].search(low):
-        m["cpa_blanket_negligence_exclusion"] = True
-    if cpa_ctx and _MOD_RES["cpa_forf"].search(low):
-        m["cpa_disproportionate_forfeiture"] = True
     return m
 
 
@@ -804,6 +571,8 @@ def _make_clause_node(
     dterms: list[str],
     refs: list[str],
     trows: list[list[str]] | None = None,
+    *,
+    topics: frozenset[str],
 ) -> _d.ContractClauseNode:
     return _d.ContractClauseNode(
         clause_id=cid,
@@ -830,7 +599,7 @@ def _make_clause_node(
         ),
         defined_terms=dterms,
         referenced_clauses=refs,
-        extracted_metrics=extract_clause_metrics(txt, table_rows=trows),
+        extracted_metrics=extract_clause_metrics(txt, trows, topics=topics),
         table_rows=trows or [],
     )
 
@@ -888,9 +657,10 @@ def build_contract_ast(
     vault = ReversiblePIIVault(token_style=token_style)
     scr, _ = vault.scrub(full_t)
     clauses, thds = list[_d.ContractClauseNode](), [t.heading.strip() for t in dtbls]
+    topics = contract_topics(scr)
     for cid, seg, pno, pidx, s_off, ec in _segment_scrubbed_text(scr, pparas):
         fl = seg.split(":", 1)[0].strip() if ":" in seg else seg[:60]
-        fll, ls = fl.lower(), seg.lower()
+        fll = fl.lower()
         st: Literal[
             "DEFINITION", "OPERATIVE", "PRIORITY_OVERRIDE", "SCHEDULE", "GENERAL"
         ] = (
@@ -933,11 +703,12 @@ def build_contract_ast(
                 pidx,
                 pno,
                 f"p.{pno}, para {pidx}",
-                "en" if "section" in ls or "clause" in ls else "ms",
+                "ms" if is_malay(seg) else "en",
                 s_off,
                 ec,
                 [m.group("term").strip() for m in _MOD_RES["definition"].finditer(seg)],
                 refs,
+                topics=topics,
             )
         )
     s_by_id = {c.clause_id: c for c in clauses if c.section_type == "SCHEDULE"}
@@ -961,12 +732,13 @@ def build_contract_ast(
             len(clauses),
             tbl.page_number,
             f"p.{tbl.page_number}, table {ti}",
-            "ms" if _has_kw(stxt.lower(), "jadual|lampiran") else "en",
+            "ms" if is_malay(stxt) else "en",
             ts,
             max(ts + 1, ts + len(stxt)),
             [],
             [],
             sr,
+            topics=topics,
         )
         clauses.append(sn)
     c_by_id = {c.clause_id: c for c in clauses}

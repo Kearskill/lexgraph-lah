@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from lexgraph_lah.compliance.clause_scan import scan_clauses
+from lexgraph_lah.compliance.sectors import laws_to_check
 from lexgraph_lah.core.clock import today
 from lexgraph_lah.exposure.models import (
     ExposureCalculationRequest,
@@ -16,9 +17,8 @@ from lexgraph_lah.exposure.models import (
 from lexgraph_lah.exposure.solver import solve_quantitative_exposure
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.ingestion.text_canonicalizer import in_language_of
-from lexgraph_lah.lsp.clauses import check_clauses, relevant_regimes
+from lexgraph_lah.lsp.outline import extract_symbols
 from lexgraph_lah.lsp.protocol import char_span_to_lsp_range
-from lexgraph_lah.lsp.rules import LSP_RULES, extract_symbols
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 from lexgraph_lah.schemas.domain import RiskSeverity, TerritorialScope
 
@@ -54,27 +54,6 @@ def _spans(node_ids: list[str]) -> list[str]:
     ]
 
 
-def _phrases(text: str, regimes: list[str] | None, as_of: date) -> Iterator[Any]:
-    """Finds the phrases in `LSP_RULES` whose law applies on `as_of`."""
-    store = get_default_temporal_store()
-    for rule in LSP_RULES:
-        if regimes and rule["regime"] not in regimes:
-            continue
-        in_force = store.in_force(rule["statute_ids"], as_of)
-        if not in_force and rule["severity"] < _HINT:
-            continue
-        for m in rule["pattern"].finditer(text):
-            stop = text.find("\n", m.end())
-            line = text[
-                text.rfind("\n", 0, m.start()) + 1 : stop if stop >= 0 else None
-            ]
-            if (rule["needs"] and not rule["needs"].search(line)) or (
-                rule["unless"] and rule["unless"].search(line)
-            ):
-                continue
-            yield rule, in_force or rule["statute_ids"], m
-
-
 def analyze_document(
     uri: str,
     text: str,
@@ -86,18 +65,16 @@ def analyze_document(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], QuantitativeExposureReport]:
     """Finds the problems in a contract text, its outline and its exposure in MYR.
 
-    Without `regimes`, a contract is checked against the PDPA and the rules of the
-    sectors that it mentions.
+    Without `regimes`, a contract is checked against all laws that fit what it says.
     """
     eff_date = as_of_date or today()
-    applicable = regimes or relevant_regimes(text)
     exposure = solve_quantitative_exposure(
         ExposureCalculationRequest(
             document_id=uri,
             raw_text=text,
             as_of_date=eff_date,
             territorial_scope=territorial_scope,
-            regimes=applicable,
+            regimes=laws_to_check(text, regimes),
             total_contract_value_myr=tcv_myr,
         )
     )
@@ -141,29 +118,19 @@ def analyze_document(
             }
         )
 
-    for code, start, end, issue, edits in check_clauses(
-        text, regimes=applicable, as_of=eff_date, scope=territorial_scope
+    for found in scan_clauses(
+        text, regimes=regimes, as_of=eff_date, scope=territorial_scope
     ):
+        law = get_default_temporal_store().nodes[found.node_ids[0]].regime_code
         _add(
-            (start, end),
-            code=code,
-            severity=_SEVERITY.get(issue.severity, _HINT),
-            message=issue.texts[0],
-            regime=get_default_temporal_store().nodes[issue.node_ids[0]].regime_code,
-            node_ids=issue.node_ids,
-            wording=" | BM: ".join(issue.redlines),
-            edits=edits,
-        )
-    for rule, node_ids, m in _phrases(text, regimes, eff_date):
-        _add(
-            m.span(),
-            code=rule["code"],
-            severity=rule["severity"],
-            message=rule["message"],
-            regime=rule["regime"],
-            node_ids=node_ids,
-            wording=rule["replacement"],
-            edits=[(*m.span(), in_language_of(m[0], rule["replacement"]))],
+            (found.start, found.end),
+            code=f"LEX-{found.code}",
+            severity=_SEVERITY.get(found.severity, _HINT),
+            message=found.message,
+            regime=law,
+            node_ids=found.node_ids,
+            wording=found.wording,
+            edits=found.edits,
         )
 
     # Having no cap at all is not a cap that fails to hold.

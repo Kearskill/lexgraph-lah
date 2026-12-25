@@ -226,18 +226,23 @@ def test_2025_2026_statutes_act864_act866_act873_act562_act563_and_delta_audit()
         is True
     )
 
-    # Act 873 phased: 2026-04-01 (Rule-of-78 forbidden) vs 2026-06-15 (+ SKP licensing)
-    env_873_early = resolver.resolve(regimes=["ACT_873"], as_of_date=date(2026, 4, 1))
-    assert "rule_of_78_interest_prohibition" in env_873_early.resolved_bounds
-    assert "skp_non_bank_credit_license_required" not in env_873_early.resolved_bounds
-
-    env_873_mid = resolver.resolve(regimes=["ACT_873"], as_of_date=date(2026, 6, 15))
-    assert (
-        env_873_mid.resolved_bounds[
-            "skp_non_bank_credit_license_required"
-        ].strictest_value
-        is True
+    # Consumer credit started in steps: licences on 1 June 2026, the ban on the Rule of 78
+    # for buy now pay later on 5 June 2026 and for bank financing on 1 January 2027.
+    bounds = {
+        day: resolver.resolve(regimes=["ACT_873"], as_of_date=day).bounds_in_force
+        for day in (date(2026, 4, 1), date(2026, 6, 4), date(2026, 6, 5))
+    }
+    assert bounds[date(2026, 4, 1)] == {}
+    assert "skp_non_bank_credit_license_required" in bounds[date(2026, 6, 4)]
+    assert "rule_of_78_interest_prohibition" not in bounds[date(2026, 6, 4)]
+    assert "rule_of_78_interest_prohibition" in bounds[date(2026, 6, 5)]
+    banks = "bank_personal_financing_rule_of_78_prohibited"
+    before, after = (
+        resolver.resolve(regimes=["ACT_873"], as_of_date=day)
+        for day in (date(2026, 12, 31), date(2027, 1, 1))
     )
+    assert before.resolved_bounds[banks].modality == "PRE_COMMENCEMENT_ADVISORY"
+    assert banks not in before.bounds_in_force and banks in after.bounds_in_force
 
     # Act 562 & Act 563 cross-references
     assert any(
@@ -265,9 +270,7 @@ def test_2025_2026_statutes_act864_act866_act873_act562_act563_and_delta_audit()
         store=store,
     )
     assert delta_mssp.became_non_compliant is True
-    assert any(
-        f.rule_id == "DELTA-ACT_854-PUA221-MSSP" for f in delta_mssp.delta_findings
-    )
+    assert [f.rule_id for f in delta_mssp.delta_findings] == ["DELTA-ACT854-LICENCE"]
 
     delta_864 = evaluate_contract_delta_impact(
         ContractDeltaAuditRequest(
@@ -280,9 +283,7 @@ def test_2025_2026_statutes_act864_act866_act873_act562_act563_and_delta_audit()
         store=store,
     )
     assert delta_864.became_non_compliant is True
-    assert any(
-        f.rule_id == "DELTA-ACT_864-SEC17-VENDOR" for f in delta_864.delta_findings
-    )
+    assert [f.rule_id for f in delta_864.delta_findings] == ["DELTA-ACT864-CONTRACTOR"]
 
     delta_873 = evaluate_contract_delta_impact(
         ContractDeltaAuditRequest(
@@ -295,11 +296,11 @@ def test_2025_2026_statutes_act864_act866_act873_act562_act563_and_delta_audit()
         store=store,
     )
     assert delta_873.became_non_compliant is True
-    assert delta_873.to_overall_risk == RiskSeverity.CRITICAL
-    assert {
-        "DELTA-ACT_873-RULE78",
-        "DELTA-ACT_873-SKP-LIC",
-    } <= {f.rule_id for f in delta_873.delta_findings}
+    assert delta_873.to_overall_risk == RiskSeverity.HIGH
+    assert {f.rule_id for f in delta_873.delta_findings} == {
+        "DELTA-ACT873-BNPL-RULE-78",
+        "DELTA-ACT873-LICENCE",
+    }
 
     delta_pdpa_p3 = evaluate_contract_delta_impact(
         ContractDeltaAuditRequest(
@@ -315,10 +316,10 @@ def test_2025_2026_statutes_act864_act866_act873_act562_act563_and_delta_audit()
         ),
         store=store,
     )
-    assert {
-        "DELTA-ACT709-P3-SUBJECT-7D",
-        "DELTA-ACT709-P3-REGISTER-2Y",
-    } <= {f.rule_id for f in delta_pdpa_p3.delta_findings}
+    assert {f.rule_id for f in delta_pdpa_p3.delta_findings} == {
+        "ACT709-SEC12B-BREACH",
+        "DELTA-ACT709-BREACH-REGISTER",
+    }
 
 
 @pytest.mark.asyncio
@@ -329,7 +330,7 @@ async def test_phase1_verification_sanity():
     out = await graph.ainvoke(
         {
             "document_id": "P1-BNPL-01",
-            "raw_text": "SEC-35.1 BNPL: Non-bank BNPL lender applies Rule-of-78 flat-rate interest.",
+            "raw_text": "SEC-5.1 BNPL: Non-bank BNPL lender applies Rule-of-78 flat-rate interest.",
             "reference_date": "2026-07-01",
             "regimes": ["ACT_873"],
             "extracted_clauses": [],
@@ -341,4 +342,4 @@ async def test_phase1_verification_sanity():
         }
     )
     assert out["is_grounded"] is True
-    assert out["extracted_clauses"][0].violated_statute_ids == ["ACT-873-SEC-35-V1"]
+    assert out["extracted_clauses"][0].violated_statute_ids == ["SKP-CS-18-8-V1"]

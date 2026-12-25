@@ -44,7 +44,7 @@ from lexgraph_lah.graph.temporal_store import (
 from lexgraph_lah.ingestion.contract_ast import build_contract_ast
 from lexgraph_lah.middleware.pii_scrubber import EncryptedPIISessionStore
 from lexgraph_lah.negotiation.counter_docx_compiler import compile_counter_redline_docx
-from lexgraph_lah.schemas.domain import ContractEdgeType, RiskSeverity, TemporalEdgeType
+from lexgraph_lah.schemas.domain import ContractEdgeType, TemporalEdgeType
 from lexgraph_lah.security.attestation_ledger import AttestationLedger
 from lexgraph_lah.security.doc_firewall import (
     sanitize_docx_bytes,
@@ -492,7 +492,9 @@ def _run_single_holdout_trial(
     if r2_ok:
         rt_verified += 1
 
-    # T1: 2026-11-30 vs 2026-12-01 Act A1800/A1801 cutover + gag strictness
+    # T1: the Competition Act before and after Act A1800 started on 2026-12-01.
+    # A bar on going to MyCC was already an offence (s. 34), so both dates report it,
+    # each with the version of the section in force on that day.
     res = DeonticEnvelopeResolver(store)
     t1_ast, _ = build_contract_ast(
         document_id="T1-A1800",
@@ -511,22 +513,20 @@ def _run_single_holdout_trial(
         envelope=env_pre,
         as_of_date=date(2026, 11, 30),
         store=store,
-        active_statute_ids=set(env_pre.active_node_ids),
     )
     eff_f = evaluate_fiscal_aige_clauses(
         ast_graph=t1_ast,
         envelope=env_eff,
         as_of_date=date(2026, 12, 1),
         store=store,
-        active_statute_ids=set(env_eff.active_node_ids),
     )
     sym_latencies.append((time.perf_counter() - t0) * 1000.0)
     t1_ok = (
         "ACT-712-SEC-4-1-V1" in env_pre.active_node_ids
         and "ACT-712-SEC-4-1-V1" not in env_eff.active_node_ids
-        and "ACT-712-SEC-64A-V1" in env_pre.pending_commencement_node_ids
-        and "ACT-712-SEC-64A-V1" in env_eff.active_node_ids
-        and "ACT-713-SEC-16-V2" in env_eff.active_node_ids
+        and "ACT-712-SEC-34-V1" in env_pre.active_node_ids
+        and "ACT-712-SEC-11A-V1" in env_pre.pending_commencement_node_ids
+        and "ACT-712-SEC-11A-V1" in env_eff.active_node_ids
         and any(
             e.source_id == "ACT-712-SEC-4-1-V1"
             and e.target_id == "ACT-712-SEC-4-1-V2"
@@ -539,11 +539,15 @@ def _run_single_holdout_trial(
         and set(env_eff.active_node_ids).isdisjoint(
             set(env_eff.pending_commencement_node_ids)
         )
-        and not any("Whistleblower" in f.category for f in pre_f)
-        and any(
-            "Whistleblower" in f.category and f.severity == RiskSeverity.CRITICAL
-            for f in eff_f
-        )
+        and [(f.category, f.violated_statute_ids) for f in pre_f]
+        == [("Complaints To MyCC Restricted", ["ACT-712-SEC-34-V1"])]
+        and [(f.category, f.violated_statute_ids) for f in eff_f]
+        == [
+            (
+                "Complaints To MyCC Restricted",
+                ["ACT-712-SEC-34-V2", "ACT-712-SEC-11A-V1"],
+            )
+        ]
     )
     total_temporal_checks += 1
     if not t1_ok:
@@ -555,11 +559,11 @@ def _run_single_holdout_trial(
         "Clause 2 Billing: Supplier issues consolidated monthly e-invoice covering single transaction RM 14,500 under LHDN MyInvois.\n"
         "Clause 3 Insolvency: Any foreign cross-border insolvency proceeding automatically imposes stay over licensed bank financial institution under Act 877.\n"
         "Clause 4 NDA: Party shall not report or disclose whistleblower complaints to MyCC under Act 712 or Act 713.\n"
-        "Clause 5 Procurement: Contractor may subcontract tender deliverables without approval of the procuring authority under Act 882.\n"
+        "Clause 5 Procurement: Contractor may transfer this government contract without approval of the procuring authority under Act 882.\n"
     )
     t2_clean = (
         "Clause 1 Stamp Duty: Buyer bears stamp duty under Stamp Act 1949 within 14 days.\n"
-        "Clause 2 Whistleblower: Nothing prohibits protected disclosures to MyCC under Act 712 s. 64A.\n"
+        "Clause 2 Whistleblower: Nothing in this Agreement stops anyone from giving information to MyCC.\n"
     )
     t2_regs = ["ACT_53", "ACT_378", "ACT_877", "ACT_712", "ACT_882"]
     t0 = time.perf_counter()
@@ -581,14 +585,12 @@ def _run_single_holdout_trial(
     )
     sym_latencies.append((time.perf_counter() - t0) * 1000.0)
     token_sum += t2_hs.token_count + t2_hs_clean.token_count
-    t2_dates = {bp.effective_date for bp in t2_hs.breakpoints}
+    # New problems arise when the RM10,000 e-invoice limit and Act 877 start. The bar on
+    # going to MyCC is a problem from the first day, and Act 882 has no start date yet.
     t2_ok = (
-        {
-            date(2026, 1, 1),
-            date(2026, 8, 28),
-            date(2026, 12, 1),
-            date(2027, 1, 1),
-        }.issubset(t2_dates)
+        [(bp.effective_date, bp.regime) for bp in t2_hs.breakpoints]
+        == [(date(2026, 1, 1), "ACT_53"), (date(2026, 8, 28), "ACT_877")]
+        and date(2026, 12, 1) in t2_hs.evaluated_cutover_dates
         and len(t2_hs.evaluated_cutover_dates) <= 15
         and t2_hs_clean.is_horizon_clean
     )

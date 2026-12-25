@@ -37,9 +37,9 @@ def _search(question: str, on: date) -> list[str]:
             },
         ),
         (
-            "Section 16 Act 713",
+            "Section 34 Act 712",
             date(2026, 12, 15),
-            {"ACT-713-SEC-16-V2", "ACT-713-SEC-16-V2-BM"},
+            {"ACT-712-SEC-34-V2", "ACT-712-SEC-34-V2-BM"},
         ),
         (
             "Section 420 of the Penal Code",

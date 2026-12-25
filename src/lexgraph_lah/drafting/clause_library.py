@@ -99,7 +99,7 @@ _CLAUSES = (
         "Act 777 Division 8A (ss 60A to 60E); SSM Guidelines for the Reporting Framework for Beneficial Ownership",
         "The duties bind every company. No section requires a contract clause; this one makes the other party keep you informed.",
         "The Company has identified its beneficial owners and shall keep its register of beneficial owners up to date. It shall record information it receives about them within 14 days, lodge each change with the Registrar within 14 days of recording it, and inform the other party of the change.",
-        "Syarikat telah mengenal pasti pemilik benefisialnya dan hendaklah memastikan daftar pemilik benefisialnya sentiasa dikemas kini. Syarikat hendaklah merekodkan maklumat yang diterima tentang mereka dalam tempoh 14 hari, menyerah simpan setiap perubahan kepada Pendaftar dalam tempoh 14 hari selepas merekodkannya, dan memaklumkan perubahan itu kepada pihak yang satu lagi.",
+        "Syarikat telah mengenal pasti pemunya benefisialnya dan hendaklah memastikan daftar pemunya benefisialnya sentiasa dikemas kini. Syarikat hendaklah merekodkan maklumat yang diterima tentang mereka dalam tempoh 14 hari, menyerah simpan setiap perubahan kepada Pendaftar dalam tempoh 14 hari selepas merekodkannya, dan memaklumkan perubahan itu kepada pihak yang satu lagi.",
     ),
     LibraryClause(
         "SH-ACT877-NOTICE",

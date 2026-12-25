@@ -18,7 +18,6 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from lexgraph_lah.compliance.bo_scanner import evaluate_bo_clauses
 from lexgraph_lah.compliance.cybercrimes_scanner import evaluate_cybercrimes_clauses
 from lexgraph_lah.compliance.deal_room_verifier import (
     get_fintech_5doc_deal_room_packet,
@@ -295,12 +294,6 @@ def build_benchmarks() -> list[tuple[str, Callable[[], Any], int, int]]:
         )
         evaluate_fiscal_aige_clauses(
             ast_graph=ast_g, envelope=env, as_of_date=date(2026, 9, 15), store=store
-        )
-        evaluate_bo_clauses(
-            ast_graph=ast_g,
-            as_of_date=date(2026, 9, 15),
-            regimes=audit_reg_set,
-            store=store,
         )
         evaluate_cybercrimes_clauses(
             ast_graph=ast_g,

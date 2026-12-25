@@ -514,30 +514,21 @@ def test_hist34_role_metadata_precedence_and_zip_hygiene(
         extract_deal_room_docs_from_zip(too_few.getvalue())
 
 
-# --- HIST-35: Playbook canonical vs legacy metric alias parity ---
+# --- HIST-35: The playbook sorts clauses by the facts the readers report ---
 
 
-@given(use_legacy=st.booleans())
-def test_hist35_playbook_canonical_and_legacy_metric_alias_parity(
-    default_store: TemporalGraphStore, use_legacy: bool
+def test_hist35_playbook_sorts_clauses_by_the_facts_of_the_readers(
+    default_store: TemporalGraphStore,
 ) -> None:
-    hints_myinvois = (
-        {"myinvois_consolidated_claim": True}
-        if use_legacy
-        else {"myinvois_consolidated_billing": True}
-    )
+    for fact in ("e_invoice_present", "myinvois_consolidated_billing"):
+        assert (
+            infer_clause_archetype("Invoice terms", metric_hints={fact: True})
+            == "fiscal_myinvois_and_stamp_duty"
+        )
     assert (
-        infer_clause_archetype("Invoice terms", metric_hints=hints_myinvois)
-        == "fiscal_myinvois_and_stamp_duty"
-    )
-
-    hints_audit = (
-        {"bnm_audit_right_excluded": True}
-        if use_legacy
-        else {"regulator_audit_access": False}
-    )
-    assert (
-        infer_clause_archetype("Audit terms", metric_hints=hints_audit)
+        infer_clause_archetype(
+            "Audit terms", metric_hints={"regulator_audit_access": False}
+        )
         == "bnm_rmit_incident_and_outsourcing"
     )
     assert (

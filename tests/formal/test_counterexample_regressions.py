@@ -36,6 +36,7 @@ from lexgraph_lah.exposure.solver import solve_quantitative_exposure
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
 from lexgraph_lah.graph.reranker import _char_trigram_cosine
 from lexgraph_lah.graph.temporal_store import TemporalGraphStore
+from lexgraph_lah.ingestion.business_facts import business_facts
 from lexgraph_lah.ingestion.contract_ast import build_contract_ast
 from lexgraph_lah.lsp.protocol import (
     apply_incremental_change,
@@ -43,7 +44,6 @@ from lexgraph_lah.lsp.protocol import (
     read_lsp_message,
     utf8_col_to_utf16,
 )
-from lexgraph_lah.lsp.rules import LSP_RULES
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
     ReversiblePIIVault,
@@ -588,12 +588,8 @@ def test_cx12_cx15_lsp_cr_ff_surrogate_short_read_and_act53_100k() -> None:
     )
     assert msg == {"jsonrpc": "2.0", "method": "ping"}
 
-    act53_pat = next(
-        r["pattern"]
-        for r in LSP_RULES
-        if r.get("code", r.get("rule_id")) == "LEX-ACT53-10K"
-    )
-    assert act53_pat.search("Consolidated e-invoice RM 150,000.00 monthly.") is not None
+    sale = business_facts("Consolidated e-invoice RM 150,000.00 monthly.")
+    assert sale["myinvois_max_single_tx_myr"] == 150_000.0
 
 
 def test_cx13_deontic_dedup_cache_poison_hash_and_same_day_repeal() -> None:
@@ -885,8 +881,9 @@ def test_cx20_cx21_exposure_hash_unicode_pii_labuan_and_uncapped() -> None:
     assert "ZERO_WIDTH_STEGANOGRAPHY" in rep.unicode_security_flags
     assert rep.contractual_cap_myr == Decimal("50000.00")
     assert "900101-14-5678" not in rep.parsed_cap.source_quote
-    assert rep.stamp_duty_assessment.is_exempt is True
-    assert any("Act 704" in c for c in rep.stamp_duty_assessment.statutory_citations)
+    # Labuan alone exempts nothing; the exemption depends on the entity and the business.
+    assert rep.stamp_duty_assessment.is_exempt is False
+    assert any("Labuan" in n for n in rep.stamp_duty_assessment.notes)
 
     # Uncapped liability must flag is_uncapped_liability and emit witness
     unc = solve_quantitative_exposure(

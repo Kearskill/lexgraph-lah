@@ -86,7 +86,7 @@ def test_unknown_facts_stay_marked_blanks() -> None:
 
 
 def test_a_register_entry_kept_from_a_leap_day_ends_on_a_real_date() -> None:
-    entry = _pack(discovery_timestamp="2028-02-26T10:00:00+08:00")[
+    entry = _pack(discovery_timestamp="2028-02-29T10:00:00+08:00")[
         "PDPD-2Y-BREACH-REGISTER"
     ]
     assert entry.structured_fields["retention_until"] == "2030-03-01"

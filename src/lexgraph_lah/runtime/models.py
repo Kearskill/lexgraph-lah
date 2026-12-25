@@ -19,6 +19,7 @@ ObligationKind = Literal[
     "NCII_BIENNIAL_AUDIT",
     "MYINVOIS_72H_CANCEL_WINDOW",
     "PDPA_2Y_BREACH_REGISTER",
+    # Only in older ledgers: no law sets these two.
     "MACC_ANNUAL_TRUST_AUDIT",
     "HORIZON_CUTOVER_REVIEW",
 ]
@@ -37,7 +38,8 @@ ObligationState = Literal[
 ObligationEventType = Literal[
     "CONTRACT_SIGNED",
     "INCIDENT_DECLARED",
-    "INVOICE_REJECTED",
+    "INVOICE_VALIDATED",
+    "INVOICE_REJECTED",  # an older name for the same event
     "EVIDENCE_ATTESTED",
     "CLOCK_TICK",
     "GAZETTE_APPLIED",
@@ -64,7 +66,9 @@ class ExecutableObligation(BaseModel):
     regime_code: str
     title_en: str
     title_bm: str
-    trigger_event: Literal["CONTRACT_SIGNED", "INCIDENT_DECLARED", "INVOICE_REJECTED"]
+    trigger_event: Literal[
+        "CONTRACT_SIGNED", "INCIDENT_DECLARED", "INVOICE_VALIDATED", "INVOICE_REJECTED"
+    ]
     duration_amount: int
     duration_unit: Literal["hours", "days", "years"]
     state: ObligationState = "DORMANT"

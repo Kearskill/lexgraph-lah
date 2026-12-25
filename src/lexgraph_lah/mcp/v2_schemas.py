@@ -9,7 +9,7 @@ V2_MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "name": "calculate_quantitative_exposure",
         "description": (
             "Zero-token Decimal solver extracting bilingual liability caps, FX conversions, "
-            "point-in-time statutory fine ceilings, Act 378 SDSAS/s.47A stamp duty, Act 136 "
+            "point-in-time statutory fine ceilings, Act 378 stamp duty and late penalties, Act 136 "
             "s.75 LAD risks, and minimal CapIllusionWitness proofs ($0.00 USD)."
         ),
         "inputSchema": {

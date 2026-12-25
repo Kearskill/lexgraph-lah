@@ -13,12 +13,16 @@ SELF_BILLED_CODES = frozenset({"11", "12", "13", "14"})
 
 
 def dec(val: Any, default: str = "0.00") -> Decimal:
-    if val is None or val == "" or isinstance(val, bool):
+    """Reads an amount such as 15000 or "15,000.00". A missing one becomes `default`."""
+    if val is None or val == "":
         return Decimal(default)
     try:
-        return Decimal(str(val).strip())
-    except (InvalidOperation, ValueError):
-        return Decimal(default)
+        amount = Decimal(str(val).strip().replace(",", ""))
+    except InvalidOperation:
+        amount = Decimal("NaN")
+    if not amount.is_finite():
+        raise ValueError(f"The e-invoice gives {val!r} where an amount belongs.")
+    return amount
 
 
 def parse_dt(raw: Any) -> datetime | None:

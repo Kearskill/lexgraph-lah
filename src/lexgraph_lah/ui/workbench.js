@@ -92,13 +92,13 @@ const QUICK_SAMPLE_PRESETS = {
     raw_text: 'SEC-6.1 Follow-the-sun global telemetry replication to regional support hubs outside Malaysia may proceed without explicit contractual adequacy safeguards. SEC-6.2 Automated customer risk scoring without manual review decides credit terms. SEC-6.3 Sub-processor shall notify Client of any security incident within 48 hours, and Data Processor bears zero statutory liability.'
   },
   fiscal_myinvois_sdsas: {
-    title: '3. 2026 MyInvois >RM10k & SDSAS Stamp Duty Defect',
-    description: '2026 Malaysian commercial agreement bundling single RM15,000 invoices into monthly consolidated MyInvois slips (Act 53 s. 82C), applying legacy RM300 employment stamp threshold, and leaving instruments unstamped past 30-day SDSAS window (Act 378).',
+    title: '3. Sale Above RM10,000 In A Consolidated e-Invoice, Late Stamping',
+    description: 'An agreement that puts sales of RM15,000 into a monthly consolidated e-invoice, uses the old RM300 stamp duty exemption for employment contracts, and leaves contracts unstamped for more than 30 days.',
     document_id: 'DEMO-FISCAL-2026-DEFECT',
     reference_date: '2026-03-15',
     act_filter: '',
     regimes: ['ACT_378', 'ACT_53'],
-    raw_text: 'SEC-9.1 LHDN MyInvois Consolidated Billing: Supplier shall issue a monthly consolidated e-invoice for single B2B transactions of RM15,000. SEC-9.2 Stamp Act 1949 SDSAS: Employment contracts exceeding RM300 monthly salary remain unstamped beyond 30 days.'
+    raw_text: 'SEC-9.1 LHDN MyInvois Consolidated Billing: Supplier shall issue a monthly consolidated e-invoice for single B2B transactions of RM15,000. SEC-9.2 Stamp Duty: Employment contracts with a monthly salary of up to RM300 are exempt from stamp duty. The parties shall have this Agreement stamped within 60 days of signing.'
   },
   adversarial_ipi: {
     title: '4. Adversarial Prompt-Injected Snippet',
@@ -3040,6 +3040,15 @@ async function inspectProvisionLineage(provisionId) {
   } catch (_) {}
 }
 
+// A law that is published but has no start date yet carries the last possible day.
+function hasStartDay(day) {
+  return Boolean(day) && !day.startsWith('9999');
+}
+
+function startDay(day) {
+  return hasStartDay(day) ? day : 'no start date yet';
+}
+
 function renderAmendmentTimeline(entries, asOfDate) {
   const el = document.getElementById('amendmentTimelineView');
   if (!entries || entries.length === 0) {
@@ -3051,7 +3060,7 @@ function renderAmendmentTimeline(entries, asOfDate) {
     const statusBadge = entry.is_active_at_query_date
       ? '<span class="status-badge status-compliant">ACTIVE ON DATE</span>'
       : (isFuture
-        ? `<span class="status-badge status-neutral">EFFECTIVE ${escapeHtml(entry.effective_from)}</span>`
+        ? `<span class="status-badge status-neutral">${escapeHtml(hasStartDay(entry.effective_from) ? `EFFECTIVE ${entry.effective_from}` : 'NO START DATE YET')}</span>`
         : `<span class="status-badge status-warning">${escapeHtml(entry.status)} (SUPERSEDED)</span>`);
     const arrow = idx < entries.length - 1
       ? '<div class="mono caption-text" style="text-align:center;">&darr; SUPERSEDED_BY / AMENDS &darr;</div>'
@@ -3068,7 +3077,7 @@ function renderAmendmentTimeline(entries, asOfDate) {
           </div>
         </div>
         <div class="mono caption-text">
-          Effective: ${escapeHtml(entry.effective_from)} &rarr; ${escapeHtml(entry.effective_to || 'PRESENT')}
+          Effective: ${escapeHtml(startDay(entry.effective_from))}${hasStartDay(entry.effective_from) ? ` &rarr; ${escapeHtml(entry.effective_to || 'PRESENT')}` : ''}
           ${entry.amendment_act_ref ? ` &middot; Ref: ${escapeHtml(entry.amendment_act_ref)}` : ''}
         </div>
         <div class="legal-prose" style="font-size:var(--text-sm);">${escapeHtml(entry.text)}</div>
@@ -3166,7 +3175,7 @@ function renderPointInTimeResearch(data) {
         </div>
         <div style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">${escapeHtml(a.title)}</div>
         <div class="kv-row mono caption-text">
-          <span>${escapeHtml(a.canonical_citation)} &middot; ${escapeHtml(a.effective_from)}</span>
+          <span>${escapeHtml(a.canonical_citation)} &middot; ${escapeHtml(startDay(a.effective_from))}</span>
           ${firstSpan ? `<button type="button" onclick="highlightSourceSpan('${escapeHtml(firstSpan)}')" class="btn btn-ghost btn-sm">Inspect</button>` : ''}
         </div>
       </div>

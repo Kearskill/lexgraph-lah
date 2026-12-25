@@ -129,6 +129,8 @@ def test_a_refusal_names_the_limit_and_the_law():
         ("A party in breach of contract shall pay damages.", "general_commercial_clause"),
         (LATE_NOTICE, "pdpa_breach_notification"),
         (SALE, "personal_data_disclosure"),
+        ("Vendor shall report any leak of personal data, such as names and TINs, within 7 days.", "pdpa_breach_notification"),
+        ("The Buyer shall not be required to provide its TIN for e-invoicing.", "fiscal_myinvois_and_stamp_duty"),
         ("Vendor shall report cyber incidents to NACSA within 6 hours.", "ncii_cyber_incident_notice"),
         ("Vendor shall report cyber incidents under BNM RMiT within 1 hour.", "bnm_rmit_incident_and_outsourcing"),
     ],
@@ -188,3 +190,27 @@ def test_a_position_saved_for_an_unsorted_clause_is_used_only_for_that_clause(
     assert not playbook.match_clause(
         tenant_id="acme", clause_text="Each party bears its own costs."
     )
+
+
+def test_a_position_settles_the_problem_it_was_saved_for(
+    playbook: PrecedentPlaybookStore,
+):
+    """A stamping clause is not replaced by the house wording for wage exemptions."""
+    unstamped = "Clause 7: This Agreement need not be stamped."
+    late = "Clause 8: The Tenant shall pay the stamp duty within 60 days of signing."
+    house = "The Tenant shall pay the stamp duty and have this Agreement stamped within 14 days of signing."
+    rule = playbook.promote_rule(
+        tenant_id="acme",
+        request=PlaybookPromoteRequest(
+            original_clause_text=late,
+            tier_1_preferred=house,
+            regimes=["ACT_378"],
+            as_of_date=AS_OF,
+        ),
+        actor_role="admin",
+    )
+    assert rule.settles == ["ACT378-LATE"]
+    (finding,) = _check(late.replace("60", "90"), "ACT_378")
+    assert finding.recommended_redline == house
+    (finding,) = _check(unstamped, "ACT_378")
+    assert finding.playbook_rule_id is None

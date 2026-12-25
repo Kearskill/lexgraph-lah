@@ -141,7 +141,7 @@ def get_v20_expansion_scenarios() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             case_id="BENCH-122-ACT378-FOREIGN-RESIDENTIAL-8PCT",
-            title="Act 378 Foreign Residential Transfer 8% Duty Post-2026 vs Pre-2026 MOT",
+            title="Act 378 Home Bought By A Foreigner: 8% Since 2026, 4% In 2024 And 2025",
             reference_date=d_sep,
             regimes=["ACT_378"],
             check_kind="v2_stamp_duty",
@@ -291,7 +291,7 @@ def get_v20_expansion_scenarios() -> list[BenchmarkCase]:
             reference_date=d_sep,
             regimes=["ACT_53"],
             check_kind="v2_lsp_server",
-            contract_text="Clause 3: Supplier shall issue consolidated invoice RM 100000.",
+            contract_text="Clause 3: Supplier shall issue a consolidated e-invoice for the sale of RM 100000.",
             expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids=set(),
             metadata={"subkind": "lsp_quickfix_100k"},

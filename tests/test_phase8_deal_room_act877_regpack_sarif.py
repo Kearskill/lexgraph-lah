@@ -29,7 +29,6 @@ from lexgraph_lah.main import main as root_main
 from lexgraph_lah.middleware.pii_scrubber import default_pii_session_store
 from lexgraph_lah.schemas.domain import (
     RiskSeverity,
-    StatutoryStatus,
     TerritorialScope,
 )
 from lexgraph_lah.security.attestation_ledger import (
@@ -304,7 +303,7 @@ def test_act877_cross_border_insolvency_bitemporal_and_cypher() -> None:
     assert "ACT-877-SEC-3-V1" not in active_pre_gaz
     assert "ACT-877-SEC-3-V1" not in pending_pre_gaz
 
-    # 2. Pre-commencement after gazette (2026-06-15): pending advisory ONLY, zero temporal contamination
+    # 2. Published, not started (2026-06-15): an advisory only
     env_pending = resolver.resolve(
         regimes=["ACT_877", "BNM_RMIT"],
         as_of_date=date(2026, 6, 15),
@@ -314,16 +313,20 @@ def test_act877_cross_border_insolvency_bitemporal_and_cypher() -> None:
         "ACT-877-SEC-3-V1",
         "ACT-877-SEC-17-V1",
         "ACT-877-SEC-21-V1",
-        "PUA-299-2026-REG-2",
     ):
         assert nid not in env_pending.active_node_ids
         assert nid in env_pending.pending_commencement_node_ids
+    # The threshold for small debts was only published the day before the start.
+    order = store.nodes["PUA-299-2026-PARA-2-V1"]
+    assert not order.is_gazetted_pending_on(date(2026, 6, 15))
+    assert order.is_gazetted_pending_on(date(2026, 8, 27))
 
     node_s3 = store.nodes.get("ACT-877-SEC-3-V1")
     assert node_s3 is not None
-    assert node_s3.status == StatutoryStatus.GAZETTED_PENDING_COMMENCEMENT
+    assert node_s3.is_gazetted_pending_on(date(2026, 6, 15))
+    assert not node_s3.is_gazetted_pending_on(date(2026, 8, 28))
     assert store.nodes.get("ACT-877-SEC-3-V1-BM") is not None
-    assert store.nodes.get("PUA-299-2026-REG-2-BM") is not None
+    assert store.nodes.get("PUA-299-2026-PARA-2-V1-BM") is not None
 
     contract_txt = (
         "Clause 14 Insolvency Recognition: Foreign COMI insolvency representative "
@@ -337,8 +340,8 @@ def test_act877_cross_border_insolvency_bitemporal_and_cypher() -> None:
         as_of_date=date(2026, 6, 15),
         store=store,
     )
-    act877_adv = [f for f in adv_findings if "Insolvency" in f.category]
-    assert len(act877_adv) == 2
+    act877_adv = [f for f in adv_findings if "Act 877" in f.rationale]
+    assert len(act877_adv) == len(adv_findings) == 2
     assert all(f.is_pre_commencement_advisory for f in act877_adv)
     assert all(f.deontic_modality == "PRE_COMMENCEMENT_ADVISORY" for f in act877_adv)
     assert all(f.severity == RiskSeverity.MEDIUM for f in act877_adv)
@@ -353,7 +356,7 @@ def test_act877_cross_border_insolvency_bitemporal_and_cypher() -> None:
         "ACT-877-SEC-3-V1",
         "ACT-877-SEC-17-V1",
         "ACT-877-SEC-21-V1",
-        "PUA-299-2026-REG-2",
+        "PUA-299-2026-PARA-2-V1",
     ):
         assert nid in env_commenced.active_node_ids
         assert nid not in env_commenced.pending_commencement_node_ids
@@ -364,17 +367,24 @@ def test_act877_cross_border_insolvency_bitemporal_and_cypher() -> None:
         as_of_date=date(2026, 9, 15),
         store=store,
     )
-    act877_enf = [f for f in enforced_findings if "Insolvency" in f.category]
-    assert len(act877_enf) == 2
-    assert all(not f.is_pre_commencement_advisory for f in act877_enf)
-    assert any(
-        f.severity == RiskSeverity.CRITICAL and f.deontic_modality == "PROHIBITION"
-        for f in act877_enf
-    )
-    assert any(
-        f.severity == RiskSeverity.HIGH and "RM200,000" in f.recommended_redline
-        for f in act877_enf
-    )
+    assert [
+        (f.category, f.severity, f.deontic_modality, f.is_pre_commencement_advisory)
+        for f in enforced_findings
+    ] == [
+        (
+            "Foreign Insolvency Stay On A Bank Or An Individual",
+            RiskSeverity.MEDIUM,
+            "PROHIBITION",
+            False,
+        ),
+        (
+            "Protection Of Creditors In Malaysia Waived",
+            RiskSeverity.MEDIUM,
+            "PROHIBITION",
+            False,
+        ),
+    ]
+    assert "RM200,000" in enforced_findings[1].rationale
 
     # 4. Neo4j parameterized Cypher bundle parity check
     cypher_bundle = build_pending_commencement_cypher(

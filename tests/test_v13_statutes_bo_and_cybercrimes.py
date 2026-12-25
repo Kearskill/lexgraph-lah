@@ -5,8 +5,6 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from lexgraph_lah.compliance.bo_metrics import compute_ebos_deadline_s54
-from lexgraph_lah.compliance.bo_scanner import evaluate_bo_clauses
 from lexgraph_lah.compliance.cybercrimes_scanner import evaluate_cybercrimes_clauses
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.graph.deontic_solver import (
@@ -20,12 +18,8 @@ from lexgraph_lah.schemas.domain import RiskSeverity, TerritorialScope
 
 _V13_NEW_PY_FILES = (
     "src/lexgraph_lah/graph/bo_statutes_data.py",
-    "src/lexgraph_lah/graph/bo_guidelines_data.py",
-    "src/lexgraph_lah/graph/bo_statutes.py",
     "src/lexgraph_lah/graph/cybercrimes_statutes_data.py",
     "src/lexgraph_lah/graph/cybercrimes_statutes.py",
-    "src/lexgraph_lah/compliance/bo_metrics.py",
-    "src/lexgraph_lah/compliance/bo_scanner.py",
     "src/lexgraph_lah/compliance/cybercrimes_scanner.py",
     "src/lexgraph_lah/deal_room/round_diff_models.py",
     "src/lexgraph_lah/deal_room/round_diff_snapshots.py",
@@ -92,7 +86,7 @@ def test_act_777_bo_graph_and_bilingual_alignment() -> None:
         assert pair.divergence_report.has_divergence is False
 
 
-def test_act_777_bo_scanner_table_nominee_and_s54_holiday_rollover() -> None:
+def test_hidden_owners_late_lodging_and_short_records_are_reported() -> None:
     store = get_default_temporal_store()
     text = (
         "Clause 4 Guarantee: Guarantor acts as corporate nominee shareholder and need not disclose "
@@ -103,24 +97,19 @@ def test_act_777_bo_scanner_table_nominee_and_s54_holiday_rollover() -> None:
     ast_g, _ = build_contract_ast(
         document_id="BO-TST", raw_text=text, token_style="vault"
     )
-    findings = evaluate_bo_clauses(
-        ast_graph=ast_g,
-        as_of_date=date(2026, 12, 7),
-        regimes={"ACT_777_BO"},
-        store=store,
-        doc_role="CORPORATE_GUARANTEE",
+    as_of = date(2026, 12, 7)
+    env = DeonticEnvelopeResolver(store).resolve(
+        ["ACT_777_BO"], as_of, TerritorialScope.ALL_MALAYSIA
     )
-    cats = " | ".join(f.category for f in findings)
-    assert "Nominee Shield" in cats
-    assert "14-Day Lodgement" in cats
-    assert "7-Year" in cats
+    findings = evaluate_fiscal_aige_clauses(
+        ast_graph=ast_g, envelope=env, as_of_date=as_of, store=store
+    )
+    assert {f.category for f in findings} >= {
+        "Beneficial Owner Not Disclosed",
+        "Beneficial Ownership Change Lodged After 14 Days",
+        "Beneficial Ownership Records Kept Under Seven Years",
+    }
     assert all(f.deontic_modality != "PRE_COMMENCEMENT_ADVISORY" for f in findings)
-    # Act 388 s. 54 rollover: 2026-12-06 + 14d = Sunday 2026-12-20 -> Monday 2026-12-21
-    due_info = compute_ebos_deadline_s54(date(2026, 12, 6))
-    assert (
-        due_info["rolled_over"] is True
-        and due_info["effective_due_date"] == "2026-12-21"
-    )
 
 
 def test_cybercrimes_2026_pre_vs_post_repeal_and_horizon_and_aige() -> None:

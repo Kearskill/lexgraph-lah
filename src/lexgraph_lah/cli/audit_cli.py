@@ -308,7 +308,6 @@ def _scan_single_file(
             envelope=env,
             as_of_date=as_of_date,
             store=store,
-            active_statute_ids=set(env.active_node_ids),
         )
     )
     findings.extend(

@@ -25,7 +25,7 @@ BENCH-145-PARETO-DOCX-COMPILE|Pareto deterministic .docx build|v21_pareto|docx_c
 BENCH-146-MYINVOIS-OVER-10K|Post-2026 004 > RM10k prohibited|v21_myinvois|over_10k|2026-09-15|ACT_53|HIGH|
 BENCH-147-MYINVOIS-EXACT-10K|Exact RM10,000.00 004 allowed|v21_myinvois|exact_10k|2026-09-15|ACT_53|LOW|
 BENCH-148-MYINVOIS-PRE2026-10K|Pre-2026 004 > RM10k allowed|v21_myinvois|pre2026_10k|2025-12-31|ACT_53|LOW|
-BENCH-149-MYINVOIS-SPLIT-INV|Same-day artificial split > RM10k|v21_myinvois|split_inv|2026-09-15|ACT_53|HIGH|
+BENCH-149-MYINVOIS-SPLIT-INV|Two sales of RM6,000 on one day allowed|v21_myinvois|split_inv|2026-09-15|ACT_53|LOW|
 BENCH-150-MYINVOIS-FOREIGN-SB|Foreign vendor missing self-bill|v21_myinvois|foreign_sb|2026-09-15|ACT_53|HIGH|
 BENCH-151-MYINVOIS-GIG-SB|Gig commission missing self-bill|v21_myinvois|gig_sb|2026-09-15|ACT_53,ACT_872|HIGH|
 BENCH-152-MYINVOIS-72H-UIN|MyInvois 72h MYT cancel expired|v21_myinvois|uin_72h|2026-09-15|ACT_53|HIGH|

@@ -24,6 +24,7 @@ from lexgraph_lah.runtime import (
     export_obligations_ics,
     verify_obligation_receipt_chain,
 )
+from lexgraph_lah.runtime.catalog import OBLIGATION_CATALOG
 
 
 class _PgSQLiteAdapterCursor:
@@ -121,7 +122,7 @@ def test_16_territories_fri_sat_vs_sat_sun_and_exact_hour_clocks() -> None:
     assert leap_dl.effective_due_at.date() == date(2025, 2, 28)
 
 
-def test_automaton_12_obligations_7_states_6_events_and_ics_export() -> None:
+def test_every_duty_follows_its_events_and_reaches_the_calendar() -> None:
     rec = compile_obligations(
         document_id="CONTRACT-2026-MY",
         territory="Johor",
@@ -130,7 +131,7 @@ def test_automaton_12_obligations_7_states_6_events_and_ics_export() -> None:
         tenant_id="tenant-a",
         include_all_12=True,
     )
-    assert len(rec.obligations) == 12
+    assert len(rec.obligations) == len(OBLIGATION_CATALOG) == 10
     assert all(o.state == "DORMANT" for o in rec.obligations)
 
     # 1. CONTRACT_SIGNED (2026-07-29 + 30d = 2026-08-28 Fri -> rolls to 2026-08-30 Sun, but 2026-08-31 Merdeka; Sun 08-30 is active work day in Johor fri_sat!)
@@ -144,8 +145,9 @@ def test_automaton_12_obligations_7_states_6_events_and_ics_export() -> None:
     )
     by_k = {o.kind: o for o in rec.obligations}
     assert by_k["EXECUTION_STAMP_SDSAS_30D"].state == "ACT_388_HOLIDAY_EXTENDED"
-    assert by_k["MACC_ANNUAL_TRUST_AUDIT"].state == "ARMED"
-    assert len(r1.deltas) >= 5
+    assert by_k["NCII_ANNUAL_RISK_ASSESSMENT"].state == "ARMED"
+    # Signing starts the stamp duty and the two NCII clocks, nothing else.
+    assert len(r1.deltas) == 3
 
     # 2. INCIDENT_DECLARED
     rec, _ = apply_obligation_event(
@@ -156,15 +158,18 @@ def test_automaton_12_obligations_7_states_6_events_and_ics_export() -> None:
             occurred_at=datetime(2026, 8, 10, 10, 0, tzinfo=MYT_TZ),
         ),
     )
-    # 3. INVOICE_REJECTED
+    # 3. INVOICE_VALIDATED: 72 hours from then, the e-invoice can no longer be cancelled.
     rec, _ = apply_obligation_event(
         rec,
         ObligationEvent(
             event_id="EV-INV",
-            event_type="INVOICE_REJECTED",
+            event_type="INVOICE_VALIDATED",
             occurred_at=datetime(2026, 8, 10, 12, 0, tzinfo=MYT_TZ),
         ),
     )
+    window = {o.kind: o for o in rec.obligations}["MYINVOIS_72H_CANCEL_WINDOW"]
+    assert window.state == "ARMED"
+    assert window.effective_due_at == datetime(2026, 8, 13, 12, 0, tzinfo=MYT_TZ)
     # 4. EVIDENCE_ATTESTED on the BNM notice before tick
     rec, _ = apply_obligation_event(
         rec,
@@ -196,20 +201,21 @@ def test_automaton_12_obligations_7_states_6_events_and_ics_export() -> None:
     assert {o.kind: o.state for o in rec.obligations}[
         "INCIDENT_NACSA_6H"
     ] == "BREACHED_OVERDUE"
-    # 6. GAZETTE_APPLIED superseding ACT_882
+    # 6. GAZETTE_APPLIED: a new law replaces the duties under Act 378
     rec, _ = apply_obligation_event(
         rec,
         ObligationEvent(
             event_id="EV-GAZ",
             event_type="GAZETTE_APPLIED",
             occurred_at=datetime(2026, 8, 11, 9, 0, tzinfo=MYT_TZ),
-            target_regimes=["ACT_882"],
+            target_regimes=["ACT_378"],
             gazette_ref="P.U. (B) 999/2026",
         ),
     )
     by_k = {o.kind: o for o in rec.obligations}
     assert by_k["INCIDENT_BNM_2H"].state == "SATISFIED"
-    assert by_k["HORIZON_CUTOVER_REVIEW"].state == "SUPERSEDED"
+    assert by_k["EXECUTION_STAMP_SDSAS_30D"].state == "SUPERSEDED"
+    assert by_k["NCII_ANNUAL_RISK_ASSESSMENT"].state == "ARMED"
     assert verify_obligation_receipt_chain(rec) is True
 
     # Tamper detection
@@ -275,7 +281,7 @@ def test_cas_concurrency_and_multi_backend_tenant_isolation(tmp_path: Path) -> N
 def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
     rec = compile_obligations(
         document_id="MUT-OBL",
-        regimes=["ACT_378", "ACT_709", "ACT_854", "BNM_RMIT", "ACT_882"],
+        regimes=["ACT_378", "ACT_709", "ACT_854", "BNM_RMIT"],
         territory="W.P. Kuala Lumpur",
         ledger_id="L-MUT",
         include_all_12=True,

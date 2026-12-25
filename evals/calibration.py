@@ -329,14 +329,13 @@ def get_oblique_stress_dataset() -> list[CalibrationSample]:
         CalibrationSample(
             sample_id="OBL-02-AI-RISK-SCORING-NO-HUMAN",
             category="oblique_euphemism_en",
-            title="Automated Customer Risk Scoring Without Manual Review -> MOSTI AIGE / Act 873",
+            title="Automated Customer Risk Scoring Without Manual Review -> MOSTI AIGE",
             query="Automated customer risk scoring without manual review or human escalation before credit rejection.",
             as_of_date=date(2026, 3, 15),
             expected_in_scope=True,
             expected_node_ids={
                 "MOSTI-AIGE-2024-PRINCIPLES-V1",
                 "MOSTI-AIGE-2024-PRINCIPLES-V1-BM",
-                "ACT-873-SEC-35-V1",
             },
         ),
         CalibrationSample(
@@ -344,12 +343,13 @@ def get_oblique_stress_dataset() -> list[CalibrationSample]:
             category="oblique_euphemism_en",
             title="Discretionary Deferred Fee Splitting -> Act 873 BNPL",
             query="Discretionary deferred fee splitting at checkout over four monthly instalments using flat-rate financing charges.",
-            as_of_date=date(2026, 3, 15),
+            as_of_date=date(2026, 9, 15),
             expected_in_scope=True,
             expected_node_ids={
-                "ACT-873-SEC-35-V1",
-                "ACT-873-SEC-35-V1-BM",
-                "ACT-873-SKP-LIC-V1",
+                "SKP-CS-18-8-V1",
+                "SKP-CS-18-8-V1-BM",
+                "ACT-873-SEC-40-V1",
+                "ACT-873-SEC-77-V1",
             },
         ),
         CalibrationSample(
@@ -399,14 +399,13 @@ def get_oblique_stress_dataset() -> list[CalibrationSample]:
         CalibrationSample(
             sample_id="OBL-07-MANGLISH-AUTO-SCORING",
             category="oblique_bm_manglish",
-            title="Manglish AI Auto-Scoring Without Human Check -> MOSTI AIGE + Act 873",
+            title="Manglish AI Auto-Scoring Without Human Check -> MOSTI AIGE",
             query="System buat auto-scoring guna AI tanpa human check untuk pelanggan skim bayaran ansuran tangguh.",
             as_of_date=date(2026, 3, 15),
             expected_in_scope=True,
             expected_node_ids={
                 "MOSTI-AIGE-2024-PRINCIPLES-V1",
                 "MOSTI-AIGE-2024-PRINCIPLES-V1-BM",
-                "ACT-873-SEC-35-V1",
             },
         ),
         CalibrationSample(
@@ -464,15 +463,18 @@ def get_oblique_stress_dataset() -> list[CalibrationSample]:
             forbidden_node_ids={"EA-1955-SEC-60A-V1", "SARAWAK-CAP76-SEC-105-V1"},
         ),
         CalibrationSample(
-            sample_id="OBL-12-OCR-SDSAS-STAMP-DUTY",
+            sample_id="OBL-12-OCR-STAMP-DUTY",
             category="ocr_noise",
-            title="OCR Corrupted Stamp Act 1949 SDSAS 30-Day Filing",
+            title="OCR Corrupted Stamp Act 1949 Self-Assessment 30-Day Filing",
             query="Unstamped revenue 1nstrument under Act 378 flled after 3O d a y s under self-assessment stamp duty.",
             as_of_date=date(2026, 3, 15),
             expected_in_scope=True,
             expected_node_ids={
-                "ACT-378-SDSAS-2026-V1",
-                "ACT-378-SDSAS-2026-V1-BM",
+                "ACT-378-SEC-35A-V1",
+                "ACT-378-SEC-35A-V1-BM",
+                "ACT-378-SEC-36-2-V1",
+                "ACT-378-SEC-47A-V1",
+                "ACT-378-SEC-47A-V1-BM",
                 "ACT-378-SEC-52-V1",
             },
         ),

@@ -90,7 +90,7 @@ def check_social_security(
             "ACT_872",
             f"Row {row}: no PERKESO contribution is deducted for a gig worker.",
             "Deduct and pay the PERKESO contribution, or note why this worker is not covered.",
-            "ACT-872-SEC-38-V1",
+            "ACT-872-SEC-83-V1",
         )
         for row, cells in lines
         if _NOTHING_RE.match(cells[col - 1].lower())

@@ -262,7 +262,8 @@ def extract_liability_cap_myr(text: str) -> float | None:
     caps: list[float] = []
     cap_re = re.compile(
         r"(?:liability\s+cap|maximum\s+aggregate\s+liability|aggregate\s+liability|"
-        r"total\s+liability\s+(?:is\s+)?capped|had\s+liabiliti\s+maksimum)[^.\n]{0,80}?\bRM\s*([0-9][0-9,]*(?:\.\d+)?)\b",
+        r"total\s+liability\s+(?:is\s+)?capped|had\s+liabiliti\s+maksimum)[^.\n]{0,80}?"
+        + _rl.RM_AMOUNT_RE.pattern,
         re.IGNORECASE,
     )
     for match in cap_re.finditer(canon):
@@ -279,10 +280,7 @@ def extract_liability_cap_myr(text: str) -> float | None:
             )
         ):
             continue
-        try:
-            caps.append(float(match.group(1).replace(",", "")))
-        except ValueError:
-            continue
+        caps.append(_rl.rm_amount(match))
     return min(caps) if caps else None
 
 

@@ -26,7 +26,7 @@ def test_commercial_corpus_scale_bilingual_crosswalks_and_sourcespans() -> None:
     assert len(store.edges) >= 850
 
     sample_pairs = (
-        ("ACT-877-SEC-3-INDIVIDUAL-V1", "ACT-877-SEC-3-INDIVIDUAL-V1-BM"),
+        ("ACT-877-SEC-3-V1", "ACT-877-SEC-3-V1-BM"),
         ("ACT-694-SEC-17A-1-V1", "ACT-694-SEC-17A-1-V1-BM"),
         ("ACT-694-SEC-17A-4-V1", "ACT-694-SEC-17A-4-V1-BM"),
         ("ACT-712-SEC-4-2-V1", "ACT-712-SEC-4-2-V1-BM"),
@@ -46,11 +46,10 @@ def test_commercial_corpus_scale_bilingual_crosswalks_and_sourcespans() -> None:
 
     # Cross-statute citation & P.U. enabling verification
     edge_pairs = {(e.source_id, e.target_id, e.edge_type.value) for e in store.edges}
-    assert ("ACT-877-ACT", "PUA-299-2026-REG-2", "CITES") in edge_pairs
+    assert ("ACT-877-SEC-21-V1", "PUA-299-2026-PARA-2-V1", "CITES") in edge_pairs
     assert ("PUB-247-2020-COMMENCEMENT", "ACT-694-SEC-17A-1-V1", "CITES") in edge_pairs
-    assert ("ACT-712-SEC-4-2-V1", "ACT-882-ACT", "CITES") in edge_pairs
     assert ("ACT-758-SEC-133-1-V1", "ACT-758-SEC-134-V1", "CITES") in edge_pairs
-    assert ("PUB-32-2011-COMMENCEMENT", "ACT-599-SEC-24D-V1", "CITES") in edge_pairs
+    assert ("PUB-48-2011-COMMENCEMENT", "ACT-599-SEC-24D-V1", "CITES") in edge_pairs
 
 
 def test_bitemporal_gating_and_deontic_commutativity_for_new_statutes() -> None:
@@ -83,15 +82,15 @@ def test_bitemporal_gating_and_deontic_commutativity_for_new_statutes() -> None:
     assert "ACT-599-SEC-24C-V1" not in pre_cpa
     assert "ACT-599-SEC-24C-V1" in post_cpa
 
-    # Act 877: pending pre-2026-08-28, active on/after 2026-08-28 including s. 3 individual carve-out
+    # Act 877: pending before 2026-08-28, active from then on; s. 3 leaves out individuals
     env_pending = resolver.resolve(
         ["ACT_877"], date(2026, 6, 1), TerritorialScope.ALL_MALAYSIA
     )
     env_active = resolver.resolve(
         ["ACT_877"], date(2026, 9, 15), TerritorialScope.ALL_MALAYSIA
     )
-    assert "ACT-877-SEC-3-INDIVIDUAL-V1" in env_pending.pending_commencement_node_ids
-    assert "ACT-877-SEC-3-INDIVIDUAL-V1" in env_active.active_node_ids
+    assert "ACT-877-SEC-3-V1" in env_pending.pending_commencement_node_ids
+    assert "ACT-877-SEC-3-V1" in env_active.active_node_ids
 
     # Commutativity: regime permutation yields identical envelope_hash & bounds
     env_ab = resolver.resolve(
@@ -156,24 +155,36 @@ def test_deterministic_scanners_violations_and_compliant_safeharbors() -> None:
         as_of_date=as_of,
         store=store,
     )
-    cats = {f.category for f in findings}
-    assert any("MACC Act 2009 s. 17A Corporate Liability Waiver" in c for c in cats)
-    assert any("Missing Associated Persons" in c for c in cats)
-    assert any("T.R.U.S.T. Missing Audit" in c for c in cats)
-    assert any("Missing Sub-Contractor Anti-Bribery Flow-Down" in c for c in cats)
-    assert any("Missing Immediate Corruption Termination" in c for c in cats)
-    assert any("RPM" in c for c in cats)
-    assert any("Market Sharing / Non-Poaching" in c for c in cats)
-    assert any("Bid-Rigging" in c for c in cats)
-    assert any("Unlawful Tying" in c for c in cats)
-    assert any("Banking Secrecy Breach" in c for c in cats)
-    assert any("Procedural Unfairness (s. 24C)" in c for c in cats)
-    assert any("Substantive Unfairness (s. 24D)" in c for c in cats)
-    assert any("Disproportionate Forfeiture (s. 24D)" in c for c in cats)
-    assert any("Individual Carve-Out Violation" in c for c in cats)
-    assert any(f.severity == RiskSeverity.CRITICAL for f in findings)
+    unfair_terms = {
+        ("SEC-6", "Terms Changed Without Notice Or A Way Out", RiskSeverity.HIGH),
+        ("SEC-6", "Liability For Negligence Excluded", RiskSeverity.HIGH),
+        ("SEC-6", "Whole Deposit Or Prepayment Forfeited", RiskSeverity.HIGH),
+    }
+    assert {(f.clause_id, f.category, f.severity) for f in findings} == {
+        ("SEC-1", "Corporate Liability For Corruption Waived", RiskSeverity.HIGH),
+        ("SEC-2", "Fixed Or Minimum Resale Price", RiskSeverity.HIGH),
+        (
+            "SEC-3",
+            "Customers Or Markets Divided Between Businesses",
+            RiskSeverity.CRITICAL,
+        ),
+        ("SEC-3", "Bids Coordinated Between Bidders", RiskSeverity.CRITICAL),
+        (
+            "SEC-3",
+            "Competitors Agree Not To Hire Each Other's Staff",
+            RiskSeverity.MEDIUM,
+        ),
+        ("SEC-4", "Unrelated Products Tied To The Contract", RiskSeverity.MEDIUM),
+        ("SEC-5", "Banking Secrecy Breach", RiskSeverity.CRITICAL),
+        *unfair_terms,
+        (
+            "SEC-7",
+            "Foreign Insolvency Stay On A Bank Or An Individual",
+            RiskSeverity.MEDIUM,
+        ),
+    }
 
-    # Bi-temporal safeguard: pre-2020-06-01 MACC s.17A cannot retroactively fire
+    # In 2019 s. 17A was published but had not started: no breach, only a notice.
     env_2019 = resolver.resolve(
         ["ACT_694", "ACT_599"], date(2019, 1, 15), TerritorialScope.ALL_MALAYSIA
     )
@@ -183,10 +194,15 @@ def test_deterministic_scanners_violations_and_compliant_safeharbors() -> None:
         as_of_date=date(2019, 1, 15),
         store=store,
     )
-    assert not any("MACC Act 2009" in f.category for f in findings_2019)
-    assert any("Consumer Protection Act 1999" in f.category for f in findings_2019)
+    in_force = [f for f in findings_2019 if not f.is_pre_commencement_advisory]
+    assert {(f.clause_id, f.category, f.severity) for f in in_force} == unfair_terms
+    assert [
+        (f.clause_id, f.severity, f.violated_statute_ids)
+        for f in findings_2019
+        if f.is_pre_commencement_advisory
+    ] == [("SEC-1", RiskSeverity.MEDIUM, ["ACT-694-SEC-17A-1-V1"])]
 
-    # Compliant Safe-Harbor Contract yields zero findings across all 5 regimes
+    # A contract that keeps to all these laws gives no finding at all.
     safe_harbor = (
         "Clause 1 Anti-Bribery (Act 694 T.R.U.S.T.): Each party warrants neither it nor any associated "
         "persons (directors, employees, agents, sub-contractors) offered gratification contrary to "
@@ -263,7 +279,7 @@ def test_inmemory_and_neo4j_cypher_parity_on_expanded_corpus() -> None:
             "ACT-712-SEC-4-2-V1",
             "ACT-758-SCH-11-V1",
             "ACT-599-SEC-24D-V1",
-            "ACT-877-SEC-3-INDIVIDUAL-V1",
+            "ACT-877-SEC-3-V1",
         )
     )
     assert len(executed_queries) >= len(mem_store.nodes) + len(mem_store.edges)

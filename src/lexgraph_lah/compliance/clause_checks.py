@@ -224,7 +224,7 @@ def notice_target(
     """Picks the incident-notice terms to recommend from the strictest limit in force."""
     hours, report_days, limit, regime = 24.0, None, None, ""
     node_id = _SEC_9[0] if _SEC_9[0] in active_ids else _SEC_9[1]
-    bounds = envelope.resolved_bounds if envelope else {}
+    bounds = envelope.bounds_in_force if envelope else {}
     if b := bounds.get("incident_notice_max_hours"):
         node_id, limit = b.dominating_node_id, float(b.strictest_value)
         regime = b.dominating_regime
@@ -247,11 +247,7 @@ def clause_issues(
     """Finds what conflicts with the law in force on `as_of_date` in a clause's metrics."""
     issues: list[ClauseIssue] = []
     active = set(envelope.active_node_ids if active_ids is None else active_ids)
-    bounds = {
-        k: b
-        for k, b in envelope.resolved_bounds.items()
-        if b.modality != "PRE_COMMENCEMENT_ADVISORY"
-    }
+    bounds = envelope.bounds_in_force
     notice = notice_target(envelope, active)
 
     def in_force(*node_ids: str) -> list[str]:

@@ -41,7 +41,7 @@ ACT_864|Data Sharing Act 2025 [Act 864] s. 17|A third party that works on data s
 # LAW|SUBJECT|SOURCE|TERM (EN)|TERM (BM)
 _SCHED_2_DSL = """
 ACT_53|E-invoices|Income Tax Act 1967 [Act 53] s. 82C; e-Invoice Specific Guideline para. 3.7.2|Vendor shall issue a separate validated e-invoice for every transaction above RM10,000 and shall not include it in a consolidated e-invoice, unless the tax authority allows Vendor to do so.|Vendor hendaklah mengeluarkan e-Invois berasingan yang disahkan bagi setiap transaksi melebihi RM10,000 dan tidak memasukkannya dalam e-Invois disatukan, melainkan dibenarkan oleh LHDN.
-ACT_378|Stamp duty|Stamp Act 1949 [Act 378] ss 47, 47A and 52|The parties shall present each dutiable instrument for stamping within 30 days of signing. Vendor pays the duty unless the parties agree otherwise in writing.|Pihak-pihak hendaklah mengemukakan setiap surat cara yang boleh dikenakan duti untuk disetem dalam tempoh 30 hari dari tarikh tandatangan. Vendor membayar duti melainkan pihak-pihak bersetuju sebaliknya secara bertulis.
+ACT_378|Stamp duty|Stamp Act 1949 [Act 378] ss 35A, 47 and 52|The parties shall present each dutiable instrument for stamping within 30 days of signing. Vendor pays the duty unless the parties agree otherwise in writing.|Pihak-pihak hendaklah mengemukakan setiap surat cara yang boleh dikenakan duti untuk disetem dalam tempoh 30 hari dari tarikh tandatangan. Vendor membayar duti melainkan pihak-pihak bersetuju sebaliknya secara bertulis.
 """
 
 

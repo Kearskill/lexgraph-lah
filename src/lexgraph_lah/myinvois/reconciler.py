@@ -8,14 +8,12 @@ import time
 from decimal import Decimal
 
 from lexgraph_lah.exposure.fx import quantize_myr
+from lexgraph_lah.myinvois.invoice_checks import discrepancy
 from lexgraph_lah.myinvois.models import (
     MyInvoisReconciliationReport,
     MyInvoisReconciliationRequest,
 )
-from lexgraph_lah.myinvois.statutory_rules import (
-    _mk,
-    evaluate_myinvois_statutory_rules,
-)
+from lexgraph_lah.myinvois.statutory_rules import evaluate_myinvois_statutory_rules
 from lexgraph_lah.myinvois.ubl_parser import parse_myinvois_ubl
 from lexgraph_lah.schemas.domain import RiskSeverity
 from lexgraph_lah.spreadsheet import (
@@ -107,7 +105,7 @@ def reconcile_myinvois_artifacts(
         act: Decimal | None = None,
     ) -> None:
         discs.append(
-            _mk(
+            discrepancy(
                 len(discs) + 1,
                 code,
                 sev,

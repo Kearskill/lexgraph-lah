@@ -83,7 +83,7 @@ def test_lsp_stdio_roundtrip_incremental_utf16_hover_quickfix_and_symbols() -> N
     uri = "file:///contract.txt"
     initial_text = (
         'Clause 1: "Vendor" means Syarikat Contoh Sdn Bhd 😀.\n'
-        "Clause 2: Supplier shall issue consolidated invoice RM 25,000 and "
+        "Clause 2: Supplier shall issue consolidated e-invoice RM 25,000 and "
         "notify personal data breach within 96 hours.\n"
         "Clause 3: Maximum aggregate liability is capped at RM 50,000.\n"
     )
@@ -187,9 +187,9 @@ def test_lsp_stdio_roundtrip_incremental_utf16_hover_quickfix_and_symbols() -> N
     diags = pub_diags[-1]["params"]["diagnostics"]
     codes = {d["code"] for d in diags}
     assert {
-        "LEX-ACT53-10K",
+        "LEX-ACT53-CONSOLIDATED",
         "LEX-PDPA-72H",
-        "LEX-ACT873-R78",
+        "LEX-ACT873-RULE-78",
         "LEX-CAP-ILLUSION",
     } <= codes
 

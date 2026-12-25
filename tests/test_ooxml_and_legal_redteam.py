@@ -632,7 +632,9 @@ def test_act53_cross_doc_split_invoice_evasion_and_cap_negative_control() -> Non
         if c.conflict_type == "SPLIT_CONSIDERATION_FISCAL_TRAP"
     )
     assert fin_fisc.witness is not None
-    assert fin_fisc.witness.minimal_unsat_core_doc_ids == ["FIN-1-MSA", "FIN-5-SOW"]
+    # The schedule alone bills instalments of more than RM10,000 by consolidated e-invoice.
+    assert fin_fisc.witness.minimal_unsat_core_doc_ids == ["FIN-5-SOW"]
+    assert fin_fisc.severity == RiskSeverity.MEDIUM
 
 
 @given(

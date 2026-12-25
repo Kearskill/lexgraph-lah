@@ -140,7 +140,7 @@ def _redlines(as_of: date, _: Path) -> str:
 
 def _envelope(as_of: date, _: Path) -> str:
     env = DeonticEnvelopeResolver().resolve(regimes=["ACT_709"], as_of_date=as_of)
-    return _dump([b.model_dump() for b in env.resolved_bounds.values()])
+    return _dump([b.model_dump() for b in env.bounds_in_force.values()])
 
 
 def _pareto(as_of: date, _: Path) -> str:

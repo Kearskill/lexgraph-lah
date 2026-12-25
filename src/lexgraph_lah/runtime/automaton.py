@@ -26,6 +26,14 @@ from lexgraph_lah.security.attestation_ledger import (
     default_attestation_ledger,
 )
 
+# The events that start a period -> the event each one stands for.
+_STARTS = {
+    "CONTRACT_SIGNED": "CONTRACT_SIGNED",
+    "INCIDENT_DECLARED": "INCIDENT_DECLARED",
+    "INVOICE_VALIDATED": "INVOICE_VALIDATED",
+    "INVOICE_REJECTED": "INVOICE_VALIDATED",
+}
+
 
 def apply_obligation_event(
     record: ObligationLedgerRecord,
@@ -58,8 +66,8 @@ def apply_obligation_event(
 
     for ob in updated_obs:
         old_state: ObligationState = ob.state
-        if ev_type in {"CONTRACT_SIGNED", "INCIDENT_DECLARED", "INVOICE_REJECTED"}:
-            if ob.trigger_event == ev_type and ob.state == "DORMANT":
+        if ev_type in _STARTS:
+            if _STARTS[ob.trigger_event] == _STARTS[ev_type] and ob.state == "DORMANT":
                 dl = compute_statutory_deadline(
                     occurred_myt,
                     amount=ob.duration_amount,

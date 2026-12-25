@@ -107,8 +107,8 @@ B2E | portabiliti data | data portability;43a
 B2E | ujian penembusan | penetration testing;mssp;p.u. (a) 221/2024
 B2E | pusat operasi keselamatan | security operations centre;soc;mssp;p.u. (a) 221/2024
 B2E | akta setem | stamp act 1949;act 378;duti setem;stamp duty
-B2E | akta 378 | act 378;stamp act 1949;akta setem;sdsas
-B2E | duti setem | stamp duty;act 378;sdsas;30 days
+B2E | akta 378 | act 378;stamp act 1949;akta setem;stsds
+B2E | duti setem | stamp duty;act 378;stsds;30 days
 B2E | akta cukai pendapatan | income tax act 1967;act 53;myinvois
 B2E | akta 53 | act 53;income tax act 1967;myinvois;82c
 B2E | e-invois | e-invoice;myinvois;act 53;82c;uin
@@ -208,7 +208,7 @@ E2B | biometric | biometrik;data peribadi sensitif
 E2B | data portability | kemudahalihan data;portabiliti data;seksyen 43a
 E2B | penetration testing | ujian penembusan;p.u. (a) 221/2024;nacsa
 E2B | mssp | pusat operasi keselamatan;p.u. (a) 221/2024;nacsa
-E2B | stamp duty | duti setem;akta setem;akta 378;sdsas
+E2B | stamp duty | duti setem;akta setem;akta 378;stsds
 E2B | stamp act | akta setem 1949;akta 378;duti setem
 E2B | act 378 | akta 378;akta setem 1949;duti setem
 E2B | myinvois | myinvois;e-invois;akta 53;seksyen 82c
@@ -244,7 +244,7 @@ XWK | act 877 | act 877;akta 877;cross-border insolvency act 2026;akta insolvens
 XWK | act 882 | act 882;akta 882;government procurement act 2026;akta perolehan kerajaan 2026 | government procurement;perolehan kerajaan
 XWK | act 562 | act 562;akta 562;digital signature act 1997;akta tandatangan digital 1997
 XWK | act 563 | act 563;akta 563;computer crimes act 1997;akta jenayah komputer 1997
-XWK | act 378 | act 378;akta 378;stamp act 1949;akta setem 1949 | sdsas;stamp duty;duti setem
+XWK | act 378 | act 378;akta 378;stamp act 1949;akta setem 1949 | stsds;sdsas;stamp duty;duti setem
 XWK | act 53 | act 53;akta 53;income tax act 1967;akta cukai pendapatan 1967 | myinvois;e-invoice;e-invois
 XWK | act 599 | act 599;akta 599;consumer protection act 1999;akta perlindungan pengguna 1999 | unfair contract term
 XWK | act 694 | act 694;akta 694;malaysian anti-corruption commission act 2009;akta suruhanjaya pencegahan rasuah malaysia 2009;macc act 2009;akta sprm 2009 | corruption;bribery;rasuah

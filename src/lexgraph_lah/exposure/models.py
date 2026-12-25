@@ -70,7 +70,7 @@ class RegimePenaltyEntry(BaseModel):
 
 
 class StampDutyAssessment(BaseModel):
-    """Exact Act 378 SDSAS, s. 47A late-stamping penalty & s. 52 admissibility assessment."""
+    """Stamp duty on an instrument, the late penalty (s. 47A), and whether a court may read it (s. 52)."""
 
     instrument_type: InstrumentType
     as_of_date: date
@@ -88,6 +88,7 @@ class StampDutyAssessment(BaseModel):
     late_penalty_s47a_myr: Decimal = Decimal("0.00")
     total_payable_myr: Decimal
     inadmissible_s52: bool = False
+    notes: list[str] = Field(default_factory=list)
     statutory_citations: list[str] = Field(default_factory=list)
 
 
@@ -174,6 +175,8 @@ class QuantitativeExposureReport(BaseModel):
     parsed_cap: ParsedLiabilityCap
     regime_penalties: list[RegimePenaltyEntry] = Field(default_factory=list)
     stamp_duty_assessment: StampDutyAssessment
+    # Interest charged above the reducing balance by the Rule of 78. It is not a fine.
+    credit_overcharge_myr: Decimal | None = None
     act_136_s75_lad_risk: LADRiskAssessment
     cap_illusion_witnesses: list[CapIllusionWitness] = Field(default_factory=list)
     manifest_id: str | None = None

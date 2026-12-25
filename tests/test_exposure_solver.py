@@ -50,7 +50,7 @@ def test_bilingual_caps_fx_and_cap_illusion_witness() -> None:
     assert rep.parsed_cap.purports_to_cap_statutory_fines is True
     # Active: ACT_709 (1M) + ACT_854 (500k) + ACT_758 (10M) = 11,500,000.00; ACT_882 & MOSTI_AIGE = 0 active
     assert rep.statutory_fine_ceiling_myr == Decimal("11500000.00")
-    assert rep.advisory_exposure_myr == Decimal("1000000.00")
+    assert rep.advisory_exposure_myr == Decimal("1500000.00")
     assert rep.unhedged_exposure_gap_myr == Decimal("11280000.00")
     types = {w.illusion_type for w in rep.cap_illusion_witnesses}
     assert {
@@ -95,7 +95,8 @@ def test_temporal_penalty_lattice_boundaries_and_rule78() -> None:
     by_r = {e.regime_code: e for e in pre_a1727}
     assert by_r["ACT_709"].active_fine_ceiling_myr == Decimal("300000.00")
     assert by_r["ACT_866"].active_fine_ceiling_myr == Decimal("0.00")
-    assert by_r["ACT_53"].active_fine_ceiling_myr == Decimal("0.00")
+    # Large businesses had to issue e-invoices from August 2024: three are missing.
+    assert by_r["ACT_53"].active_fine_ceiling_myr == Decimal("60000.00")
     assert by_r["ACT_882"].modality == "PRE_COMMENCEMENT_ADVISORY"
     assert by_r["ACT_882"].active_fine_ceiling_myr == Decimal("0.00")
 
@@ -126,7 +127,9 @@ def test_temporal_penalty_lattice_boundaries_and_rule78() -> None:
     by_rep = {e.regime_code: e for e in rep.regime_penalties}
     assert by_rep["ACT_712"].active_fine_ceiling_myr == Decimal("500000.00")
     assert by_rep["ACT_53"].active_fine_ceiling_myr == Decimal("80000.00")
-    assert by_rep["ACT_873"].active_fine_ceiling_myr == overcharge
+    # What a customer was overcharged is money to give back, not a fine.
+    assert by_rep["ACT_873"].active_fine_ceiling_myr == Decimal("5000000.00")
+    assert rep.credit_overcharge_myr == overcharge
     assert by_rep["ACT_866"].active_fine_ceiling_myr == Decimal("10000000.00")
 
 
@@ -155,12 +158,12 @@ def test_act378_stamp_duty_cutovers_s47a_and_act136_lad() -> None:
         principal_value_myr=Decimal("100500.00"),
         as_of_date=date(2026, 6, 1),
         execution_date=date(2026, 1, 1),
-        stamping_date=date(2026, 3, 2),  # 60d from exec = 30d late after 30d SDSAS
+        stamping_date=date(2026, 3, 2),  # 60 days after signing: 30 days late
     )
-    # 101 blocks * RM 5 = RM 505.00; 10% = 50.50 (> RM 50 min)
-    assert svc_late_3m.base_duty_myr == Decimal("505.00")
+    # 0.1 % of RM100,500; the penalty is RM50 or 10 %, whichever is higher.
+    assert svc_late_3m.base_duty_myr == Decimal("100.50")
     assert svc_late_3m.penalty_bracket == "UP_TO_3_MONTHS"
-    assert svc_late_3m.late_penalty_s47a_myr == Decimal("50.50")
+    assert svc_late_3m.late_penalty_s47a_myr == Decimal("50.00")
     assert svc_late_3m.inadmissible_s52 is True
 
     svc_over_3m = calculate_stamp_duty(
@@ -235,14 +238,14 @@ def test_decimal_cap_and_s47a_penalty_monotonicity(
 
 
 def test_exposure_edge_boundaries_fx_weekly_lad_and_pre2026() -> None:
-    # Exact RM 1,000 service agreement block boundary & s.47A minimum RM 50 / RM 100 floors
+    # Service agreements cost at least RM10; late stamping at least RM50, then RM100.
     s_exact = calculate_stamp_duty(
         instrument_type="service_agreement",
         principal_value_myr=Decimal("1000.00"),
         as_of_date=date(2026, 9, 15),
         days_late=90,
     )
-    assert s_exact.base_duty_myr == Decimal("5.00")
+    assert s_exact.base_duty_myr == Decimal("10.00")
     assert s_exact.penalty_bracket == "UP_TO_3_MONTHS"
     assert s_exact.late_penalty_s47a_myr == Decimal("50.00")
 
@@ -277,8 +280,8 @@ def test_exposure_edge_boundaries_fx_weekly_lad_and_pre2026() -> None:
         principal_value_myr=Decimal("1200000.00"),
         as_of_date=date(2025, 12, 31),
     )
-    # 100k*1% + 400k*2% + 500k*3% + 200k*4% = 1k + 8k + 15k + 8k = 32,000.00
-    assert mot_pre.base_duty_myr == Decimal("32000.00")
+    # Foreign buyers paid a flat 4 % in 2024 and 2025: 8 % only applies since 2026.
+    assert mot_pre.base_duty_myr == Decimal("48000.00")
 
     rep_wk = solve_quantitative_exposure(
         ExposureCalculationRequest(
@@ -310,11 +313,11 @@ def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
         instrument_type="service_agreement",
         principal_value_myr=Decimal("20000.00"),
         as_of_date=date(2026, 9, 15),
-        duty_paid_myr=Decimal("30.00"),
+        duty_paid_myr=Decimal("5.00"),
         days_late=1,
     )
-    assert sd_partial.base_duty_myr == Decimal("100.00")
-    assert sd_partial.deficient_duty_myr == Decimal("70.00")
+    assert sd_partial.base_duty_myr == Decimal("20.00")
+    assert sd_partial.deficient_duty_myr == Decimal("15.00")
     assert sd_partial.late_penalty_s47a_myr == Decimal("50.00")
     assert sd_partial.inadmissible_s52 is True
 
@@ -365,7 +368,7 @@ def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
     assert sd_exempt_late.late_penalty_s47a_myr == Decimal("0.00")
     assert sd_exempt_late.inadmissible_s52 is False
 
-    # Exact SDSAS_CUTOVER 2026-01-01, corporate_guarantee principal==0, and MOT 1,000,000 tier boundary
+    # The first day of self-assessment, a guarantee without an amount, the 4 % rate of 2025
     cg0 = calculate_stamp_duty(
         instrument_type="corporate_guarantee",
         principal_value_myr=Decimal("0.00"),
@@ -383,7 +386,7 @@ def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
     assert fr_cutover.late_penalty_s47a_myr == Decimal("0.00")
     assert fr_cutover.total_payable_myr == Decimal("8000.00")
     assert (
-        "Stamp Act 1949 [Act 378] SDSAS (eff. 2026-01-01)"
+        "Stamp Act 1949 [Act 378] ss 35A and 36 (since 1 January 2026)"
         in fr_cutover.statutory_citations
     )
 
@@ -392,7 +395,7 @@ def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
         principal_value_myr=Decimal("1000000.00"),
         as_of_date=date(2025, 12, 31),
     )
-    assert mot_1m.base_duty_myr == Decimal("24000.00")
+    assert mot_1m.base_duty_myr == Decimal("40000.00")
 
     # LAD boundaries & witness exact cap equality vs 0.01 shortfall
     lad_tcv0 = assess_lad_risk(
@@ -521,7 +524,7 @@ def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
     assert w_gen[0].illusion_type == "UNCAPPED_CONTRACTUAL_EXPOSURE"
     assert w_gen[0].regime_code == "GENERAL"
 
-    # Pre-2026 MOT progressive exact tier boundaries (0, 100k, 1M)
+    # Foreign buyers of homes in 2025: a flat 4 %
     mot_0 = calculate_stamp_duty(
         instrument_type="foreign_residential_transfer",
         principal_value_myr=Decimal("0.00"),
@@ -533,10 +536,10 @@ def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
         principal_value_myr=Decimal("100000.00"),
         as_of_date=date(2025, 12, 31),
     )
-    assert mot_100k.base_duty_myr == Decimal("1000.00")
+    assert mot_100k.base_duty_myr == Decimal("4000.00")
     mot_1m = calculate_stamp_duty(
         instrument_type="foreign_residential_transfer",
         principal_value_myr=Decimal("1000000.00"),
         as_of_date=date(2025, 12, 31),
     )
-    assert mot_1m.base_duty_myr == Decimal("24000.00")
+    assert mot_1m.base_duty_myr == Decimal("40000.00")

@@ -8,10 +8,11 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, BinaryIO
 
+from lexgraph_lah.compliance.clause_scan import notice_limit_hours
+from lexgraph_lah.compliance.sectors import laws_to_check
 from lexgraph_lah.core.clock import today
 from lexgraph_lah.exposure.models import QuantitativeExposureReport
 from lexgraph_lah.lsp.actions import build_code_actions, build_hover_response
-from lexgraph_lah.lsp.clauses import notice_limit_hours, relevant_regimes
 from lexgraph_lah.lsp.codelens import build_code_lenses, parse_lsp_scope
 from lexgraph_lah.lsp.definition import resolve_definition
 from lexgraph_lah.lsp.diagnostics import analyze_document
@@ -80,7 +81,7 @@ class ContractLSPServer:
             return []
         text = self.docs.get(uri, "")
         limit = notice_limit_hours(
-            self.regimes or relevant_regimes(text),
+            laws_to_check(text, self.regimes),
             self.as_of_date or today(),
             self.territory,
         )
