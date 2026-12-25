@@ -51,6 +51,11 @@ _BIOMETRIC_EXCL_RE = re.compile(
     r"\b(?:personal\s+data|data\s+peribadi)\b.{0,140}\b(?:excludes?|excluding|shall\s+not\s+include|tidak\s+termasuk)\b.{0,80}\b(?:biometric|biometrik|nric|metadata)\b",
     re.IGNORECASE | re.DOTALL,
 )
+# A bare "129" or "864" could be part of a price or a phone number.
+_SECTION_129_RE = re.compile(
+    r"(?:\b(?:s|ss|sec|section|seksyen)\b\.?|§)[\s-]*129\b", re.IGNORECASE
+)
+_ACT_864_RE = re.compile(r"\b(?:act|akta)[\s_-]*864\b", re.IGNORECASE)
 _DEFAULT_REGIMES = ["ACT_709", "ACT_854", "BNM_RMIT", "ACT_864", "ACT_378", "ACT_53"]
 _EINVOICE_LIMIT = Decimal(10_000)
 # Terms whose meaning the Personal Data Protection Act 2010 fixes -> its provisions.
@@ -493,27 +498,31 @@ def verify_deal_room_coherence(
                 gaps.append(
                     f"downstream notice window ({f'{sh:g}h' if sh is not None else 'unspecified SLA'}) violates upstream {strictest[2]} 25% triage buffer (must be <= {max_sub_h:g}h)"
                 )
-            if _rl.has_any(
-                up_blob,
-                (
-                    "129",
-                    "cbpdt",
-                    "03/2025",
-                    "cross-border",
-                    "adequacy",
-                    "transfer outside malaysia",
-                ),
-            ) and not _rl.has_any(
-                ev,
-                (
-                    "129",
-                    "cbpdt",
-                    "03/2025",
-                    "adequacy agreement",
-                    "binding corporate",
-                    "contractual safeguard",
-                    "adequacy/binding",
-                ),
+            if (
+                _SECTION_129_RE.search(up_blob)
+                or _rl.has_any(
+                    up_blob,
+                    (
+                        "cbpdt",
+                        "03/2025",
+                        "cross-border",
+                        "adequacy",
+                        "transfer outside malaysia",
+                    ),
+                )
+            ) and not (
+                _SECTION_129_RE.search(ev)
+                or _rl.has_any(
+                    ev,
+                    (
+                        "cbpdt",
+                        "03/2025",
+                        "adequacy agreement",
+                        "binding corporate",
+                        "contractual safeguard",
+                        "adequacy/binding",
+                    ),
+                )
             ):
                 gaps.append(
                     "no term on sending personal data outside Malaysia (Act 709 s. 129)"
@@ -550,15 +559,17 @@ def verify_deal_room_coherence(
                     needs += [] if ok_k else ["keys"]
             if (
                 "ACT_864" in eff_regimes
-                or bool(re.search(r"\b(?:act|akta)[\s_-]*864\b", up_blob))
+                or bool(_ACT_864_RE.search(up_blob))
                 or "public-sector" in up_blob
-            ) and not _rl.has_any(
-                ev,
-                (
-                    "864",
-                    "public-sector vendor accountability",
-                    "public-sector agency data",
-                ),
+            ) and not (
+                _ACT_864_RE.search(ev)
+                or _rl.has_any(
+                    ev,
+                    (
+                        "public-sector vendor accountability",
+                        "public-sector agency data",
+                    ),
+                )
             ):
                 gaps.append(
                     "nothing on the duty of third parties to protect public-sector data shared under Act 864 (s. 17(2))"
