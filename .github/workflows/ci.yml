@@ -39,6 +39,9 @@ jobs:
       - name: Run Mypy Static Type Checker
         run: uv run mypy src/ tests/ evals/ --ignore-missing-imports
 
+      - name: Install the browser that the end-to-end test needs
+        run: uv run playwright install --with-deps chromium
+
       - name: Run Deterministic Pytest Suite
         run: uv run pytest -v
 
