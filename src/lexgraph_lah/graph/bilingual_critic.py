@@ -403,12 +403,12 @@ def audit_bilingual_pair(
             tid = f"act388-{r_sec.lower()}"
             sp_p = (
                 (
-                    f"ACT 388 DIVERGENCE ({len(issues)} issue(s)) in {r_num} {r_sec}: "
+                    f"TEXTS DIFFER ({len(issues)} issue(s)) in {r_num} {r_sec}: "
                     + "; ".join(i.divergence_type for i in issues)
                     + f". Authoritative precedence: {auth_lbl} ({auth_nid}) under Act 32 s. 6."
                 )
                 if issues
-                else f"ACT 388 ALIGNED: EN ({en_m or ['STATEMENT']}) and BM ({bm_m or ['STATEMENT']}) texts for {r_num} {r_sec} match across deontic modality, deadlines, penalties, and sub-clauses. Authoritative: {auth_lbl} ({auth_nid})."
+                else f"TEXTS AGREE: EN ({en_m or ['STATEMENT']}) and BM ({bm_m or ['STATEMENT']}) texts for {r_num} {r_sec} match across deontic modality, deadlines, penalties, and sub-clauses. Authoritative: {auth_lbl} ({auth_nid})."
             )
             sp_r = (
                 f"Warning: {len(issues)} difference(s) found between English and Bahasa Melayu for {r_num} {r_sec}. Under Malaysian law, the {auth_lbl} version governs."
