@@ -55,15 +55,22 @@ def test_only_notices_that_bind_the_role_are_drafted(
     assert {i for i in items if not i.startswith("ACT")} == expected
 
 
-def test_deadlines_run_from_discovery_and_skip_the_weekend() -> None:
+def test_deadlines_run_from_discovery() -> None:
     items = _pack(party_role="BNM_FINANCIAL_INSTITUTION")
     due = {key: item.deadline_myt for key, item in items.items()}
     assert due["BNM-2H-CYBER-INCIDENT-NOTICE"] == "2026-03-14T12:00:00+08:00"
     assert due["NACSA-6H-INITIAL-ALERT"] == "2026-03-14T16:00:00+08:00"
     assert due["PDPD-72H-COMMISSIONER-NOTICE"] == "2026-03-17T10:00:00+08:00"
-    # Seven and fourteen days end on a Saturday, so the next working day counts.
-    assert due["PDPD-7D-DATA-SUBJECT-NOTICE"] == "2026-03-23T10:00:00+08:00"
-    assert due["NACSA-14D-SUPPLEMENTARY-INFORMATION"] == "2026-03-30T10:00:00+08:00"
+    # Seven and fourteen days end on a Saturday, which counts as any other day.
+    assert due["PDPD-7D-DATA-SUBJECT-NOTICE"] == "2026-03-21T10:00:00+08:00"
+    assert due["NACSA-14D-SUPPLEMENTARY-INFORMATION"] == "2026-03-28T10:00:00+08:00"
+
+
+def test_a_deadline_on_a_sunday_moves_to_monday() -> None:
+    notice = _pack(discovery_timestamp="2026-03-15T10:00:00+08:00")[
+        "PDPD-7D-DATA-SUBJECT-NOTICE"
+    ]
+    assert notice.deadline_myt == "2026-03-23T10:00:00+08:00"
 
 
 def test_no_breach_notice_is_due_before_the_duty_began() -> None:
