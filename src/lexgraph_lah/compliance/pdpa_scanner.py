@@ -477,7 +477,7 @@ def scan_pdpa_compliance(
                 is_abstained=True,
                 abstention_reason="ABSTAINED: The document says nothing about personal data or data incidents, so there is nothing to check against Act 709.",
                 overall_risk=_LOW,
-                compliance_score_pct=0.0,
+                compliance_score_pct=None,
                 telemetry=tel,
             )
         scan.check_privacy_notice(text)
@@ -486,7 +486,7 @@ def scan_pdpa_compliance(
         )
         risk = gaps[0].severity if gaps else _LOW
         met = sum(1 for x in gaps if x.status == "COMPLIANT")
-        pct = round(100.0 * met / len(gaps), 2) if gaps else 100.0
+        pct = round(100.0 * met / len(gaps), 2) if gaps else None
         always = gs.in_force(_KEY_PROVISIONS, eff_d)
         imp = list(dict.fromkeys((*scan.cited, *always)))
         if precomputed_bilingual_cache is not None:

@@ -1462,7 +1462,8 @@ function renderPdpaScanResponse(data) {
 
   const risk = data.overall_risk || 'UNKNOWN';
   const rBadge = document.getElementById('overallRiskBadge');
-  rBadge.textContent = data.is_abstained ? 'ABSTAINED' : `${risk} (${data.compliance_score_pct}% OF CHECKS PASSED)`;
+  const passed = data.compliance_score_pct === null ? 'NO RULE APPLIED' : `${data.compliance_score_pct}% OF CHECKS PASSED`;
+  rBadge.textContent = data.is_abstained ? 'ABSTAINED' : `${risk} (${passed})`;
   rBadge.className = data.is_abstained ? 'status-badge status-warning' : statusBadgeClass(risk);
   document.getElementById('verdictSubheader').textContent = `Act 709 Gap Scan for ${data.document_id} as of ${data.as_of_date} (${data.territorial_scope})`;
 

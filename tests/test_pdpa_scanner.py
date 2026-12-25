@@ -79,3 +79,11 @@ def test_findings_cite_the_principle_that_applies(
     assert gap.severity in {RiskSeverity.HIGH, RiskSeverity.CRITICAL}
     assert {s.section_id for s in gap.source_spans} == cited
     assert gap.exact_quote in text
+
+
+def test_a_text_to_which_no_rule_applies_has_no_score() -> None:
+    nothing_judged = _scan("The parties may exchange personal data by e-mail.")
+    assert not nothing_judged.gaps
+    assert nothing_judged.compliance_score_pct is None
+    judged = _scan("The Processor shall protect personal data with encryption.")
+    assert judged.compliance_score_pct == 100.0

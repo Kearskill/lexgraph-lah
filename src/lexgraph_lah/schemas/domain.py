@@ -981,7 +981,8 @@ class PDPAComplianceScanResponse(_DocId, _AsOf, _ScopeReq, _TelDisc):
     abstention_reason: str | None = None
     max_relevance_score: float = 1.0
     overall_risk: RiskSeverity
-    compliance_score_pct: float = Field(..., ge=0.0, le=100.0)
+    # Share of the applied rules that the text meets. None: no rule applied.
+    compliance_score_pct: float | None = Field(..., ge=0.0, le=100.0)
     pii_scrub: PIIScrubSummary
     gaps: list[PDPAGapItem] = Field(default_factory=list)
     bilingual_provisions: list[BilingualClausePair] = Field(default_factory=list)
