@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from lexgraph_lah.exposure.models import QuantitativeExposureReport
+from lexgraph_lah.lsp.diagnostics import LANGUAGE_NOTE
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 
 _SHORT_FIX_CHARS = 20
@@ -35,7 +36,7 @@ def build_hover_response(
     diagnostics: list[dict[str, Any]],
     exposure: QuantitativeExposureReport,
 ) -> dict[str, Any] | None:
-    """Builds Markdown hover card with EN/BM statutory span, Act 388 s. 63 & MYR exposure."""
+    """Builds Markdown hover card with the finding, the law behind it and the exposure in ringgit."""
     if not text.strip():
         return None
     target = next((d for d in diagnostics if _pos_in_range(position, d["range"])), None)
@@ -50,15 +51,13 @@ def build_hover_response(
         lines.extend(
             [
                 f"- **Diagnostic (`{target['code']}`):** {target['message']}",
-                f"- **Statutes / Spans:** `{', '.join(data.get('statute_ids') or ['Statutory Lattice'])}` (`{', '.join(data.get('span_ids') or ['SPAN-ACT-388-SEC-63-V1'])}`)",
-                f"- **Prevalence:** {data.get('prevalence_note', 'Act 388 s. 63: Authoritative BM text prevails.')}",
+                f"- **Statutes / Spans:** `{', '.join(data.get('statute_ids') or ['Statutory Lattice'])}` (`{', '.join(data.get('span_ids') or ['-'])}`)",
+                f"- **Language:** {data.get('prevalence_note', LANGUAGE_NOTE)}",
                 f"- **Suggested wording (EN | BM):** {data.get('replacement_en_bm', '')}",
             ]
         )
     else:
-        lines.append(
-            "- **Prevalence:** Act 388 s. 63 — Authoritative BM text prevails on ambiguity."
-        )
+        lines.append(f"- **Language:** {LANGUAGE_NOTE}")
     safe_md = scrub_malaysian_pii("\n".join(lines)).masked_text
     return {"contents": {"kind": "markdown", "value": safe_md}}
 

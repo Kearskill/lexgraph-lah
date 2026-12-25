@@ -377,7 +377,7 @@ def _eval_xlsx_and_runtime_lsp(case: BenchmarkCase, subkind: str) -> tuple[bool,
         ok = (
             dl.rolled_over
             and dl.weekend_mode == "fri_sat"
-            and dl.effective_due_at.date() == date(2026, 8, 30)
+            and dl.effective_due_at.date() == date(2026, 8, 29)
         )
         return ok, f"KKT|{dl.effective_due_at.date()}|{ok}"
     if subkind == "sabah_sarawak":
@@ -478,7 +478,7 @@ def _eval_xlsx_and_runtime_lsp(case: BenchmarkCase, subkind: str) -> tuple[bool,
         )[0][0]["result"]
         ok = (
             hov is not None
-            and "Act 388 s. 63" in hov["contents"]["value"]
+            and "Act 32 s. 6" in hov["contents"]["value"]
             and "RM " in hov["contents"]["value"]
         )
         return ok, f"LSPHOV|{ok}"

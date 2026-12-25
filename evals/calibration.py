@@ -457,10 +457,10 @@ def get_oblique_stress_dataset() -> list[CalibrationSample]:
             territorial_scope="Sabah",
             expected_in_scope=True,
             expected_node_ids={
-                "SABAH-CAP67-SEC-104-V1",
-                "SABAH-CAP67-SEC-104-V1-BM",
+                "SABAH-CAP67-SEC-104-V2",
+                "SABAH-CAP67-SEC-104-V2-BM",
             },
-            forbidden_node_ids={"EA-1955-SEC-60A-V1", "SARAWAK-CAP76-SEC-105-V1"},
+            forbidden_node_ids={"EA-1955-SEC-60A-V1", "SARAWAK-CAP76-SEC-105-V2"},
         ),
         CalibrationSample(
             sample_id="OBL-12-OCR-STAMP-DUTY",

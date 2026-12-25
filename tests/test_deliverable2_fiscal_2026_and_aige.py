@@ -182,7 +182,7 @@ def test_act53_myinvois_tables_carveout_72h_and_penalties():
 def test_aige_voluntary_modality_bnm_outsourcing_and_cypher_bilingual():
     """
     Verifies MOSTI AIGE VOLUNTARY_GUIDELINE separation from mandatory BNM Outsourcing
-    breaches, Act 388 s. 63 alignment across all new EN/BM pairs, and parameterized
+    breaches, Act 32 s. 6 alignment across all new EN/BM pairs, and parameterized
     Cypher output containing regime_code and carve_out_metadata_json.
     """
     store = get_default_temporal_store()

@@ -1,6 +1,6 @@
 """
 Phase 1 Git Archeology Property Suite — Unicode Canonicalization, SLA Regexes,
-Deal-Room Fiscal/DAG/Playbook Rules, and Act 388 s. 63 Bilingual Critic (`HIST-23`..`HIST-35`, `HIST-37`..`HIST-38`).
+Deal-Room Fiscal/DAG/Playbook Rules, and Act 32 s. 6 Bilingual Critic (`HIST-23`..`HIST-35`, `HIST-37`..`HIST-38`).
 """
 
 from __future__ import annotations
@@ -549,7 +549,7 @@ def test_hist35_playbook_sorts_clauses_by_the_facts_of_the_readers(
     assert ok_bad is False and err is not None
 
 
-# --- HIST-37 / HIST-38: Act 388 s. 63 exemption masking & RM multiplier / deadline parity ---
+# --- HIST-37 / HIST-38: Act 32 s. 6 exemption masking & RM multiplier / deadline parity ---
 
 
 @given(

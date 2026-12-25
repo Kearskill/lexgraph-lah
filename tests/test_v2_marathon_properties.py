@@ -622,7 +622,7 @@ def test_prop_lsp_hover_contains_act388_and_rm(cap: int) -> None:
         }
     )[0][0]["result"]
     assert hov is not None
-    assert "Act 388 s. 63" in hov["contents"]["value"]
+    assert "Act 32 s. 6" in hov["contents"]["value"]
     assert "RM " in hov["contents"]["value"]
 
 

@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from lexgraph_lah.compliance.sla_cascade import get_kuala_lumpur_tz
+from lexgraph_lah.core.rules import SHORT_PERIOD_DAYS
 from lexgraph_lah.runtime.holidays_data import (
     holidays_for_territory,
     normalize_territory,
@@ -63,7 +64,9 @@ def compute_statutory_deadline(
     """
     Computes exact statutory deadline under Act 388 s. 54:
       - Hour-denominated clocks (`1h`, `6h`, `72h`) run continuously in wall-clock MYT hours.
-      - Day/year periods exclude trigger day and roll past weekly rest days & gazetted holidays.
+      - Day/year periods exclude the trigger day. One that ends on the weekly holiday (Sunday,
+        or Friday in some States) or a public holiday ends on the next ordinary day.
+      - In a period of up to six days those holidays are not counted at all.
     """
     if amount < 0:
         raise ValueError("Statutory deadline amount must be non-negative.")
@@ -96,21 +99,24 @@ def compute_statutory_deadline(
     )
     holiday_map = holidays_for_territory(canon_terr, extra_holidays=extra_holidays)
 
-    eff_date = raw_date
     reasons: list[str] = []
-    while True:
-        cur_rest_days, cur_wmode = weekly_rest_days(
-            canon_terr, eff_date, weekend_override
-        )
-        if eff_date.weekday() not in cur_rest_days and eff_date not in holiday_map:
-            break
-        r_bits: list[str] = []
-        if eff_date.weekday() in cur_rest_days:
-            r_bits.append(f"Weekly rest ({cur_wmode})")
-        if eff_date in holiday_map:
-            r_bits.append(holiday_map[eff_date])
-        reasons.append(f"{eff_date.isoformat()}: {', '.join(r_bits)}")
-        eff_date += timedelta(days=1)
+
+    def next_ordinary_day(day: date) -> date:
+        while True:
+            rest_days, _ = weekly_rest_days(canon_terr, day, weekend_override)
+            why = [f"Weekly holiday ({day:%A})"] if day.weekday() in rest_days else []
+            why += [holiday_map[day]] if day in holiday_map else []
+            if not why:
+                return day
+            reasons.append(f"{day.isoformat()}: {', '.join(why)}")
+            day += timedelta(days=1)
+
+    if unit == "days" and amount <= SHORT_PERIOD_DAYS:
+        eff_date = trig.date()
+        for _ in range(amount):
+            eff_date = next_ordinary_day(eff_date + timedelta(days=1))
+    else:
+        eff_date = next_ordinary_day(raw_date)
 
     _, eff_wmode = weekly_rest_days(canon_terr, eff_date, weekend_override)
     eff_due = datetime(

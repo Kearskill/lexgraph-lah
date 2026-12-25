@@ -77,7 +77,7 @@ def test_pareto_packages_satisfy_active_statutory_bounds_and_z3_proof() -> None:
         assert (
             pkg.terms.data_retention_post_termination_days <= floors.max_retention_days
         )
-        assert "Act 388 s. 63" in pkg.clause_bm
+        assert "Had Liabiliti" in pkg.clause_bm
         assert "RM " in pkg.clause_en
 
     # Fast-close minimum floor must minimize L1 delta relative to the others

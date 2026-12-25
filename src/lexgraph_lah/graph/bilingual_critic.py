@@ -22,17 +22,17 @@ from lexgraph_lah.telemetry.tracer import measure_latency_ms
 if TYPE_CHECKING:
     from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 
-ACT_388_SECTION_63_BASIS = (
-    "Interpretation Acts 1948 and 1967 [Act 388], s. 63: Where a statute or subsidiary "
-    "instrument exists in both the national language (Bahasa Melayu) and English, the "
-    "designated authoritative text prevails in the event of any conflict or divergence in legal meaning."
+LANGUAGE_BASIS = (
+    "National Language Acts 1963/67 [Act 32], s. 6: laws are made in Malay and in English. "
+    "The Malay text counts unless the English text has been prescribed for that law. The texts "
+    "of the corpus are LexGraph's summaries: check a difference against the official texts."
 )
 _MOD_RES = dict(
     _rl.compile_regex_dsl(r"""
 en_ex|\b(?:need\s+not|not\s+(?:be\s+)?(?:required|obliged|obligated)\s+to|no\s+(?:duty|obligation|requirement)\s+to|under\s+no\s+obligation\s+to|exempt(?:ed)?\s+from|shall\s+not\s+be\s+(?:required|obliged|obligated)\s+to)\b
 en_pr|\b(?:shall\s+not|shall\s+be\s+no|must\s+not|may\s+not|cannot|prohibited\s+from|no\s+(?:\w+\s+){1,4}shall)\b
 en_ob|\b(?:shall|must|is\s+required\s+to|are\s+required\s+to|mandates?|directly\s+bound|is\s+bound\s+to|are\s+bound\s+to)\b
-en_pe|\b(?:may|is\s+entitled\s+to|are\s+entitled\s+to|at\s+(?:its|his|her|their)\s+discretion|permitted\s+to)\b
+en_pe|\b(?:may(?!\s+(?:19|20)\d\d)|is\s+entitled\s+to|are\s+entitled\s+to|at\s+(?:its|his|her|their)\s+discretion|permitted\s+to)\b
 ms_ex|\b(?:(?<!yang\s)tidak\s+(?:perlu|wajib|diwajibkan|dikehendaki)|tiada\s+kewajipan(?:\s+untuk)?|dikecualikan\s+daripada)\b
 ms_pr|\b(?:tidak\s+boleh|dilarang|tiada\s+(?:\w+\s+){0,5}boleh|tanpa\s+diskriminasi)\b
 ms_ob|\b(?:hendaklah|wajib|mewajibkan|mesti|terikat\s+secara\s+langsung|dikehendaki)\b
@@ -185,7 +185,7 @@ def audit_bilingual_pair(
     en_text: str | None = None,
     bm_text: str | None = None,
 ) -> _d.BilingualDivergenceReport:
-    """Deterministic zero-token Act 388 s. 63 Bilingual Divergence Critic."""
+    """Compares the English and the Malay text of a provision, without a language model."""
     eff_d = as_of_date or today()
     bck: tuple[Any, ...] | None = (
         (
@@ -311,9 +311,9 @@ def audit_bilingual_pair(
             status: Literal[
                 "ALIGNED", "DIVERGENCE_DETECTED", "SINGLE_LANGUAGE_ONLY"
             ] = "SINGLE_LANGUAGE_ONLY"
-            sp_p = f"Single-language provision ({r_pid}); no paired translation available for Act 388 s. 63 cross-check. Authoritative: {auth_lbl}."
+            sp_p = f"Single-language provision ({r_pid}); there is no other language version to compare. Authoritative: {auth_lbl}."
             sp_r = f"Only one language version was found for {r_num} {r_sec}."
-            tid = "act388-single-lang"
+            tid = "single-language"
         else:
             es, bs, soft = set(en_m), set(bm_m), {"PERMISSION", "EXEMPTION"}
 
@@ -361,9 +361,9 @@ def audit_bilingual_pair(
                     "MODALITY",
                     "DEONTIC_MODALITY_MISMATCH",
                     _d.RiskSeverity.HIGH,
-                    f"Under Act 388 s. 63, the {auth_lbl} text ({auth_nid}) governs: apply {bm_m if auth_l == 'ms' else en_m} modality.",
-                    f"Deontic modality conflict between EN {en_m} and BM {bm_m}. Pursuant to Act 388 s. 63, {auth_lbl} ({auth_nid}) prevails.",
-                    f"The English and Bahasa Melayu versions disagree on whether this rule is mandatory or optional. Under Malaysian law (Act 388), the {auth_lbl} wording applies.",
+                    f"Under Act 32 s. 6, the {auth_lbl} text ({auth_nid}) governs: apply {bm_m if auth_l == 'ms' else en_m} modality.",
+                    f"Deontic modality conflict between EN {en_m} and BM {bm_m}. Pursuant to Act 32 s. 6, {auth_lbl} ({auth_nid}) prevails.",
+                    f"The English and Bahasa Melayu versions disagree on whether this rule is mandatory or optional. Under Malaysian law (Act 32), the {auth_lbl} wording applies.",
                 )
             if (ed := _extract_deadlines(en_t)) != (bd := _extract_deadlines(bm_t)):
                 eds, bds = _fmt_dl(ed), _fmt_dl(bd)
@@ -371,7 +371,7 @@ def audit_bilingual_pair(
                     "DEADLINE",
                     "NUMERIC_DEADLINE_DISCREPANCY",
                     _d.RiskSeverity.HIGH,
-                    f"Under Act 388 s. 63, {auth_lbl} ({auth_nid}) governs time/numeric bounds: EN=[{eds}] vs BM=[{bds}].",
+                    f"Under Act 32 s. 6, {auth_lbl} ({auth_nid}) governs time/numeric bounds: EN=[{eds}] vs BM=[{bds}].",
                     f"Timeframe/numeric mismatch detected: EN specifies [{eds}] while BM specifies [{bds}]. Follow {auth_lbl} ({auth_nid}).",
                     f"The English ({eds}) and Bahasa Melayu ({bds}) versions state different time limits. The {auth_lbl} rule counts.",
                 )
@@ -383,8 +383,8 @@ def audit_bilingual_pair(
                     "PENALTY",
                     "PENALTY_CEILING_DISCREPANCY",
                     _d.RiskSeverity.CRITICAL,
-                    f"Under Act 388 s. 63, {auth_lbl} ({auth_nid}) governs statutory fine ceiling: EN=[{ers}] vs BM=[{brs}].",
-                    f"Monetary penalty ceiling discrepancy: EN states [{ers}] vs BM [{brs}]. {auth_lbl} text prevails under Act 388 s. 63.",
+                    f"Under Act 32 s. 6, {auth_lbl} ({auth_nid}) governs statutory fine ceiling: EN=[{ers}] vs BM=[{brs}].",
+                    f"Monetary penalty ceiling discrepancy: EN states [{ers}] vs BM [{brs}]. {auth_lbl} text prevails under Act 32 s. 6.",
                     f"The maximum fine differs between English ({ers}) and Bahasa Melayu ({brs}). The {auth_lbl} limit applies.",
                 )
             if (eu := _extract_subclauses(en_t, "en")) != (
@@ -395,7 +395,7 @@ def audit_bilingual_pair(
                     "SUBCLAUSE",
                     "MISSING_SUBCLAUSE",
                     _d.RiskSeverity.HIGH,
-                    f"Under Act 388 s. 63, rely on {auth_lbl} ({auth_nid}); missing_in_bm={mib}, missing_in_en={mie}.",
+                    f"Under Act 32 s. 6, rely on {auth_lbl} ({auth_nid}); missing_in_bm={mib}, missing_in_en={mie}.",
                     f"Structural sub-clause mismatch between paired texts (EN only: {mib or 'none'}; BM only: {mie or 'none'}).",
                     f"One language version contains an extra sub-section or proviso that is missing from the translation. Follow the {auth_lbl} version.",
                 )
@@ -405,7 +405,7 @@ def audit_bilingual_pair(
                 (
                     f"ACT 388 DIVERGENCE ({len(issues)} issue(s)) in {r_num} {r_sec}: "
                     + "; ".join(i.divergence_type for i in issues)
-                    + f". Authoritative precedence: {auth_lbl} ({auth_nid}) under Act 388 s. 63."
+                    + f". Authoritative precedence: {auth_lbl} ({auth_nid}) under Act 32 s. 6."
                 )
                 if issues
                 else f"ACT 388 ALIGNED: EN ({en_m or ['STATEMENT']}) and BM ({bm_m or ['STATEMENT']}) texts for {r_num} {r_sec} match across deontic modality, deadlines, penalties, and sub-clauses. Authoritative: {auth_lbl} ({auth_nid})."
@@ -423,7 +423,7 @@ def audit_bilingual_pair(
         as_of_date=eff_d,
         authoritative_language=auth_l,
         authoritative_node_id=auth_nid,
-        act_388_authority_basis=ACT_388_SECTION_63_BASIS,
+        authority_basis=LANGUAGE_BASIS,
         alignment_status=status,
         has_divergence=bool(issues),
         en_node_id=en_node.node_id if en_node else None,

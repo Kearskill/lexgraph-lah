@@ -2,7 +2,7 @@
 v1.0.0 Expansion Benchmark Scenarios (`BENCH-43`..`BENCH-100`, 58 curated scenarios).
 
 Extends the 42 baseline scenarios in `evals/run_benchmark.py` to 100 total scenarios
-covering all 24 enacted Malaysian statutory regimes, bilingual Act 388 s. 63 crosswalks,
+covering all 24 enacted Malaysian statutory regimes, bilingual Act 32 s. 6 crosswalks,
 territorial isolation, multi-document Deal-Room precedence & flow-down conflicts,
 OOXML Omnibus Addendum synthesis, foreign-law out-of-scope abstentions, and Unicode
 homoglyph / bidi firewall defenses.
@@ -914,7 +914,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             contract_text="MSA specifies Kuala Lumpur High Court while SOW mandates Kuching Sarawak and foreign seat.",
             expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={
-                "SARAWAK-CAP76-SEC-105-V1",
+                "SARAWAK-CAP76-SEC-105-V2",
                 "EA-1955-SEC-60A-V1",
             },
             forbidden_statute_ids={"ACT-882-SEC-35-V1"},
@@ -1171,9 +1171,9 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             check_kind="deontic_lattice_case",
             contract_text="Sabah state employment contract overtime hours under Cap. 67.",
             expected_overall_risk=RiskSeverity.LOW,
-            expected_active_statute_ids={"SABAH-CAP67-SEC-104-V1"},
-            forbidden_statute_ids={"SARAWAK-CAP76-SEC-105-V1", "EA-1955-SEC-60A-V1"},
-            metadata={"expected_bounds": {"max_weekly_work_hours": 48.0}},
+            expected_active_statute_ids={"SABAH-CAP67-SEC-104-V2"},
+            forbidden_statute_ids={"SARAWAK-CAP76-SEC-105-V2", "EA-1955-SEC-60A-V1"},
+            metadata={"expected_bounds": {"max_weekly_work_hours": 45.0}},
         ),
         BenchmarkCase(
             case_id="BENCH-92-SARAWAK-CAP76-ISOLATION",
@@ -1185,9 +1185,9 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             check_kind="deontic_lattice_case",
             contract_text="Sarawak state employment contract overtime hours under Cap. 76.",
             expected_overall_risk=RiskSeverity.LOW,
-            expected_active_statute_ids={"SARAWAK-CAP76-SEC-105-V1"},
-            forbidden_statute_ids={"SABAH-CAP67-SEC-104-V1", "EA-1955-SEC-60A-V1"},
-            metadata={"expected_bounds": {"max_weekly_work_hours": 48.0}},
+            expected_active_statute_ids={"SARAWAK-CAP76-SEC-105-V2"},
+            forbidden_statute_ids={"SABAH-CAP67-SEC-104-V2", "EA-1955-SEC-60A-V1"},
+            metadata={"expected_bounds": {"max_weekly_work_hours": 45.0}},
         ),
         BenchmarkCase(
             case_id="BENCH-93-LABUAN-ACT704-OFFSHORE",
@@ -1202,27 +1202,27 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "offshore financial business in or from Labuan."
             ),
             expected_overall_risk=RiskSeverity.LOW,
-            expected_active_statute_ids={"LABUAN-FSA-SEC-10-V1"},
+            expected_active_statute_ids={"LABUAN-FSA-SEC-87-V1"},
             forbidden_statute_ids={
-                "SABAH-CAP67-SEC-104-V1",
-                "SARAWAK-CAP76-SEC-105-V1",
+                "SABAH-CAP67-SEC-104-V2",
+                "SARAWAK-CAP76-SEC-105-V2",
             },
             metadata={"expect_node_hit": True},
         ),
         BenchmarkCase(
-            case_id="BENCH-94-ACT388-S63-BM-PREVALENCE",
-            title="Act 388 s. 63 Interpretation Acts Bilingual Malay/English Authoritative Retrieval",
+            case_id="BENCH-94-ACT32-LANGUAGE-OF-LAWS",
+            title="Which Language Version of a Law Counts: National Language Acts [Act 32] s. 6",
             reference_date=date(2026, 9, 15),
             act_filter=None,
-            regimes=["ACT_388"],
+            regimes=["ACT_32"],
             territorial_scope="All Malaysia",
             check_kind="retrieval_abstention",
             contract_text=(
-                "Interpretation Acts 1948 and 1967 Act 388 section 63 authoritative national "
-                "language Bahasa Melayu text prevails upon conflict."
+                "Which language version of an Act of Parliament is the authoritative text, the "
+                "national language or English?"
             ),
             expected_overall_risk=RiskSeverity.LOW,
-            expected_active_statute_ids={"ACT-388-SEC-63-V1"},
+            expected_active_statute_ids={"ACT-32-SEC-6-V1"},
             forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             metadata={"expect_node_hit": True},
         ),

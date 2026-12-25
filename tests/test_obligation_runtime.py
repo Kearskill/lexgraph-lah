@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Self
 
 import pytest
 
+from lexgraph_lah.core.rules import roll_act_388_s54
 from lexgraph_lah.runtime import (
     MALAYSIA_TERRITORIES,
     MYT_TZ,
@@ -74,7 +75,8 @@ class _PgSQLiteAdapterConn:
 def test_16_territories_fri_sat_vs_sat_sun_and_exact_hour_clocks() -> None:
     assert len(MALAYSIA_TERRITORIES) == 16
     # 2026-08-31 is Monday (Merdeka Day!). Trigger 2026-08-29 + 2d = 2026-08-31 (Merdeka) -> 2026-09-01
-    # Also test 2026-08-24 + 4d = 2026-08-28 (Friday): Kelantan (fri_sat) rolls Fri(28)+Sat(29) -> Sun 2026-08-30; KL stays Fri 2026-08-28
+    # Four days from 2026-08-24: holidays are not counted in so short a period (s. 54(1)(d)).
+    # Tuesday 25 is Maulidur Rasul, and Friday 28 is the weekly holiday in Kelantan.
     trig = datetime(2026, 8, 24, 10, 30, tzinfo=MYT_TZ)
     kl_dl = compute_statutory_deadline(trig, amount=4, unit="days", territory="KL")
     kel_dl = compute_statutory_deadline(
@@ -83,8 +85,8 @@ def test_16_territories_fri_sat_vs_sat_sun_and_exact_hour_clocks() -> None:
     joh_fri = compute_statutory_deadline(
         trig, amount=4, unit="days", territory="Johor", weekend_override="fri_sat"
     )
-    assert kl_dl.effective_due_at.date() == date(2026, 8, 28)
-    assert kl_dl.rolled_over is False
+    assert kl_dl.effective_due_at.date() == date(2026, 8, 29)
+    assert kl_dl.rollover_days == 1
     assert kel_dl.effective_due_at.date() == date(2026, 8, 30)
     assert kel_dl.rolled_over is True
     assert joh_fri.effective_due_at.date() == date(2026, 8, 30)
@@ -122,6 +124,25 @@ def test_16_territories_fri_sat_vs_sat_sun_and_exact_hour_clocks() -> None:
     assert leap_dl.effective_due_at.date() == date(2025, 2, 28)
 
 
+def test_a_legal_deadline_that_ends_on_a_saturday_is_not_extended() -> None:
+    def due(day: date, territory: str) -> date:
+        trigger = datetime(day.year, day.month, day.day, 9, 0, tzinfo=MYT_TZ)
+        return compute_statutory_deadline(
+            trigger, amount=30, unit="days", territory=territory
+        ).effective_due_at.date()
+
+    friday, saturday, sunday = (date(2026, 10, day) for day in (2, 3, 4))
+    month = timedelta(days=30)
+    assert due(saturday - month, "Selangor") == saturday
+    assert due(sunday - month, "Selangor") == date(2026, 10, 5)
+    assert due(friday - month, "Kedah") == saturday
+    assert due(sunday - month, "Kedah") == sunday
+    assert roll_act_388_s54(saturday - month, 30) == (saturday, saturday)
+    assert roll_act_388_s54(sunday - month, 30) == (sunday, date(2026, 10, 5))
+    # Up to six days: the Sunday in between is not counted.
+    assert roll_act_388_s54(date(2026, 10, 1), 5)[1] == date(2026, 10, 7)
+
+
 def test_every_duty_follows_its_events_and_reaches_the_calendar() -> None:
     rec = compile_obligations(
         document_id="CONTRACT-2026-MY",
@@ -134,7 +155,7 @@ def test_every_duty_follows_its_events_and_reaches_the_calendar() -> None:
     assert len(rec.obligations) == len(OBLIGATION_CATALOG) == 10
     assert all(o.state == "DORMANT" for o in rec.obligations)
 
-    # 1. CONTRACT_SIGNED (2026-07-29 + 30d = 2026-08-28 Fri -> rolls to 2026-08-30 Sun, but 2026-08-31 Merdeka; Sun 08-30 is active work day in Johor fri_sat!)
+    # 1. CONTRACT_SIGNED: 2026-07-29 + 30 days is a Friday, here the weekly holiday.
     rec, r1 = apply_obligation_event(
         rec,
         ObligationEvent(

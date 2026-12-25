@@ -75,9 +75,12 @@ B2E | pengurusan risiko teknologi | risk management in technology;rmit;bnm
 B2E | perkhidmatan awan | cloud;cloud audit;exit plan
 B2E | pelan keluar | exit plan;cloud;bnm rmit
 B2E | walau apa pun | notwithstanding;override
-B2E | akta tafsiran | interpretation acts;act 388;authoritative text;section 63
-B2E | akta 388 | act 388;interpretation acts;section 63
-B2E | teks sahih | authoritative text;act 388;section 63
+B2E | akta tafsiran | interpretation acts;act 388;computation of time;section 54
+B2E | akta 388 | act 388;interpretation acts;computation of time;section 54
+B2E | pengiraan masa | computation of time;act 388;section 54
+B2E | akta bahasa kebangsaan | national language acts;act 32;authoritative text
+B2E | akta 32 | act 32;national language acts
+B2E | teks sahih | authoritative text;act 32;national language acts;section 6
 B2E | labuan | labuan;act 704;labuan financial services
 B2E | akta 704 | act 704;labuan financial services;labuan
 B2E | akta perdagangan elektronik | electronic commerce act 2006;act 658;electronic message
@@ -181,9 +184,12 @@ E2B | commissioner | pesuruhjaya
 E2B | cross-border | rentas sempadan;pemindahan data
 E2B | hours | jam
 E2B | days | hari
-E2B | interpretation acts | akta tafsiran;akta 388;teks sahih;seksyen 63
-E2B | act 388 | akta 388;akta tafsiran;seksyen 63
-E2B | authoritative text | teks sahih;akta 388
+E2B | interpretation acts | akta tafsiran;akta 388;pengiraan masa;seksyen 54
+E2B | act 388 | akta 388;akta tafsiran;pengiraan masa;seksyen 54
+E2B | computation of time | pengiraan masa;akta 388;seksyen 54
+E2B | national language acts | akta bahasa kebangsaan;akta 32;teks sahih
+E2B | act 32 | akta 32;akta bahasa kebangsaan
+E2B | authoritative text | teks sahih;akta 32;akta bahasa kebangsaan;seksyen 6
 E2B | labuan | labuan;akta 704;perkhidmatan kewangan labuan
 E2B | act 704 | akta 704;perkhidmatan kewangan labuan;labuan
 E2B | electronic commerce act | akta perdagangan elektronik 2006;akta 658;mesej elektronik
@@ -233,6 +239,7 @@ XWK | act 265 | act 265;akta 265;employment act 1955;akta kerja 1955
 XWK | sabah cap67 | cap. 67;sabah labour ordinance;ordinan buruh sabah
 XWK | sarawak cap76 | cap. 76;sarawak labour ordinance;ordinan buruh sarawak
 XWK | federal constitution | federal constitution;perlembagaan persekutuan
+XWK | act 32 | act 32;akta 32;national language acts 1963/67;national language acts;akta bahasa kebangsaan 1963/67;akta bahasa kebangsaan
 XWK | act 388 | act 388;akta 388;interpretation acts 1948 and 1967;akta tafsiran 1948 dan 1967
 XWK | act 704 | act 704;akta 704;labuan financial services and securities act 2010;akta perkhidmatan kewangan dan sekuriti labuan 2010
 XWK | act 658 | act 658;akta 658;electronic commerce act 2006;akta perdagangan elektronik 2006

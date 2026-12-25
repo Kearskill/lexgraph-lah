@@ -129,15 +129,17 @@ def weekly_rest_days(
     ref_date: date,
     weekend_override: Literal["auto", "fri_sat", "sat_sun"] = "auto",
 ) -> tuple[set[int], str]:
-    """Returns Python `weekday()` set (`{4,5}` Fri-Sat or `{5,6}` Sat-Sun) & label."""
-    if weekend_override in {"fri_sat", "sat_sun"}:
-        return ({4, 5} if weekend_override == "fri_sat" else {5, 6}), weekend_override
-    c = normalize_territory(territory)
-    return (
-        ({4, 5}, "fri_sat")
-        if (c in FRI_SAT_STATES or (c == "Johor" and ref_date < date(2025, 1, 1)))
-        else ({5, 6}, "sat_sun")
-    )
+    """The weekly holiday as a `weekday()` set, and the weekend it belongs to.
+
+    Act 388 s. 3: it is Sunday, or Friday in a State that observes Friday. The Saturday of a
+    weekend is an ordinary day when a legal period is counted.
+    """
+    mode: str = weekend_override
+    if mode not in {"fri_sat", "sat_sun"}:
+        c = normalize_territory(territory)
+        friday = c in FRI_SAT_STATES or (c == "Johor" and ref_date < date(2025, 1, 1))
+        mode = "fri_sat" if friday else "sat_sun"
+    return ({4} if mode == "fri_sat" else {6}), mode
 
 
 def holidays_for_territory(

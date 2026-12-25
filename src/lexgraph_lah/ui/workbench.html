@@ -1181,7 +1181,7 @@
             <div class="panel-header">
               <div>
                 <h2 class="panel-title">Post-Signing Obligation Automaton (16-Territory Act 388 s. 54)</h2>
-                <p class="panel-sub">Deterministic Mealy state ledger with Fri-Sat vs Sat-Sun weekend rollover, CAS versioning, Ed25519 receipts, and RFC 5545 .ics export.</p>
+                <p class="panel-sub">Tracks what is due after signing. A legal deadline that ends on the weekly holiday (Sunday, or Friday in some States) or a public holiday moves to the next day; a Saturday does not. With signed receipts and calendar (.ics) export.</p>
               </div>
               <div class="btn-toolbar">
                 <button id="downloadOblIcsBtn" type="button" class="btn btn-secondary btn-sm" onclick="downloadObligationsIcs()">Download .ics</button>
@@ -1192,30 +1192,30 @@
               <div class="field">
                 <label for="oblTerritorySelect" class="field-label">Malaysian Territory (Act 388 s. 54)</label>
                 <select id="oblTerritorySelect" class="select">
-                  <option value="W.P. Kuala Lumpur" selected>W.P. Kuala Lumpur (Sat-Sun)</option>
-                  <option value="Johor">Johor (Fri-Sat override supported)</option>
-                  <option value="Kedah">Kedah (Fri-Sat)</option>
-                  <option value="Kelantan">Kelantan (Fri-Sat)</option>
-                  <option value="Terengganu">Terengganu (Fri-Sat)</option>
-                  <option value="Selangor">Selangor (Sat-Sun)</option>
-                  <option value="Pulau Pinang">Pulau Pinang (Sat-Sun)</option>
-                  <option value="Perak">Perak (Sat-Sun)</option>
-                  <option value="Pahang">Pahang (Sat-Sun)</option>
-                  <option value="Negeri Sembilan">Negeri Sembilan (Sat-Sun)</option>
-                  <option value="Melaka">Melaka (Sat-Sun)</option>
-                  <option value="Perlis">Perlis (Sat-Sun)</option>
-                  <option value="Sabah">Sabah (Sat-Sun)</option>
-                  <option value="Sarawak">Sarawak (Sat-Sun)</option>
-                  <option value="W.P. Labuan">W.P. Labuan (Sat-Sun)</option>
-                  <option value="W.P. Putrajaya">W.P. Putrajaya (Sat-Sun)</option>
+                  <option value="W.P. Kuala Lumpur" selected>W.P. Kuala Lumpur (Sunday)</option>
+                  <option value="Johor">Johor (Sunday; Friday before 2025)</option>
+                  <option value="Kedah">Kedah (Friday)</option>
+                  <option value="Kelantan">Kelantan (Friday)</option>
+                  <option value="Terengganu">Terengganu (Friday)</option>
+                  <option value="Selangor">Selangor (Sunday)</option>
+                  <option value="Pulau Pinang">Pulau Pinang (Sunday)</option>
+                  <option value="Perak">Perak (Sunday)</option>
+                  <option value="Pahang">Pahang (Sunday)</option>
+                  <option value="Negeri Sembilan">Negeri Sembilan (Sunday)</option>
+                  <option value="Melaka">Melaka (Sunday)</option>
+                  <option value="Perlis">Perlis (Sunday)</option>
+                  <option value="Sabah">Sabah (Sunday)</option>
+                  <option value="Sarawak">Sarawak (Sunday)</option>
+                  <option value="W.P. Labuan">W.P. Labuan (Sunday)</option>
+                  <option value="W.P. Putrajaya">W.P. Putrajaya (Sunday)</option>
                 </select>
               </div>
               <div class="field">
-                <label for="oblWeekendSelect" class="field-label">Weekend Schedule</label>
+                <label for="oblWeekendSelect" class="field-label">Weekly Holiday</label>
                 <select id="oblWeekendSelect" class="select">
-                  <option value="auto" selected>Auto (Gazetted by Territory)</option>
-                  <option value="fri_sat">Fri-Sat (Legacy Johor / KKT)</option>
-                  <option value="sat_sun">Sat-Sun (KL / Post-2025 Johor)</option>
+                  <option value="auto" selected>By State</option>
+                  <option value="fri_sat">Friday</option>
+                  <option value="sat_sun">Sunday</option>
                 </select>
               </div>
               <div class="btn-toolbar" style="padding-bottom:2px;">
@@ -1469,7 +1469,7 @@
           <div class="inspector-header-top">
             <div>
               <h2 style="font-size:var(--text-base);font-weight:var(--weight-semibold);">Evidence &amp; Bilingual Inspector</h2>
-              <p id="drawerSubtitle" class="caption-text">ACT 388 s. 63 Crosswalk &amp; SourceSpan Provenance</p>
+              <p id="drawerSubtitle" class="caption-text">English and Malay summaries side by side, with their sources</p>
             </div>
             <button id="closeBilingualDrawerBtn" type="button" class="btn btn-ghost btn-sm" onclick="closeBilingualDrawer()" aria-label="Close Inspector">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1483,14 +1483,14 @@
           </div>
           <div class="btn-toolbar">
             <button type="button" class="btn btn-secondary btn-sm mono" onclick="openBilingualDrawer('PDPA-2010-SEC-9-V2')">PDPA s.9 (Aligned)</button>
-            <button type="button" class="btn btn-secondary btn-sm mono" onclick="openBilingualDrawer('ACT-574-SEC-420-V1')">Penal Code s.420 (Act 388)</button>
+            <button type="button" class="btn btn-secondary btn-sm mono" onclick="openBilingualDrawer('ACT-574-SEC-420-V1')">Penal Code s. 420</button>
           </div>
         </div>
 
         <div id="drawerContent" class="inspector-body">
           <div class="subpanel" style="display:flex;flex-direction:column;gap:var(--space-2);">
             <div class="kv-row">
-              <span class="bilingual-divergence-badge status-badge status-compliant">ACT 388 READY</span>
+              <span class="bilingual-divergence-badge status-badge status-compliant">READY</span>
               <span class="mono caption-text">Bilingual Crosswalk</span>
             </div>
             <div class="caption-text">Select any audited clause, active statute, or Cytoscape node to inspect English and Bahasa Melayu authoritative texts, divergence alerts, and SHA-256 provenance.</div>
@@ -1528,7 +1528,7 @@
         <span>Automated statutory information only; does not create an advocate-solicitor relationship under the Legal Profession Act 1976 [Act 166].</span>
       </div>
       <div class="footer-meta mono">
-        <span>Act 388 s. 63 Prevalence</span>
+        <span>Which language counts: Act 32 s. 6</span>
         <span>0.78 Abstention Gate</span>
         <span>&copy; 2026 Kearney Leith Julius</span>
       </div>

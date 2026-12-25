@@ -194,7 +194,7 @@ def test_lsp_stdio_roundtrip_incremental_utf16_hover_quickfix_and_symbols() -> N
     } <= codes
 
     hover_md = next(m for m in msgs if m.get("id") == 2)["result"]["contents"]["value"]
-    assert "Act 388 s. 63" in hover_md
+    assert "Act 32 s. 6" in hover_md
     assert "RM " in hover_md
 
     actions = next(m for m in msgs if m.get("id") == 3)["result"]
@@ -408,7 +408,7 @@ def test_mutation_killing_lsp_protocol_and_action_boundaries() -> None:
     hov_plain = build_hover_response(
         "Clean clause.", {"line": 0, "character": 2}, [], dummy_exp
     )
-    assert hov_plain is not None and "Act 388 s. 63" in hov_plain["contents"]["value"]
+    assert hov_plain is not None and "Act 32 s. 6" in hov_plain["contents"]["value"]
     _, _, exp2 = analyze_document(
         "u", "Clause 1: Maximum liability is capped at RM 50,000."
     )
@@ -424,5 +424,5 @@ def test_mutation_killing_lsp_protocol_and_action_boundaries() -> None:
     assert (
         hov_cap is not None
         and "Statutory Lattice" in hov_cap["contents"]["value"]
-        and "SPAN-ACT-388-SEC-63-V1" in hov_cap["contents"]["value"]
+        and "Act 32 s. 6" in hov_cap["contents"]["value"]
     )

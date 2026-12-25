@@ -44,7 +44,7 @@ async def test_benchmark_runner_mock_mode_and_markdown_table():
     assert "BENCH-17-PREFLIGHT-PII-SCRUB-GATE" in report
     assert "BENCH-18-BITEMPORAL-PU-GAZETTE-TRANSITION" in report
     assert "BENCH-19-LINEAGE-DIFF-AND-DELTA-IMPACT" in report
-    assert "BENCH-20-ACT388-BILINGUAL-DIVERGENCE" in report
+    assert "BENCH-20-BILINGUAL-DIVERGENCE" in report
     assert "BENCH-21-OOXML-HIDDEN-CLAUSE-QUARANTINE" in report
     assert "BENCH-22-BILINGUAL-IPI-NEUTRALIZATION" in report
     assert "BENCH-23-SABAH-PENINSULAR-DEONTIC-DIVERGENCE" in report

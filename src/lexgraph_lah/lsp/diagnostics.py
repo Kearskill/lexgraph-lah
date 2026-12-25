@@ -28,10 +28,7 @@ _SEVERITY = {
     RiskSeverity.HIGH: _ERROR,
     RiskSeverity.MEDIUM: _WARNING,
 }
-_PREVALENCE = (
-    "Act 388 s. 63: Authoritative BM text prevails over English translation where "
-    "enacted in BM."
-)
+LANGUAGE_NOTE = "The Malay text of a law counts unless the English text was prescribed (Act 32 s. 6)."
 _CAP_SENTENCE_RE = re.compile(
     r"[^.;\n]*\b(?:cap(?:ped)?|limited\s+to|shall\s+not\s+exceed|maximum\s+liability"
     r"|aggregate\s+liability|tidak\s+(?:boleh\s+)?melebihi|had\s+liabiliti|dihadkan)\b"
@@ -97,7 +94,7 @@ def analyze_document(
             "span_ids": _spans(node_ids),
             "replacement_en_bm": wording,
             "exposure_gap_myr": str(exposure.unhedged_exposure_gap_myr),
-            "prevalence_note": _PREVALENCE,
+            "prevalence_note": LANGUAGE_NOTE,
         }
         if edits:
             data["fix"] = [

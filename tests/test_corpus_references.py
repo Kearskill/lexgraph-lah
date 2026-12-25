@@ -136,13 +136,6 @@ def test_the_full_citation_names_the_act_once() -> None:
 
 
 # Summaries that still differ between the languages. Remove each one as it is corrected.
-_KNOWN_TO_DIFFER = {
-    "ACT-574-SEC-420-V1",
-    "EA-1955-SEC-60A-V1",
-    "FC-ART-8-V1",
-}
-
-
 def test_english_and_malay_summaries_say_the_same() -> None:
     differ = {
         node_id
@@ -151,4 +144,4 @@ def test_english_and_malay_summaries_say_the_same() -> None:
         and node.translation_node_id
         and audit_bilingual_pair(node, STORE.nodes[node.translation_node_id]).issues
     }
-    assert differ == _KNOWN_TO_DIFFER
+    assert not differ

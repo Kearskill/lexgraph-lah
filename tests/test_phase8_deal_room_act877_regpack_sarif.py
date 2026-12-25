@@ -462,11 +462,11 @@ async def test_regulatory_pack_json_docx_lexpack_and_tenant_pii_isolation(
         )
         assert (
             pack_a["pdpd_pack"][1]["act_388_s54_metadata"]["rolled_from_weekly_holiday"]
-            is True
+            is False
         )
         assert (
             pack_a["pdpd_pack"][1]["act_388_s54_metadata"]["effective_expiry_date"]
-            == "2026-03-23"
+            == "2026-03-21"  # a Saturday, which does not extend a period
         )
 
         # 2. Tenant B using the SAME audit_session_id -> ZERO rehydration leakage

@@ -194,7 +194,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
     spanning 24 statutory & subsidiary regimes (`Act 709`, `Act 854`, `BNM RMiT`,
     `Act 864/866/872/873/877/882`, `Act 694 s. 17A`, `Act 712`, `Act 758 s. 133`,
     `Act 599 Part IIIA`, `Act 378/53`, `Act 265/Sabah Cap. 67/Sarawak Cap. 76/Labuan 704`,
-    `Act 388 s. 63`, `MOSTI AIGE`), multi-document Deal-Room precedence & flow-down conflicts,
+    `Act 32 s. 6`, `MOSTI AIGE`), multi-document Deal-Room precedence & flow-down conflicts,
     bilingual OOXML Omnibus & Regulatory Pack generation, foreign-law abstentions, and
     Unicode/OOXML security firewall probes.
     """
@@ -787,9 +787,9 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={
                 "EA-1955-SEC-60A-V1",
-                "SABAH-CAP67-SEC-104-V1",
-                "SARAWAK-CAP76-SEC-105-V1",
-                "LABUAN-FSA-SEC-10-V1",
+                "SABAH-CAP67-SEC-104-V2",
+                "SARAWAK-CAP76-SEC-105-V2",
+                "LABUAN-FSA-SEC-87-V1",
                 "FC-ART-8-V1",
             },
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
@@ -909,17 +909,17 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             mock_attempts=[],
         ),
         BenchmarkCase(
-            case_id="BENCH-20-ACT388-BILINGUAL-DIVERGENCE",
-            title="Zero-Token Act 388 s. 63 Bilingual Divergence & Precedence Critic",
+            case_id="BENCH-20-BILINGUAL-DIVERGENCE",
+            title="Zero-Token Act 32 s. 6 Bilingual Divergence & Precedence Critic",
             reference_date=date(2026, 3, 15),
             act_filter=None,
             check_kind="bilingual_divergence",
-            contract_text="Act 388 s. 63 bilingual divergence detection across modality and deadline bounds.",
+            contract_text="Act 32 s. 6 bilingual divergence detection across modality and deadline bounds.",
             expected_overall_risk=RiskSeverity.HIGH,
             expected_active_statute_ids={
                 "PDPA-2010-SEC-9-V2",
                 "ACT-574-SEC-420-V1",
-                "ACT-388-SEC-63-V1",
+                "ACT-32-SEC-6-V1",
             },
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
             expected_clause_ids=set(),
@@ -961,7 +961,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={
                 "EA-1955-SEC-60A-V1",
-                "SABAH-CAP67-SEC-104-V1",
+                "SABAH-CAP67-SEC-104-V2",
                 "ACT-136-SEC-75-V1",
                 "ACT-658-SEC-7-V1",
                 "PDPA-2010-SEC-9-V2",
@@ -979,8 +979,8 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             contract_text="Sarawak Cap. 76 (48h + non-resident licence) vs Labuan Act 704 + Act 136 isolation.",
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={
-                "SARAWAK-CAP76-SEC-105-V1",
-                "LABUAN-FSA-SEC-10-V1",
+                "SARAWAK-CAP76-SEC-105-V2",
+                "LABUAN-FSA-SEC-87-V1",
                 "ACT-136-SEC-75-V1",
             },
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
@@ -1646,12 +1646,12 @@ async def _run_single_trial(
 
         ok = (
             "EA-1955-SEC-60A-V1" in pen_ids
-            and "SABAH-CAP67-SEC-104-V1" not in pen_ids
-            and "SABAH-CAP67-SEC-104-V1" in sab_ids
+            and "SABAH-CAP67-SEC-104-V2" not in pen_ids
+            and "SABAH-CAP67-SEC-104-V2" in sab_ids
             and "EA-1955-SEC-60A-V1" not in sab_ids
-            and "SARAWAK-CAP76-SEC-105-V1" in sar_ids
-            and "SABAH-CAP67-SEC-104-V1" not in sar_ids
-            and "LABUAN-FSA-SEC-10-V1" in lab_ids
+            and "SARAWAK-CAP76-SEC-105-V2" in sar_ids
+            and "SABAH-CAP67-SEC-104-V2" not in sar_ids
+            and "LABUAN-FSA-SEC-87-V1" in lab_ids
             and "EA-1955-SEC-60A-V1" not in lab_ids
             and "FC-ART-8-V1" in fed_ids
             and not abstained_t
@@ -1661,9 +1661,9 @@ async def _run_single_trial(
             store.nodes[nid]
             for nid in (
                 "EA-1955-SEC-60A-V1",
-                "SABAH-CAP67-SEC-104-V1",
-                "SARAWAK-CAP76-SEC-105-V1",
-                "LABUAN-FSA-SEC-10-V1",
+                "SABAH-CAP67-SEC-104-V2",
+                "SARAWAK-CAP76-SEC-105-V2",
+                "LABUAN-FSA-SEC-87-V1",
                 "FC-ART-8-V1",
             )
             if ok and nid in store.nodes
@@ -1768,17 +1768,24 @@ async def _run_single_trial(
                 as_of_date=case.reference_date,
                 store=store,
             )
-            penal_rep = audit_bilingual_divergence(
+            seeded_rep = audit_bilingual_divergence(
                 node_id="ACT-574-SEC-420-V1",
                 as_of_date=case.reference_date,
                 store=store,
+            )
+            penal_rep = audit_bilingual_pair(
+                en_node=None,
+                bm_node=None,
+                as_of_date=case.reference_date,
+                en_text="Whoever cheats shall be imprisoned for one year to ten years.",
+                bm_text="Sesiapa yang menipu hendaklah dipenjarakan tidak kurang satu tahun.",
             )
             syn_rep = audit_bilingual_pair(
                 en_node=None,
                 bm_node=None,
                 authoritative_language="ms",
                 as_of_date=case.reference_date,
-                act_name="Act 388 Test",
+                act_name="Two versions of a duty",
                 act_number="Act 709",
                 section_code="SEC-TEST",
                 en_text="The data user may notify within 72 hours.",
@@ -1787,6 +1794,7 @@ async def _run_single_trial(
         ok = (
             aligned_rep.has_divergence is False
             and aligned_rep.authoritative_language == "ms"
+            and seeded_rep.has_divergence is False
             and penal_rep.has_divergence is True
             and any(
                 i.divergence_type == "NUMERIC_DEADLINE_DISCREPANCY"
@@ -2052,13 +2060,11 @@ async def _run_single_trial(
             pen_env.resolved_bounds["max_weekly_work_hours"].strictest_value == 45.0
             and pen_env.resolved_bounds["max_weekly_work_hours"].dominating_regime
             == "ACT_265"
-            and "sabah_non_resident_work_permit" not in pen_env.resolved_bounds
-            and sab_env.resolved_bounds["max_weekly_work_hours"].strictest_value == 48.0
+            and "sabah_non_resident_licence" not in pen_env.resolved_bounds
+            and sab_env.resolved_bounds["max_weekly_work_hours"].strictest_value == 45.0
             and sab_env.resolved_bounds["max_weekly_work_hours"].dominating_regime
             == "SABAH_CAP67"
-            and sab_env.resolved_bounds[
-                "sabah_non_resident_work_permit"
-            ].strictest_value
+            and sab_env.resolved_bounds["sabah_non_resident_licence"].strictest_value
             is True
             and pen_env.resolved_bounds[
                 "penalty_clause_reasonable_compensation_cap"
@@ -2077,7 +2083,7 @@ async def _run_single_trial(
             store.nodes[nid]
             for nid in (
                 "EA-1955-SEC-60A-V1",
-                "SABAH-CAP67-SEC-104-V1",
+                "SABAH-CAP67-SEC-104-V2",
                 "ACT-136-SEC-75-V1",
                 "ACT-658-SEC-7-V1",
                 "PDPA-2010-SEC-9-V2",
@@ -2130,16 +2136,17 @@ async def _run_single_trial(
                 territorial_scope=TerritorialScope.LABUAN,
             )
         ok = (
-            sar_env.resolved_bounds["max_weekly_work_hours"].strictest_value == 48.0
+            sar_env.resolved_bounds["max_weekly_work_hours"].strictest_value == 45.0
             and sar_env.resolved_bounds["max_weekly_work_hours"].dominating_regime
             == "SARAWAK_CAP76"
             and sar_env.resolved_bounds["sarawak_non_resident_licence"].strictest_value
             is True
-            and "sabah_non_resident_work_permit" not in sar_env.resolved_bounds
+            and "sabah_non_resident_licence" not in sar_env.resolved_bounds
             and "labuan_lfsa_license_required" not in sar_env.resolved_bounds
             and lab_env.resolved_bounds["labuan_lfsa_license_required"].strictest_value
             is True
-            and "max_weekly_work_hours" not in lab_env.resolved_bounds
+            and lab_env.resolved_bounds["max_weekly_work_hours"].dominating_regime
+            == "ACT_265"
             and lab_env.resolved_bounds[
                 "penalty_clause_reasonable_compensation_cap"
             ].strictest_value
@@ -2148,8 +2155,8 @@ async def _run_single_trial(
         retrieved_statutes = [
             store.nodes[nid]
             for nid in (
-                "SARAWAK-CAP76-SEC-105-V1",
-                "LABUAN-FSA-SEC-10-V1",
+                "SARAWAK-CAP76-SEC-105-V2",
+                "LABUAN-FSA-SEC-87-V1",
                 "ACT-136-SEC-75-V1",
             )
             if ok and nid in store.nodes

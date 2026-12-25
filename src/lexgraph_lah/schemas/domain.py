@@ -581,7 +581,7 @@ class BilingualDivergenceIssue(BaseModel):
 class BilingualDivergenceReport(_ProvRef, _AsOf, _TelDisc):
     authoritative_language: Literal["ms", "en"]
     authoritative_node_id: str
-    act_388_authority_basis: str
+    authority_basis: str
     alignment_status: Literal["ALIGNED", "DIVERGENCE_DETECTED", "SINGLE_LANGUAGE_ONLY"]
     has_divergence: bool
     en_node_id: str | None = None

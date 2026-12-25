@@ -335,9 +335,9 @@ def test_five_tier_authority_reranker_and_territorial_isolation():
         territorial_scope=TerritorialScope.SABAH,
     )
     sabah_ids = {r.node_id for r in sabah_res.results}
-    assert "SABAH-CAP67-SEC-104-V1" in sabah_ids
+    assert "SABAH-CAP67-SEC-104-V2" in sabah_ids
     assert "EA-1955-SEC-60A-V1" not in sabah_ids
-    assert "SARAWAK-CAP76-SEC-105-V1" not in sabah_ids
+    assert "SARAWAK-CAP76-SEC-105-V2" not in sabah_ids
 
     sarawak_res = store.search_with_abstention(
         query="working hours and overtime rates for employees",
@@ -345,6 +345,6 @@ def test_five_tier_authority_reranker_and_territorial_isolation():
         territorial_scope=TerritorialScope.SARAWAK,
     )
     sarawak_ids = {r.node_id for r in sarawak_res.results}
-    assert "SARAWAK-CAP76-SEC-105-V1" in sarawak_ids
-    assert "SABAH-CAP67-SEC-104-V1" not in sarawak_ids
+    assert "SARAWAK-CAP76-SEC-105-V2" in sarawak_ids
+    assert "SABAH-CAP67-SEC-104-V2" not in sarawak_ids
     assert "EA-1955-SEC-60A-V1" not in sarawak_ids

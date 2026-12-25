@@ -66,9 +66,9 @@ _DATA_TERMS = {
 # Each part of Malaysia has its own labour law.
 _LABOUR_LAWS = {
     "Peninsular Malaysia": "EA-1955-SEC-60A-V1",
-    "Sabah": "SABAH-CAP67-SEC-104-V1",
-    "Sarawak": "SARAWAK-CAP76-SEC-105-V1",
-    "Labuan": "LABUAN-FSA-SEC-10-V1",
+    "Sabah": "SABAH-CAP67-SEC-104-V2",
+    "Sarawak": "SARAWAK-CAP76-SEC-105-V2",
+    "Labuan": "EA-1955-SEC-60A-V1",
 }
 _WORK_RE = re.compile(
     r"\b(?:employ\w*|labour|working hours|overtime|personnel|shifts?|pekerja\w*|buruh|waktu kerja"
@@ -88,8 +88,8 @@ term|Harmonized Statutory Definitions: Align '{term}' across all deal-room instr
 bio|Harmonized Statutory Definitions: Align 'Personal Data' across all deal-room instruments with Act 709 / Act A1727 (explicitly including biometric data as Sensitive Personal Data).|Penyelarasan Tafsiran Berkanun: Selaraskan takrifan 'Data Peribadi' merentasi semua dokumen mengikut Akta 709 / Akta A1727 (termasuk data biometrik).
 same|The documents shall give '{term}' one and the same meaning, or state whose definition prevails.|Dokumen-dokumen itu hendaklah memberikan maksud yang sama kepada '{term}', atau menyatakan takrif dokumen mana yang mengatasi.
 fisc|Supplier shall issue a separate validated e-invoice for each sale above RM10,000, including a sale paid in instalments, and shall not include it in a consolidated e-invoice.|Pembekal hendaklah mengeluarkan e-Invois berasingan yang disahkan bagi setiap jualan melebihi RM10,000, termasuk jualan yang dibayar secara ansuran, dan tidak memasukkannya dalam e-Invois disatukan.
-local|State which law governs the work in each place: labour law differs between Peninsular Malaysia, Sabah, Sarawak and Labuan.|Nyatakan undang-undang yang terpakai bagi kerja di setiap tempat: undang-undang buruh berbeza antara Semenanjung Malaysia, Sabah, Sarawak dan Labuan.
-terr|Territorial & Governing Law Harmonization: Designate Malaysian Federal Law and explicitly partition Peninsular Malaysia (Act 265), Sabah (Cap. 67), Sarawak (Cap. 76), and Labuan (Act 704) statutory schedules without foreign seat ouster.|Penyelarasan Bidang Kuasa Wilayah: Tetapkan Undang-Undang Persekutuan Malaysia dan asingkan jadual wilayah Semenanjung (Akta 265), Sabah (Bab 67), Sarawak (Bab 76), dan Labuan (Akta 704) tanpa pengecualian undang-undang asing.
+local|State which law governs the work in each place: Sabah and Sarawak have labour laws of their own; the Employment Act covers Peninsular Malaysia and Labuan.|Nyatakan undang-undang yang terpakai bagi kerja di setiap tempat: Sabah dan Sarawak mempunyai undang-undang buruh sendiri; Akta Kerja meliputi Semenanjung Malaysia dan Labuan.
+terr|Territorial & Governing Law Harmonization: Designate Malaysian Federal Law and state which law governs the work in each place: the Employment Act (Act 265) in Peninsular Malaysia and Labuan, Cap. 67 in Sabah and Cap. 76 in Sarawak, without foreign seat ouster.|Penyelarasan Bidang Kuasa Wilayah: Tetapkan Undang-Undang Persekutuan Malaysia dan nyatakan undang-undang yang terpakai bagi kerja di setiap tempat: Akta Kerja (Akta 265) di Semenanjung Malaysia dan Labuan, Bab 67 di Sabah dan Bab 76 di Sarawak, tanpa pengecualian undang-undang asing.
 """,
         3,
     )

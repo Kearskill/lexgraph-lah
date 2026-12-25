@@ -1,4 +1,4 @@
-"""Deterministic bilingual EN/BM (Act 388 s. 63) clause & .docx renderer."""
+"""Writes the chosen terms as an English and a Malay clause, and as a .docx."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def render_bilingual_clauses(
         f"{terms.data_retention_post_termination_days} days post-termination (2-year breach register preserved)."
     )
     bm = (
-        f"[{profile} | Act 388 s. 63] Had Liabiliti: Liabiliti agregat dihadkan kepada "
+        f"[{profile}] Had Liabiliti: Liabiliti agregat dihadkan kepada "
         f"RM {terms.liability_cap_myr:,.2f} dengan had tambahan {terms.supercap_multiplier:.2f}x "
         f"(RM {supercap_myr:,.2f}) bagi pelanggaran data peribadi, keselamatan siber dan kerahsiaan; "
         f"denda berkanun tidak boleh dihadkan. Notis Insiden: Pembekal hendaklah memaklumkan dalam tempoh "

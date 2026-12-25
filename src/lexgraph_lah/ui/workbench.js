@@ -2308,8 +2308,8 @@ function renderBilingualDivergenceBlock(report) {
   if (!report) return '';
   const hasDiv = Boolean(report.has_divergence);
   const badgeCls = hasDiv ? 'status-badge status-breach' : 'status-badge status-compliant';
-  const badgeLabel = hasDiv ? `ACT 388 DIVERGENCE (${(report.issues || []).length})` : 'ACT 388 ALIGNED';
-  const authText = report.authoritative_language === 'ms' ? 'BAHASA MELAYU (Act 388 s. 63)' : 'ENGLISH (Act 388 s. 63)';
+  const badgeLabel = hasDiv ? `TEXTS DIFFER (${(report.issues || []).length})` : 'TEXTS AGREE';
+  const authText = report.authoritative_language === 'ms' ? 'BAHASA MELAYU (Act 32 s. 6)' : 'ENGLISH (Act 32 s. 6)';
 
   let bodyHtml = '';
   if (CURRENT_PERSONA === 'PRACTITIONER') {
@@ -2324,7 +2324,7 @@ function renderBilingualDivergenceBlock(report) {
     `).join('');
     bodyHtml = `
       <div class="muted-text">${escapeHtml(report.summary_practitioner)}</div>
-      <div class="mono caption-text">Modalities: EN=[${escapeHtml(modsEn)}] &middot; BM=[${escapeHtml(modsBm)}] &middot; ${escapeHtml(report.act_388_authority_basis)}</div>
+      <div class="mono caption-text">Modalities: EN=[${escapeHtml(modsEn)}] &middot; BM=[${escapeHtml(modsBm)}] &middot; ${escapeHtml(report.authority_basis)}</div>
       ${issuesHtml}
     `;
   } else {
@@ -3216,8 +3216,8 @@ function renderPointInTimeResearch(data) {
     const divRep = pair.divergence_report;
     const divPill = divRep
       ? (divRep.has_divergence
-          ? `<span class="status-badge status-breach">ACT 388 DIVERGENCE (${divRep.issues.length})</span>`
-          : '<span class="status-badge status-compliant">ACT 388 ALIGNED</span>')
+          ? `<span class="status-badge status-breach">TEXTS DIFFER (${divRep.issues.length})</span>`
+          : '<span class="status-badge status-compliant">TEXTS AGREE</span>')
       : '';
     const showEn = CURRENT_LANG_MODE === 'en' || CURRENT_LANG_MODE === 'bilingual';
     const showBm = CURRENT_LANG_MODE === 'ms' || CURRENT_LANG_MODE === 'bilingual';
@@ -3954,7 +3954,7 @@ function renderObligationLedger(rec) {
   if (metaEl) {
     const lidDisp = detVisualVal(rec.ledger_id, 'DEMO-OBL-VISUAL');
     const hashDisp = detVisualVal(String(rec.state_hash || '').slice(0, 12), 'DET-HASH-V2');
-    metaEl.textContent = `Ledger ${lidDisp} | v${rec.version} | Territory: ${rec.territory} | Weekend: ${rec.weekend_override} | Hash: ${hashDisp}`;
+    metaEl.textContent = `Ledger ${lidDisp} | v${rec.version} | Territory: ${rec.territory} | Weekly holiday: ${({ auto: 'by State', fri_sat: 'Friday', sat_sun: 'Sunday' })[rec.weekend_override] || rec.weekend_override} | Hash: ${hashDisp}`;
   }
   const tbody = document.getElementById('obligationStateBody');
   if (!tbody) return;

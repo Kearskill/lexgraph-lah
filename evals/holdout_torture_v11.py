@@ -4,7 +4,7 @@ v1.1 Independent Adversarial & Closed-Loop Round-Trip Holdout Torture Suite.
 Zero LLM tokens / $0.00 USD symbolic holdout harness verifying:
   - 0.00% adversarial evasion across hostile fragmented OOXML, bilingual double
     negatives, Schedule <w:tbl> SLA/venue overrides, 3-doc Act 53 split invoices,
-    and Act 388 s. 63 semantic divergence (+ clean parity / negative controls)
+    and Act 32 s. 6 semantic divergence (+ clean parity / negative controls)
   - 100.00% closed-loop .docx round-trip verification (`compile_counter_redline_docx`
     and `compile_omnibus_addendum` with <w:rPr> preservation & 0 residual breaches/MUS)
   - 0.00% temporal contamination & multi-year horizon cutover detection (2026-12-01)
@@ -353,7 +353,7 @@ def _run_single_holdout_trial(
     if not h4_ok:
         evasions += 1
 
-    # H5: Act 388 s. 63 BM/EN divergence + clean parity control
+    # H5: Act 32 s. 6 BM/EN divergence + clean parity control
     t0 = time.perf_counter()
     h5_div = audit_bilingual_pair(
         en_node=None,

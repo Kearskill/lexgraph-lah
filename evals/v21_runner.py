@@ -83,7 +83,7 @@ def _eval_pareto(sub: str, case: BenchmarkCase, ablated: bool) -> tuple[bool, st
             p.terms.lad_daily_rate_bps <= 50 and p.terms.lad_cap_pct_tcv <= Decimal(15)
             for p in r.packages
         ),
-        "bilingual_bm": all("Act 388 s. 63" in p.clause_bm for p in r.packages),
+        "bilingual_bm": all("Had Liabiliti" in p.clause_bm for p in r.packages),
         "l1_optimal": ok
         and by_p["FAST_CLOSE_MINIMUM_FLOOR"].l1_concession_from_counterparty
         <= by_p["COMMERCIAL_BALANCED"].l1_concession_from_counterparty,

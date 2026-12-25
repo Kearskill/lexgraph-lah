@@ -114,25 +114,25 @@ def test_hybrid_retriever_bitemporal_and_five_tier_territorial_filters():
             "Sabah",
             "working hours overtime in Sabah",
             "SABAH-CAP67-SEC-104",
-            {"EA-1955-SEC-60A-V1", "SARAWAK-CAP76-SEC-105-V1"},
+            {"EA-1955-SEC-60A-V1", "SARAWAK-CAP76-SEC-105-V2"},
         ),
         (
             "Sarawak",
             "working hours overtime in Sarawak",
             "SARAWAK-CAP76-SEC-105",
-            {"EA-1955-SEC-60A-V1", "SABAH-CAP67-SEC-104-V1"},
+            {"EA-1955-SEC-60A-V1", "SABAH-CAP67-SEC-104-V2"},
         ),
         (
             "Labuan",
             "offshore Labuan licensing authority",
-            "LABUAN-FSA-SEC-10",
-            {"EA-1955-SEC-60A-V1", "SABAH-CAP67-SEC-104-V1"},
+            "LABUAN-FSA-SEC-87",
+            {"EA-1955-SEC-60A-V1", "SABAH-CAP67-SEC-104-V2"},
         ),
         (
             "Peninsular Malaysia",
             "working hours overtime Peninsular",
             "EA-1955-SEC-60A",
-            {"SABAH-CAP67-SEC-104-V1", "SARAWAK-CAP76-SEC-105-V1"},
+            {"SABAH-CAP67-SEC-104-V2", "SARAWAK-CAP76-SEC-105-V2"},
         ),
     ]
     for scope, q, expected_prefix, forbidden_ids in scope_expectations:

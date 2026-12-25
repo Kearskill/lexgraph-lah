@@ -10,7 +10,7 @@ Covers Hypothesis + corpus red-team scenarios across:
   3. Stealth `<w:tbl>` `Schedule` / `Jadual` SLA delays and foreign dispute venue shifts.
   4. Cross-document `Act 53` MyInvois split-invoice evasion across `MSA + SOW + Side Letter`
      with negative control ensuring `Liability Cap RM 250,000` is excluded.
-  5. `Act 388 s. 63` bilingual semantic divergence (`need not`/`tidak perlu` exemptions,
+  5. `Act 32 s. 6` bilingual semantic divergence (`need not`/`tidak perlu` exemptions,
      hyphenated word-numbers, and `RM 1 juta` vs `RM 1,000,000` parity).
 """
 
@@ -652,7 +652,7 @@ def test_act388_bilingual_exemption_word_numbers_and_rm_parity_property(
     noise: str,
 ) -> None:
     """
-    Act 388 s. 63 critic must catch English Exemption vs BM Obligation (`need not` vs `hendaklah`)
+    Act 32 s. 6 critic must catch English Exemption vs BM Obligation (`need not` vs `hendaklah`)
     while aligning semantically equivalent `RM 1 juta` == `RM 1,000,000` and `72-hour` == `tujuh puluh dua jam`.
     """
     div_rep = audit_bilingual_pair(

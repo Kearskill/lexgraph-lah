@@ -192,9 +192,9 @@ def test_contract_delta_audit_detects_pdpa_and_act854_gazette_regressions_with_p
 
 def test_act388_bilingual_divergence_critic_detections_and_precedence():
     """
-    Verifies Act 388 s. 63 Bilingual Divergence Critic:
+    Verifies Act 32 s. 6 Bilingual Divergence Critic:
       1. Seeded aligned Act 709 s. 9 V2 returns ALIGNED with authoritative_language='ms'.
-      2. Seeded Penal Code s. 420 flags NUMERIC_DEADLINE_DISCREPANCY (10-year ceiling in EN only).
+      2. A prison term that only one text gives flags NUMERIC_DEADLINE_DISCREPANCY.
       3. Synthetic mismatches catch DEONTIC_MODALITY_MISMATCH, PENALTY_CEILING_DISCREPANCY,
          and MISSING_SUBCLAUSE while scrubbing inline PII.
     """
@@ -206,11 +206,20 @@ def test_act388_bilingual_divergence_critic_detections_and_precedence():
     assert aligned.alignment_status == "ALIGNED"
     assert aligned.has_divergence is False
     assert aligned.authoritative_language == "ms"
-    assert "Act 388" in aligned.act_388_authority_basis
+    assert "Act 32" in aligned.authority_basis
     assert aligned.telemetry.total_tokens == 0
 
-    penal = audit_bilingual_divergence(
+    seeded = audit_bilingual_divergence(
         "ACT-574-SEC-420-V1", date(2026, 3, 15), store=store
+    )
+    assert seeded.alignment_status == "ALIGNED"
+
+    penal = audit_bilingual_pair(
+        en_node=None,
+        bm_node=None,
+        as_of_date=date(2026, 3, 15),
+        en_text="Whoever cheats shall be imprisoned for one year to ten years.",
+        bm_text="Sesiapa yang menipu hendaklah dipenjarakan tidak kurang satu tahun.",
     )
     assert penal.alignment_status == "DIVERGENCE_DETECTED"
     assert penal.has_divergence is True
@@ -251,7 +260,7 @@ def test_act388_bilingual_divergence_critic_detections_and_precedence():
 
 
 def test_labuan_territorial_isolation_and_act388_retrieval():
-    """Verifies 5-way territorial isolation including Labuan [Act 704] and Act 388 s. 63 search."""
+    """Verifies 5-way territorial isolation including Labuan [Act 704] and Act 32 s. 6 search."""
     store = get_default_temporal_store()
 
     labuan = store.search_with_abstention(
@@ -260,7 +269,7 @@ def test_labuan_territorial_isolation_and_act388_retrieval():
         territorial_scope=TerritorialScope.LABUAN,
     )
     labuan_ids = {r.node_id for r in labuan.results}
-    assert "LABUAN-FSA-SEC-10-V1" in labuan_ids
+    assert "LABUAN-FSA-SEC-87-V1" in labuan_ids
     assert "EA-1955-SEC-60A-V1" not in labuan_ids
 
     peninsular = store.search_with_abstention(
@@ -268,13 +277,13 @@ def test_labuan_territorial_isolation_and_act388_retrieval():
         as_of_date=date(2026, 3, 15),
         territorial_scope=TerritorialScope.PENINSULAR_MALAYSIA,
     )
-    assert "LABUAN-FSA-SEC-10-V1" not in {r.node_id for r in peninsular.results}
+    assert "LABUAN-FSA-SEC-87-V1" not in {r.node_id for r in peninsular.results}
 
     act388_res = store.search_with_abstention(
-        query="authoritative text Bahasa Melayu English Interpretation Acts Act 388 Section 63",
+        query="Which language version of an Act is the authoritative text, Malay or English?",
         as_of_date=date(2026, 3, 15),
     )
-    assert "ACT-388-SEC-63-V1" in {r.node_id for r in act388_res.results}
+    assert "ACT-32-SEC-6-V1" in {r.node_id for r in act388_res.results}
 
 
 @pytest.mark.asyncio
@@ -357,7 +366,7 @@ async def test_api_endpoints_mcp_tools_and_ui_lineage_divergence():
         # 3. Crosswalk divergence endpoints & bilingual drawer endpoint
         cw_get = await client.get("/api/v1/crosswalk/ACT-574-SEC-420-V1/divergence")
         assert cw_get.status_code == 200
-        assert cw_get.json()["has_divergence"] is True
+        assert cw_get.json()["has_divergence"] is False
 
         cw_post = await client.post(
             "/api/v1/crosswalk/divergence",
@@ -377,7 +386,7 @@ async def test_api_endpoints_mcp_tools_and_ui_lineage_divergence():
             params={"include_divergence": "true"},
         )
         assert biling_res.status_code == 200
-        assert biling_res.json()["divergence_report"]["has_divergence"] is True
+        assert biling_res.json()["divergence_report"]["has_divergence"] is False
 
         # 4. MCP tool invocations
         mcp_diff = await client.post(
@@ -422,5 +431,5 @@ async def test_api_endpoints_mcp_tools_and_ui_lineage_divergence():
 
     demo_html = sync_client.get("/demo").text
     assert "bilingual-divergence-badge" in demo_html
-    assert "ACT 388" in demo_html
+    assert "TEXTS AGREE" in demo_html
     assert "renderBilingualDivergenceBlock" in demo_html

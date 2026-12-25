@@ -12,8 +12,8 @@ def _prove_unsat(solver: z3.Solver, label: str) -> None:
 
 def test_z3_unsat_johor_cutover_calendar_monotonicity_and_idempotence() -> None:
     """
-    Formalizes Act 388 s. 54 weekend rollover across fixed day-ordinals with Johor's
-    2025-01-01 shift from Fri-Sat (`dow in {4,5}`) to Sat-Sun (`dow in {5,6}`):
+    Formalizes Act 388 s. 54 across fixed day-ordinals with the move of Johor's weekly
+    holiday from Friday (`dow == 4`) to Sunday (`dow == 6`) on 2025-01-01:
       - Demonstrates why checking `trig_day < CUTOVER` creates BOTH non-monotonicity AND
         non-idempotence (`SAT` counterexample synthesized automatically by Z3!).
       - Proves checking `day < CUTOVER` dynamically per rolled `eff_day` discharges
@@ -28,10 +28,8 @@ def test_z3_unsat_johor_cutover_calendar_monotonicity_and_idempotence() -> None:
 
     def _is_rest(d: z3.ArithRef, mode_ref_day: z3.ArithRef) -> z3.BoolRef:
         dow = d % 7
-        is_fri_sat = z3.Or(dow == 4, dow == 5)
-        is_sat_sun = z3.Or(dow == 5, dow == 6)
         is_hol = z3.Or(d == CNY_1, d == CNY_2)
-        return z3.Or(is_hol, z3.If(mode_ref_day < CUTOVER, is_fri_sat, is_sat_sun))
+        return z3.Or(is_hol, z3.If(mode_ref_day < CUTOVER, dow == 4, dow == 6))
 
     def _roll_fixed(d: z3.ArithRef) -> z3.ArithRef:
         # Up to 4 consecutive non-working days (2 CNY holidays + 2 weekend days)

@@ -276,7 +276,7 @@ def get_v20_expansion_scenarios() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             case_id="BENCH-134-LSP-HOVER-ACT388-MYR",
-            title="LSP Hover Markdown Containing Act 388 s. 63 & MYR Exposure",
+            title="LSP Hover Markdown Containing Act 32 s. 6 & MYR Exposure",
             reference_date=d_sep,
             regimes=["ACT_709", "ACT_378"],
             check_kind="v2_lsp_server",

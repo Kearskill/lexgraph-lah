@@ -40,6 +40,10 @@ SEVERITY_RANK: dict[_d.RiskSeverity, int] = {
 }
 
 
+# Excluded days do not count at all in a period of up to six days (Act 388 s. 54(1)(d)).
+SHORT_PERIOD_DAYS = 6
+
+
 def roll_act_388_s54(
     base_date: date,
     days: int,
@@ -47,12 +51,28 @@ def roll_act_388_s54(
     state_weekend: Literal["sat_sun", "fri_sat"] = "sat_sun",
     public_holidays: set[date] | None = None,
 ) -> tuple[date, date]:
-    raw = base_date + timedelta(days=days)
-    due = raw
-    wknd = {5, 6} if state_weekend == "sat_sun" else {4, 5}
+    """The last day of a period in a written law, before and after excluded days.
+
+    Only the weekly holiday and public holidays are excluded. The weekly holiday is Sunday, or
+    Friday in the States that keep it (s. 3), so a Saturday counts as any other day.
+    """
+    weekly_holiday = 6 if state_weekend == "sat_sun" else 4
     hols = public_holidays or set()
-    while due.weekday() in wknd or due in hols:
+
+    def excluded(day: date) -> bool:
+        return day.weekday() == weekly_holiday or day in hols
+
+    raw = base_date + timedelta(days=days)
+    if days > SHORT_PERIOD_DAYS:
+        due = raw
+        while excluded(due):
+            due += timedelta(days=1)
+        return raw, due
+    due = base_date
+    for _ in range(days):
         due += timedelta(days=1)
+        while excluded(due):
+            due += timedelta(days=1)
     return raw, due
 
 

@@ -297,14 +297,14 @@ def _two_years_after(day: date) -> date:
 
 
 def _holiday_note(meta: dict[str, Any] | None, malay: int) -> str:
-    """Says why a deadline that ends on a weekend is shown as the next working day."""
+    """Says why a deadline that ends on a Sunday is shown as the next day."""
     if not meta or not meta.get("rolled_from_weekly_holiday"):
         return ""
     ends = date.fromisoformat(meta["unadjusted_expiry_date"])
     moved = date.fromisoformat(meta["effective_expiry_date"])
     if malay:
-        return f" Hari terakhir, {_day(ends, 1)}, ialah hujung minggu, jadi tempoh itu berakhir pada {_day(moved, 1)} jika Akta 388 s. 54 terpakai. Semak juga cuti umum serta negeri yang bercuti pada hari Jumaat dan Sabtu."
-    return f" The last day, {_day(ends)}, falls on a weekend, so the period ends on {_day(moved)} where Act 388 s. 54 applies. Check public holidays too, and states with a Friday and Saturday weekend."
+        return f" Hari terakhir, {_day(ends, 1)}, ialah hari Ahad, jadi tempoh itu berakhir pada {_day(moved, 1)} jika Akta 388 s. 54 terpakai. Semak juga kelepasan am, dan Negeri yang kelepasan mingguannya hari Jumaat."
+    return f" The last day, {_day(ends)}, is a Sunday, so the period ends on {_day(moved)} where Act 388 s. 54 applies. Check public holidays too, and States whose weekly holiday is Friday."
 
 
 def _build_pack_docx_bytes(pack: _d.RegulatoryPackResponse) -> bytes:
