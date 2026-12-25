@@ -422,18 +422,6 @@
 
   /* ------------------------------------------------------------------ the check */
 
-  function inferContextualRegimes(rawText, scope) {
-    const low = String(rawText || '').toLowerCase();
-    const out = [];
-    if (/\b(?:pdpa|act\s*709|a1727|personal\s+data|data\s+processor|commissioner)\b/.test(low)) out.push('ACT_709');
-    if (/\b(?:ncii|nacsa|act\s*854|p\.u\.\s*\(a\)\s*220|cyber\s+security)\b/.test(low)) out.push('ACT_854');
-    if (/\b(?:bnm|rmit|bank\s+negara|financial\s+institution)\b/.test(low)) out.push('BNM_RMIT');
-    if (/\b(?:myinvois|e-?invoice|act\s*53|82c)\b/.test(low)) out.push('ACT_53');
-    if (/\b(?:working\s+hours|overtime|act\s*265|employment\s+act|cap\.?\s*67|cap\.?\s*76)\b/.test(low)) out.push('ACT_265');
-    if (out.length) return out;
-    return scope === 'document' ? ['ACT_709', 'ACT_854', 'ACT_53', 'ACT_265'] : ['ACT_709'];
-  }
-
   window.tpRunAudit = async function tpRunAudit(scope) {
     setBusy(scope, true);
     setProgress(0, 'Checking...');
@@ -450,7 +438,7 @@
         territorial_scope: el('tpTerritory').value || 'All Malaysia',
         persona: currentPersona,
         language: currentLang,
-        regimes: inferContextualRegimes(checked.text, scope)
+        regimes: []  // the server checks every law that fits the text
       });
       lastCheck = { data, checked, scope };
       setProgress(5, 'Check complete');

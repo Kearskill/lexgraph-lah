@@ -53,6 +53,26 @@ const tests = {
     assert.equal(page.el('overallRiskBadge').textContent, 'HIGH RISK — BREACH');
   },
 
+  async 'the laws of a sample are not used for a text of one\'s own'() {
+    const page = await open({ '/compliance/check': { body: { ...AUDIT, regimes: ['ACT_872', 'ACT_378'] } } });
+    const laws = () => page.run('CURRENT_REGIMES.join()');
+    page.run("SAMPLE_TEXT = 'the sample'; CURRENT_REGIMES = ['ACT_709']");
+    page.el('rawTextInput').value = 'the sample ';
+    page.run('onOwnText()');
+    assert.equal(laws(), 'ACT_709');
+    page.el('rawTextInput').value = 'my own contract';
+    page.run('onOwnText()');
+    assert.equal(laws(), '');
+    assert.equal(page.el('activeRegimesLabel').textContent, 'All that fit the text');
+    await page.run('runComplianceAudit()');
+    const sent = JSON.parse(page.requests.findLast(r => r.url.startsWith('/compliance/check')).options.body);
+    assert.deepEqual(sent.regimes, []);
+    assert.equal(page.run('regimesInUse().join()'), 'ACT_872,ACT_378');
+    await page.run("toggleRegime('ACT_53')");
+    page.run('onOwnText()');
+    assert.equal(laws(), 'ACT_53', 'a law that was picked stays');
+  },
+
   async 'an error is never saved as a Word file'() {
     const page = await open({
       '/compliance/check': { body: AUDIT },

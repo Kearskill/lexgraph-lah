@@ -33,7 +33,10 @@ function fillTodaysDate() {
 let CURRENT_SCOPE = 'All Malaysia';
 let CURRENT_PERSONA = 'PRACTITIONER';
 let CURRENT_LANG_MODE = 'bilingual';
+// The laws to check against. With none chosen, the server takes every law that fits the text.
 let CURRENT_REGIMES = ['ACT_709'];
+// The sample in the editor. Its laws are given up once the text is no longer the sample's.
+let SAMPLE_TEXT = null;
 let CURRENT_VIEW = 'audit';
 let CURRENT_THEME = 'light';
 let CURRENT_TENANT_ID = 'default-tenant';
@@ -617,7 +620,7 @@ function setLanguageMode(mode) {
 
 function syncRegimeChipStyles() {
   const label = document.getElementById('activeRegimesLabel');
-  if (label) label.textContent = CURRENT_REGIMES.join(', ');
+  if (label) label.textContent = CURRENT_REGIMES.join(', ') || 'All that fit the text';
   const checkSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
   document.querySelectorAll('#regimeChipsContainer .regime-chip').forEach(btn => {
     const reg = btn.getAttribute('data-regime');
@@ -630,14 +633,26 @@ function syncRegimeChipStyles() {
   });
 }
 
+/** The laws chosen, else those of the last check, else the ones given. */
+function regimesInUse(fallback = []) {
+  if (CURRENT_REGIMES.length) return [...CURRENT_REGIMES];
+  const checked = LAST_RESPONSE && LAST_RESPONSE.regimes;
+  return Array.isArray(checked) && checked.length ? [...checked] : fallback;
+}
+
+/** Lets the text decide which laws are checked, once it is no longer a sample with laws of its own. */
+function onOwnText() {
+  if (SAMPLE_TEXT === null || document.getElementById('rawTextInput').value.trim() === SAMPLE_TEXT) return;
+  SAMPLE_TEXT = null;
+  CURRENT_REGIMES = [];
+  syncRegimeChipStyles();
+}
+
 async function toggleRegime(regime) {
-  if (CURRENT_REGIMES.includes(regime)) {
-    if (CURRENT_REGIMES.length > 1) {
-      CURRENT_REGIMES = CURRENT_REGIMES.filter(r => r !== regime);
-    }
-  } else {
-    CURRENT_REGIMES = [...CURRENT_REGIMES, regime];
-  }
+  SAMPLE_TEXT = null;
+  CURRENT_REGIMES = CURRENT_REGIMES.includes(regime)
+    ? CURRENT_REGIMES.filter(r => r !== regime)
+    : [...CURRENT_REGIMES, regime];
   syncRegimeChipStyles();
   await updateEnvelopePreview();
   if (CURRENT_VIEW === 'deontic') {
@@ -646,6 +661,7 @@ async function toggleRegime(regime) {
 }
 
 async function applyAllDeonticRegimesPreset() {
+  SAMPLE_TEXT = null;
   CURRENT_REGIMES = ['ACT_709', 'ACT_854', 'BNM_RMIT', 'ACT_872', 'ACT_882', 'MOSTI_AIGE'];
   syncRegimeChipStyles();
   await updateEnvelopePreview();
@@ -670,6 +686,7 @@ async function loadSamplePreset(presetKey) {
   if (graphDate) graphDate.value = preset.reference_date;
   document.getElementById('actFilterInput').value = preset.act_filter || '';
   document.getElementById('rawTextInput').value = preset.raw_text;
+  SAMPLE_TEXT = preset.raw_text.trim();
   CURRENT_REGIMES = [...preset.regimes];
   syncRegimeChipStyles();
   await updateEnvelopePreview();
@@ -681,6 +698,9 @@ function onFixtureSelect() {
   if (sel === 'custom') {
     document.getElementById('fixtureDesc').textContent = 'Custom input mode: edit Document ID, Reference Date, or Contract Clauses below.';
     fillTodaysDate();
+    SAMPLE_TEXT = null;
+    CURRENT_REGIMES = [];
+    syncRegimeChipStyles();
     updateEnvelopePreview();
     return;
   }
@@ -695,6 +715,7 @@ function onFixtureSelect() {
   if (graphDate) graphDate.value = f.reference_date;
   document.getElementById('actFilterInput').value = f.act_filter || '';
   document.getElementById('rawTextInput').value = f.raw_text;
+  SAMPLE_TEXT = f.raw_text.trim();
   CURRENT_REGIMES = Array.isArray(f.regimes) && f.regimes.length > 0 ? [...f.regimes] : ['ACT_709'];
   syncRegimeChipStyles();
   updateEnvelopePreview();
@@ -761,6 +782,12 @@ async function uploadContractFile(file) {
   const isXlsx = file.name.toLowerCase().endsWith('.xlsx');
   LAST_UPLOADED_XLSX_FILE = isXlsx ? file : null;
   if (xlsxBtn) xlsxBtn.classList.toggle('hidden', !isXlsx);
+  if (SAMPLE_TEXT !== null) {
+    // The laws of the sample say nothing about this file.
+    SAMPLE_TEXT = null;
+    CURRENT_REGIMES = [];
+    syncRegimeChipStyles();
+  }
 
   statusEl.textContent = `Uploading and parsing ${file.name}...`;
   const formData = new FormData();
@@ -796,7 +823,7 @@ async function downloadRemediatedXlsx() {
   formData.append('file', LAST_UPLOADED_XLSX_FILE);
   formData.append('document_id', LAST_UPLOADED_XLSX_FILE.name.replace(/\.[^.]+$/, ''));
   formData.append('as_of_date', document.getElementById('refDateInput').value || todayInMalaysia());
-  formData.append('regimes', (CURRENT_REGIMES.length ? CURRENT_REGIMES : ['ACT_709', 'ACT_53']).join(','));
+  formData.append('regimes', CURRENT_REGIMES.join(','));
   formData.append('total_contract_value_myr', (document.getElementById('expTcvInput') || {}).value || '500000.00');
   try {
     const res = await apiFetch('/api/v1/spreadsheet/remediate-xlsx?format=xlsx', { method: 'POST', body: formData });
@@ -967,7 +994,7 @@ async function runDemoPortfolioBlast() {
       body: JSON.stringify({
         from_date: fromDate,
         to_date: toDate,
-        regimes: CURRENT_REGIMES.length ? CURRENT_REGIMES : ['ACT_709', 'ACT_854'],
+        regimes: regimesInUse(['ACT_709', 'ACT_854']),
         default_territorial_scope: CURRENT_SCOPE,
         persona: CURRENT_PERSONA,
         contracts: [
@@ -1349,7 +1376,7 @@ async function submitHitlReview(fIdx, decision) {
         counsel_modified_text: decision === 'MODIFY_REDLINE' ? modText : null,
         rationale,
         statutory_node_ids: finding.violated_statute_ids || [],
-        regimes: CURRENT_REGIMES,
+        regimes: regimesInUse(),
         as_of_date: document.getElementById('refDateInput').value || null,
         territorial_scope: CURRENT_SCOPE,
         expected_overall_risk: decision === 'REJECT_FALSE_POSITIVE' ? 'LOW' : finding.severity
@@ -1395,7 +1422,7 @@ async function promoteFindingToPlaybook(fIdx) {
         original_clause_text: finding.exact_quote,
         tier_1_preferred: finding.recommended_redline || fallbackText,
         tier_2_fallback: fallbackText,
-        regimes: CURRENT_REGIMES,
+        regimes: regimesInUse(),
         territorial_scope: CURRENT_SCOPE,
         as_of_date: document.getElementById('refDateInput').value || null,
         rationale
@@ -2595,7 +2622,7 @@ async function refreshAll(useDateFilter) {
   }
   if (DUAL_LAYER_MODE) {
     params.set('include_contract_ast', 'true');
-    params.set('regimes', CURRENT_REGIMES.length ? CURRENT_REGIMES.join(',') : 'ACT_709,ACT_854,BNM_RMIT');
+    params.set('regimes', regimesInUse(['ACT_709', 'ACT_854', 'BNM_RMIT']).join(','));
   }
 
   const queryStr = params.toString();
@@ -3254,8 +3281,9 @@ async function runBilingualSearch() {
 
 async function updateEnvelopePreview() {
   const asOf = document.getElementById('refDateInput').value || todayInMalaysia();
+  const regimes = regimesInUse(['ACT_709']);
   const params = new URLSearchParams({
-    regimes: CURRENT_REGIMES.join(','),
+    regimes: regimes.join(','),
     as_of_date: asOf,
     territorial_scope: CURRENT_SCOPE
   });
@@ -3269,7 +3297,7 @@ async function updateEnvelopePreview() {
     if (previewEl) {
       previewEl.textContent = b
         ? `incident_notice_max_hours ${b.operator} ${b.strictest_value}h (${b.dominating_regime})`
-        : `Regimes: ${CURRENT_REGIMES.join(', ')}`;
+        : `Regimes: ${regimes.join(', ')}`;
     }
   } catch (_) {}
 }
@@ -3856,7 +3884,7 @@ function formatMyrAmount(val) {
 async function calculateQuantitativeExposure() {
   const capEl = document.getElementById('expCapMyr');
   if (!capEl) return;
-  const regimes = CURRENT_REGIMES.includes('ACT_378') ? [...CURRENT_REGIMES] : [...CURRENT_REGIMES, 'ACT_378'];
+  const regimes = [...new Set([...regimesInUse(), 'ACT_378'])];
   const payload = {
     document_id: (document.getElementById('docIdInput') || {}).value || 'EXP-WORKBENCH-01',
     raw_text: (document.getElementById('rawTextInput') || {}).value || '',
@@ -3946,7 +3974,7 @@ async function compileObligationLedger() {
   const wk = (document.getElementById('oblWeekendSelect') || {}).value || 'auto';
   const payload = {
     document_id: (document.getElementById('docIdInput') || {}).value || 'OBL-WORKBENCH-01',
-    regimes: [...new Set([...CURRENT_REGIMES, 'ACT_378', 'ACT_53'])],
+    regimes: [...new Set([...regimesInUse(), 'ACT_378', 'ACT_53'])],
     territory,
     weekend_override: wk,
     as_of_date: (document.getElementById('refDateInput') || {}).value || todayInMalaysia(),

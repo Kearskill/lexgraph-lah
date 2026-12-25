@@ -585,6 +585,8 @@ def _compute_text_relevance(
             territorial_scope=territorial_scope,
         )
         best, passed = max(best, ms), passed or (not ab)
+        if passed:
+            break  # one sentence about Malaysian law is enough
     if not passed:
         best = max(
             best,

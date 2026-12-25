@@ -72,6 +72,7 @@ from lexgraph_lah.graph.bilingual_critic import (
 )
 from lexgraph_lah.graph.deontic_solver import (
     DeonticEnvelopeResolver,
+    infer_node_regime,
     normalize_regime_key,
     normalize_regimes,
 )
@@ -350,6 +351,17 @@ def _build_audit_persona_blocks(
     )
 
 
+def _with_laws(pl: _d.ComplianceCheckRequest) -> _d.ComplianceCheckRequest:
+    """Without named laws, a text is checked against every law that fits it."""
+    named = pl.regimes
+    if not named and pl.act_filter:
+        nodes = _DEFAULT_TEMPORAL_STORE.nodes.values()
+        named = sorted(
+            {infer_node_regime(n) for n in nodes if n.act_name == pl.act_filter}
+        )
+    return pl.model_copy(update={"regimes": laws_to_check(pl.raw_text, named)})
+
+
 def _build_initial_agent_state(
     pl: _d.ComplianceCheckRequest,
     eff_d: date,
@@ -580,6 +592,7 @@ def _finalize_audit_response(
 async def _execute_compliance_check(
     pl: _d.ComplianceCheckRequest, *, tenant_id: str, use_cache: bool = True
 ) -> _d.ContractAuditResponse:
+    pl = _with_laws(pl)
     sid, eff_d = (
         pl.audit_session_id or f"sess-{uuid.uuid4().hex[:12]}",
         pl.as_of_date or pl.reference_date or today(),
@@ -708,6 +721,7 @@ _sse_frame = lambda ev, d: f"event: {ev}\ndata: {json.dumps(d, default=str)}\n\n
 async def stream_compliance(
     payload: _d.ComplianceCheckRequest, request: Request
 ) -> StreamingResponse:
+    payload = _with_laws(payload)
     eff_d, sc = (
         payload.as_of_date or payload.reference_date or today(),
         payload.territorial_scope or _d.TerritorialScope.ALL_MALAYSIA,
@@ -823,7 +837,7 @@ async def upload_compliance_contract(request: Request) -> _d.ContractAuditRespon
         or today(),
     )
     regs, sc, pers, lang = (
-        _tr.parse_regimes_field(fields.get("regimes")),
+        _tr.parse_regimes_field(fields.get("regimes"), default=()),
         _tr.parse_scope(fields.get("territorial_scope")),
         _tr.parse_persona(fields.get("persona")),
         _tr.normalize_lang_literal(fields.get("language") or "bilingual"),
@@ -841,7 +855,7 @@ async def upload_compliance_contract(request: Request) -> _d.ContractAuditRespon
             fb,
             document_id=did,
             as_of_date=eff_d,
-            regimes=regs,
+            regimes=regs or None,
             tenant_id=tid,
             pii_store=default_pii_session_store,
         )
@@ -869,7 +883,7 @@ async def upload_compliance_contract(request: Request) -> _d.ContractAuditRespon
                 abstention_reason="Uploaded document contained only quarantined adversarial payloads.",
                 persona=pers,
                 territorial_scope=sc,
-                regimes=regs or ["ACT_709"],
+                regimes=regs,
                 language=lang,
                 executive_summary=f"SECURITY FIREWALL ABSTAINED: Blocked {sr.blocked_injection_count} adversarial payload(s) with zero benign clauses remaining.",
                 pii_scrub=scrub_malaysian_pii(""),
@@ -908,21 +922,20 @@ async def export_redline_docx(payload: ExportDocxRequest) -> Response:
         get_request_tenant_id(),
         payload.as_of_date or payload.reference_date or today(),
     )
-    sc, regs = (
-        payload.territorial_scope or _d.TerritorialScope.ALL_MALAYSIA,
-        normalize_regimes(payload.regimes) if payload.regimes else ["ACT_709"],
-    )
-    creq = _d.ComplianceCheckRequest(
-        document_id=payload.document_id,
-        raw_text=payload.raw_text,
-        reference_date=eff_d,
-        as_of_date=eff_d,
-        act_filter=payload.act_filter,
-        regimes=regs,
-        territorial_scope=sc,
-        persona=payload.persona,
-        language=_tr.normalize_lang_literal(payload.language),
-        audit_session_id=payload.audit_session_id,
+    sc = payload.territorial_scope or _d.TerritorialScope.ALL_MALAYSIA
+    creq = _with_laws(
+        _d.ComplianceCheckRequest(
+            document_id=payload.document_id,
+            raw_text=payload.raw_text,
+            reference_date=eff_d,
+            as_of_date=eff_d,
+            act_filter=payload.act_filter,
+            regimes=payload.regimes,
+            territorial_scope=sc,
+            persona=payload.persona,
+            language=_tr.normalize_lang_literal(payload.language),
+            audit_session_id=payload.audit_session_id,
+        )
     )
     with measure_latency_ms() as el:
         fs = await build_compliance_graph().ainvoke(

@@ -44,6 +44,7 @@ const tests = {
     await audit('selection');
     const sent = JSON.parse(page.requests.find(r => r.url === '/compliance/stream').options.body);
     assert.equal(sent.raw_text, LATE);
+    assert.deepEqual(sent.regimes, [], 'the server picks every law that fits');
     assert.match(shown(), /<del>10 days<\/del> <ins>24 hours<\/ins>/);
     assert.match(shown(), /High risk/);
     assert.match(shown(), /Act 709 s. 12B/);
