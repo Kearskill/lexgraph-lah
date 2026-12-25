@@ -117,7 +117,7 @@ def _probe(task: tuple[str, str, int, str, str]) -> tuple[str, str, str]:
     cmd = [sys.executable, __file__, "--child", mod, src_rel, str(idx), test_rel]
     try:
         proc = subprocess.run(
-            cmd, cwd=ROOT, capture_output=True, timeout=20, check=False
+            cmd, cwd=ROOT, capture_output=True, timeout=60, check=False
         )
         return ("KILLED" if proc.returncode != 0 else "SURVIVED", src_rel, lbl)
     except subprocess.TimeoutExpired:
