@@ -144,15 +144,16 @@ for module in pkgutil.walk_packages(lexgraph_lah.__path__, "lexgraph_lah."):
 def test_requests_do_not_wait_for_an_unreachable_trace_collector() -> None:
     """The quick start runs without Phoenix; each request once took 40 s in that case."""
     script = """
-import os
+import os, time
 from fastapi.testclient import TestClient
 from lexgraph_lah.main import app
 from lexgraph_lah.telemetry.tracer import telemetry_registry
 assert telemetry_registry.init_otel(endpoint="http://127.0.0.1:9/v1/traces")
-assert TestClient(app).get("/health").status_code == 200
-os._exit(0)
+client, start = TestClient(app), time.monotonic()
+assert client.get("/health").status_code == 200
+os._exit(0 if time.monotonic() - start < 20 else 1)
 """
-    subprocess.run([sys.executable, "-c", script], check=True, timeout=30)
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=120)
 
 
 @pytest.mark.parametrize(

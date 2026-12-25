@@ -53,6 +53,14 @@ class ParsedLiabilityCap(BaseModel):
     clause_ref: str = ""
     source_quote: str = ""
 
+    @property
+    def needs_contract_value(self) -> bool:
+        """Whether the cap is a share of a contract value or fee that nobody gave."""
+        return self.resolved_myr is None and self.cap_kind in {
+            "pct_of_tcv",
+            "months_of_fees",
+        }
+
 
 class RegimePenaltyEntry(BaseModel):
     """Statutory penalty ceiling & modality evaluated point-in-time as of `as_of_date`."""
@@ -132,9 +140,9 @@ class ExposureCalculationRequest(BaseModel):
     as_of_date: date = Field(default_factory=today)
     territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
     scrub_pii: bool = True
-    regimes: list[str] = Field(
-        default_factory=lambda: ["ACT_709", "ACT_854", "ACT_378"]
-    )
+    # None named: the PDPA, the Stamp Act and, if the text concerns critical
+    # infrastructure, the Cyber Security Act.
+    regimes: list[str] = Field(default_factory=list)
     total_contract_value_myr: Decimal = Decimal("0.00")
     monthly_fee_myr: Decimal | None = None
     contract_term_months: int = Field(default=12, ge=1)

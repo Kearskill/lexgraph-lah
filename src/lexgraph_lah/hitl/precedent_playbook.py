@@ -17,7 +17,7 @@ from lexgraph_lah.compliance.clause_rules import RULES
 from lexgraph_lah.compliance.fiscal_aige_scanner import ClauseText, business_breaches
 from lexgraph_lah.config import settings
 from lexgraph_lah.core.clock import today
-from lexgraph_lah.core.rules import has_any, parse_dsl_rows
+from lexgraph_lah.core.rules import citations_known, has_any, parse_dsl_rows
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.temporal_store import (
     TemporalGraphStore,
@@ -625,6 +625,7 @@ class PrecedentPlaybookStore:
         citation_span_ids: list[str],
         prefix: str = "PB",
     ) -> tuple[str, str, str, str]:
+        verified = citations_known(citation_span_ids)
         m = _d.ComplianceAttestationManifest(
             manifest_id=f"{prefix}-{uuid.uuid4().hex[:12].upper()}",
             document_id=document_id,
@@ -633,7 +634,7 @@ class PrecedentPlaybookStore:
             as_of_date=as_of_date,
             regimes=regimes,
             territorial_scope=territorial_scope,
-            is_verified_grounded=True,
+            is_verified_grounded=verified,
             retry_count=0,
             estimated_cost_usd=0.0,
             estimated_cost_myr=0.0,
@@ -652,7 +653,7 @@ class PrecedentPlaybookStore:
                 estimated_cost_myr=0.0,
                 latency_ms=0.0,
                 retry_count=0,
-                is_verified_grounded=True,
+                is_verified_grounded=verified,
                 model_name="deterministic-playbook-zero-token",
                 cache_hit=False,
             ),

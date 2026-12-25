@@ -220,6 +220,24 @@ def compute_envelope_state_hash(
     )
 
 
+def citations_known(
+    citation_ids: Iterable[str], store: TemporalGraphStore | None = None
+) -> bool:
+    """Whether all provisions that a result cites, by node or span id, are in the legal corpus.
+
+    A signed statement says "verified" only then.
+    """
+    from lexgraph_lah.graph.temporal_store import get_default_temporal_store
+
+    nodes = (
+        getattr(store, "nodes", None) or get_default_temporal_store().nodes
+    ).values()
+    known = {n.node_id for n in nodes} | {
+        span.span_id for n in nodes for span in n.source_spans
+    }
+    return known.issuperset(citation_ids)
+
+
 def record_zero_token_attestation(
     *,
     ledger: AttestationLedger,
@@ -245,12 +263,13 @@ def record_zero_token_attestation(
     from lexgraph_lah.security.attestation_ledger import compute_manifest_sha256
 
     trace_id = f"{trace_prefix}-{uuid.uuid4().hex[:8]}"
+    verified = citations_known(citation_span_ids, store)
     telemetry = compute_telemetry_summary(
         prompt_tokens=0,
         completion_tokens=0,
         latency_ms=latency_ms,
         retry_count=0,
-        is_verified_grounded=True,
+        is_verified_grounded=verified,
         trace_id=trace_id,
     )
     manifest = _d.ComplianceAttestationManifest(
@@ -261,7 +280,7 @@ def record_zero_token_attestation(
         as_of_date=as_of_date,
         regimes=regimes,
         territorial_scope=territorial_scope,
-        is_verified_grounded=True,
+        is_verified_grounded=verified,
         retry_count=0,
         estimated_cost_usd=0.0,
         estimated_cost_myr=0.0,

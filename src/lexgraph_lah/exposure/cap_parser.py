@@ -78,12 +78,14 @@ def parse_liability_cap(
     elif m_pct := PCT_TCV_RE.search(target_block):
         cap_kind = "pct_of_tcv"
         pct_val = Decimal(m_pct.group(1))
-        resolved_myr = quantize_myr(tcv * (pct_val / Decimal(100)))
+        if tcv > Decimal(0):
+            resolved_myr = quantize_myr(tcv * (pct_val / Decimal(100)))
         quote = m_pct.group(0)
     elif m_mo := MONTHS_FEES_RE.search(target_block):
         cap_kind = "months_of_fees"
         months_val = int(m_mo.group(1) or m_mo.group(2))
-        resolved_myr = quantize_myr(monthly * Decimal(months_val))
+        if monthly > Decimal(0):
+            resolved_myr = quantize_myr(monthly * Decimal(months_val))
         quote = m_mo.group(0)
     elif (cur_hit := match_currency_myr(target_block, rates)) is not None and (
         cap_sents

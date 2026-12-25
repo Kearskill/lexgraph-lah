@@ -833,7 +833,7 @@ async function downloadRemediatedXlsx() {
   formData.append('document_id', LAST_UPLOADED_XLSX_FILE.name.replace(/\.[^.]+$/, ''));
   formData.append('as_of_date', document.getElementById('refDateInput').value || todayInMalaysia());
   formData.append('regimes', CURRENT_REGIMES.join(','));
-  formData.append('total_contract_value_myr', (document.getElementById('expTcvInput') || {}).value || '500000.00');
+  formData.append('total_contract_value_myr', (document.getElementById('expTcvInput') || {}).value.trim() || '0');
   try {
     const res = await apiFetch('/api/v1/spreadsheet/remediate-xlsx?format=xlsx', { method: 'POST', body: formData });
     const name = LAST_UPLOADED_XLSX_FILE.name.replace(/\.xlsx$/i, '');
@@ -3890,6 +3890,12 @@ function formatMyrAmount(val) {
   return `RM ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+// What a finding about the liability cap says in short.
+const CAP_PROBLEMS = {
+  UNWAIVABLE_STATUTORY_FINE_CAP: 'CAP CANNOT LIMIT FINES',
+  UNCAPPED_CONTRACTUAL_EXPOSURE: 'NO LIABILITY CAP'
+};
+
 async function calculateQuantitativeExposure() {
   const capEl = document.getElementById('expCapMyr');
   if (!capEl) return;
@@ -3899,7 +3905,7 @@ async function calculateQuantitativeExposure() {
     raw_text: (document.getElementById('rawTextInput') || {}).value || '',
     as_of_date: (document.getElementById('refDateInput') || {}).value || todayInMalaysia(),
     regimes,
-    total_contract_value_myr: (document.getElementById('expTcvInput') || {}).value || '500000.00',
+    total_contract_value_myr: (document.getElementById('expTcvInput') || {}).value.trim() || '0',
     instrument_type: (document.getElementById('expInstrumentSelect') || {}).value || 'service_agreement',
     days_late: Number((document.getElementById('expDaysLateInput') || {}).value || 0)
   };
@@ -3917,7 +3923,9 @@ async function calculateQuantitativeExposure() {
     const stamp = exp.stamp_duty_assessment || {};
     const maxScale = Math.max(capNum, fineNum, gapNum, 1);
 
-    capEl.textContent = exp.effective_cap_myr == null ? 'Uncapped' : formatMyrAmount(capNum);
+    const cap = exp.parsed_cap || {};
+    const share = cap.percentage != null ? `${Number(cap.percentage)}% of contract value` : cap.months != null ? `${cap.months} months of fees` : '';
+    capEl.textContent = exp.effective_cap_myr != null ? formatMyrAmount(capNum) : share || 'Uncapped';
     document.getElementById('expFineMyr').textContent = formatMyrAmount(fineNum);
     document.getElementById('expGapMyr').textContent = formatMyrAmount(gapNum);
     document.getElementById('expStampMyr').textContent = formatMyrAmount(stamp.total_payable_myr || 0);
@@ -3947,12 +3955,12 @@ async function calculateQuantitativeExposure() {
     wList.innerHTML = witnesses.map(w => `
       <div class="subpanel">
         <div class="kv-row" style="flex-wrap:wrap;">
-          <span class="status-badge status-breach">${escapeHtml(w.illusion_type)}</span>
+          <span class="status-badge status-breach">${escapeHtml(CAP_PROBLEMS[w.illusion_type] || 'CAP BELOW HIGHEST FINE')}</span>
           <span class="mono caption-text">${escapeHtml(w.statutory_citation)} &middot; Shortfall ${formatMyrAmount(w.shortfall_myr)}</span>
         </div>
         <div class="muted-text" style="margin-top:var(--space-1);">${escapeHtml(w.proof_summary_en)}</div>
       </div>
-    `).join('') || '<div class="caption-text">No CapIllusionWitness proofs emitted for active clause text.</div>';
+    `).join('') || '<div class="caption-text">No problem found with the liability cap.</div>';
   } catch (_) {}
 }
 

@@ -19,7 +19,11 @@ V2_MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "raw_text": {"type": "string"},
                 "as_of_date": {"type": "string", "format": "date"},
                 "regimes": {"type": "array", "items": {"type": "string"}},
-                "total_contract_value_myr": {"type": "string", "default": "500000.00"},
+                "total_contract_value_myr": {
+                    "type": "string",
+                    "default": "0.00",
+                    "description": "Without it, a cap or damages in per cent have no amount.",
+                },
                 "instrument_type": {"type": "string", "default": "service_agreement"},
                 "days_late": {"type": "integer"},
                 "non_compliant_invoice_count": {"type": "integer", "default": 0},

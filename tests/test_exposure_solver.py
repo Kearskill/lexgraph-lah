@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -410,7 +411,7 @@ def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
     assert lad_tcv0.flagged is False
     assert lad_tcv0.lad_cap_pct_of_tcv is None
     assert lad_tcv0.lad_daily_equivalent_myr == Decimal("100.00")
-    assert lad_tcv0.rationale == "No Act 136 s. 75 punitive LAD signal detected."
+    assert lad_tcv0.rationale == "Nothing found that points to a penalty."
 
     lad_exact = assess_lad_risk(
         ParsedLiabilityCap(
@@ -430,14 +431,49 @@ def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
         ).flagged
         is True
     )
-    assert (
-        assess_lad_risk(
+    # Section 75 asks for no proof of loss, and most contracts say "not as a penalty".
+    for ordinary in (
+        "payable without proof of actual loss",
+        "payable as a genuine pre-estimate of loss and not as a penalty",
+    ):
+        assert not assess_lad_risk(
             ParsedLiabilityCap(),
             tcv_myr=Decimal("100000.00"),
-            raw_text="payable without proof of actual loss",
+            raw_text=ordinary,
         ).flagged
-        is True
+
+
+def test_a_cap_in_per_cent_needs_the_contract_value() -> None:
+    text = "The Supplier's total liability shall not exceed 100% of the Contract Value."
+    unknown = solve_quantitative_exposure(ExposureCalculationRequest(raw_text=text))
+    assert unknown.effective_cap_myr is None
+    assert not unknown.is_uncapped_liability
+    assert unknown.cap_illusion_witnesses == []
+
+    known = solve_quantitative_exposure(
+        ExposureCalculationRequest(
+            raw_text=text, total_contract_value_myr=Decimal(200000)
+        )
     )
+    assert known.effective_cap_myr == Decimal("200000.00")
+    assert "RM200,000" in known.cap_illusion_witnesses[0].proof_summary_en
+
+
+@pytest.mark.parametrize(
+    ("text", "laws"),
+    [
+        ("The Supplier hosts the website.", {"ACT_709"}),
+        (
+            "The Supplier runs national critical information infrastructure.",
+            {"ACT_709", "ACT_854"},
+        ),
+    ],
+)
+def test_fines_count_only_for_laws_that_fit_the_contract(
+    text: str, laws: set[str]
+) -> None:
+    report = solve_quantitative_exposure(ExposureCalculationRequest(raw_text=text))
+    assert {p.regime_code for p in report.regime_penalties} == laws
 
     act709_only = [
         RegimePenaltyEntry(

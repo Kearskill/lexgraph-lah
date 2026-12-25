@@ -11,6 +11,7 @@ from typing import Any
 
 from lexgraph_lah.config import settings
 from lexgraph_lah.core.clock import today
+from lexgraph_lah.core.rules import citations_known
 from lexgraph_lah.graph.deontic_solver import normalize_regimes
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 from lexgraph_lah.schemas import domain as _d
@@ -116,7 +117,7 @@ class HITLReviewLedger:
                 regimes=eff_reg,
                 territorial_scope=req.territorial_scope
                 or _d.TerritorialScope.ALL_MALAYSIA.value,
-                is_verified_grounded=True,
+                is_verified_grounded=citations_known(sorted_nids),
                 retry_count=0,
                 estimated_cost_usd=0.0,
                 estimated_cost_myr=0.0,

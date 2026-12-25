@@ -58,7 +58,7 @@ def analyze_document(
     as_of_date: date | None = None,
     regimes: list[str] | None = None,
     territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA,
-    tcv_myr: Decimal = Decimal("500000.00"),
+    tcv_myr: Decimal = Decimal(0),
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], QuantitativeExposureReport]:
     """Finds the problems in a contract text, its outline and its exposure in MYR.
 
@@ -143,7 +143,7 @@ def analyze_document(
             code="LEX-CAP-ILLUSION",
             severity=_WARNING,
             message=scrub_malaysian_pii(
-                f"Cap Illusion ({w.illusion_type}): {w.proof_summary_en}"
+                f"Liability cap: {w.proof_summary_en}"
             ).masked_text,
             regime=w.regime_code,
             node_ids=[],

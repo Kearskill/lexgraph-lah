@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from lexgraph_lah.exposure.fx import quantize_myr
@@ -13,6 +14,10 @@ from lexgraph_lah.exposure.models import (
 )
 
 ZERO = Decimal("0.00")
+_AS_A_PENALTY_RE = re.compile(
+    r"(?<!\bnot )(?<!\brather than )\bas a penalty\b|(?<!\bbukan )\bsebagai penalti\b",
+    re.IGNORECASE,
+)
 
 _CAP_REGIME_SPECS: tuple[tuple[str, str, str, str], ...] = (
     (
@@ -34,6 +39,10 @@ _CAP_REGIME_SPECS: tuple[tuple[str, str, str, str], ...] = (
         "Cyber Security Act 2024 [Act 854] s. 23(2)",
     ),
 )
+
+
+def _rm(amount: Decimal) -> str:
+    return f"RM{amount:,.0f}" if amount == amount.to_integral() else f"RM{amount:,.2f}"
 
 
 def assess_lad_risk(
@@ -60,22 +69,27 @@ def assess_lad_risk(
         and tcv_myr > ZERO
         and daily_eq > (tcv_myr * Decimal("0.005"))
     ):
-        reasons.append(f"Daily LAD RM {daily_eq} exceeds 0.5%/day of TCV RM {tcv_myr}.")
+        reasons.append(
+            f"The agreed damages of {_rm(daily_eq)} a day are more than 0.5% of the contract"
+            f" value of {_rm(tcv_myr)}."
+        )
     if cap_pct is not None and cap_pct > Decimal(15):
         reasons.append(
-            f"LAD cap {cap_pct}% exceeds 15% genuine pre-estimate benchmark."
+            f"The agreed damages can reach {cap_pct:g}% of the contract value. A court may find"
+            " more than about 15% unreasonable; the Act names no figure."
         )
-    low = raw_text.lower()
-    if "without proof of actual loss" in low or "as a penalty" in low:
+    # "Without proof of actual loss" is what the Act itself says.
+    if _AS_A_PENALTY_RE.search(raw_text):
         reasons.append(
-            "Punitive penalty wording risks unenforceability under Act 136 s. 75."
+            "The wording treats the sum as a penalty. A court awards reasonable compensation up to"
+            " that sum (Contracts Act 1950 s. 75)."
         )
 
     return LADRiskAssessment(
         flagged=bool(reasons),
         lad_daily_equivalent_myr=daily_eq,
         lad_cap_pct_of_tcv=cap_pct,
-        rationale=" ".join(reasons) or "No Act 136 s. 75 punitive LAD signal detected.",
+        rationale=" ".join(reasons) or "Nothing found that points to a penalty.",
     )
 
 
@@ -108,18 +122,22 @@ def build_cap_illusion_witnesses(
                 statutory_ceiling_myr=total_active,
                 shortfall_myr=shortfall,
                 proof_summary_en=(
-                    f"Clause purports to cap statutory fines at RM {cap_val}, leaving RM {shortfall} "
-                    f"illusory against RM {total_active} unwaivable criminal fines."
+                    f"The clause counts fines towards its cap of {_rm(cap_val)}. A contract cannot limit a"
+                    f" fine: the highest fines under these laws come to {_rm(total_active)}."
                 ),
                 proof_summary_bm=(
-                    f"Klausa mengehadkan denda berkanun kepada RM {cap_val} dengan kekurangan RM {shortfall} "
-                    f"berbanding denda statutori RM {total_active}."
+                    f"Fasal ini memasukkan denda dalam hadnya sebanyak {_rm(cap_val)}. Kontrak tidak boleh"
+                    f" mengehadkan denda: denda tertinggi di bawah undang-undang ini berjumlah {_rm(total_active)}."
                 ),
                 statutory_citation="Contracts Act 1950 [Act 136] s. 24 & Penal Statutes",
             )
         )
 
-    if effective_cap_myr is None and (total_active > ZERO or tcv_myr > ZERO):
+    if (
+        effective_cap_myr is None
+        and not parsed.needs_contract_value
+        and (total_active > ZERO or tcv_myr > ZERO)
+    ):
         witnesses.append(
             CapIllusionWitness(
                 witness_id="WIT-UNCAPPED-LIABILITY",
@@ -131,12 +149,12 @@ def build_cap_illusion_witnesses(
                 statutory_ceiling_myr=total_active,
                 shortfall_myr=total_active,
                 proof_summary_en=(
-                    f"No binding liability cap found; uncapped contractual & statutory exposure "
-                    f"(active statutory ceiling RM {total_active}, TCV RM {quantize_myr(tcv_myr)})."
+                    f"The contract does not limit liability. The highest fines under these laws come to"
+                    f" {_rm(total_active)}."
                 ),
                 proof_summary_bm=(
-                    f"Tiada had liabiliti ditemui; pendedahan kontrak dan berkanun tidak terhad "
-                    f"(siling statutori aktif RM {total_active}, TCV RM {quantize_myr(tcv_myr)})."
+                    f"Kontrak ini tidak mengehadkan liabiliti. Denda tertinggi di bawah undang-undang ini"
+                    f" berjumlah {_rm(total_active)}."
                 ),
                 statutory_citation="Contracts Act 1950 [Act 136] & Active Penal Statutes",
             )
@@ -164,12 +182,12 @@ def build_cap_illusion_witnesses(
                         statutory_ceiling_myr=entry.active_fine_ceiling_myr,
                         shortfall_myr=shortfall,
                         proof_summary_en=(
-                            f"{reg} statutory ceiling RM {entry.active_fine_ceiling_myr} exceeds "
-                            f"effective cap RM {effective_cap_myr} by RM {shortfall}."
+                            f"The liability cap of {_rm(effective_cap_myr)} does not cover the highest fine"
+                            f" of {_rm(entry.active_fine_ceiling_myr)} under {cite}."
                         ),
                         proof_summary_bm=(
-                            f"Siling statutori {reg} RM {entry.active_fine_ceiling_myr} melebihi "
-                            f"had efektif RM {effective_cap_myr} sebanyak RM {shortfall}."
+                            f"Had liabiliti {_rm(effective_cap_myr)} tidak meliputi denda tertinggi"
+                            f" {_rm(entry.active_fine_ceiling_myr)} di bawah {cite}."
                         ),
                         statutory_citation=cite,
                     )

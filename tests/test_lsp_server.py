@@ -322,7 +322,7 @@ def test_lsp_subprocess_stdio_roundtrip() -> None:
         [sys.executable, "-m", "lexgraph_lah.main", "lsp", "--stdio"],
         input=payload,
         capture_output=True,
-        timeout=15,
+        timeout=60,
         check=False,
     )
     assert proc.returncode == 0

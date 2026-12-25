@@ -6,6 +6,8 @@ import hashlib
 import time
 from decimal import Decimal
 
+from lexgraph_lah.compliance.sectors import applicable_regimes
+from lexgraph_lah.core.rules import citations_known
 from lexgraph_lah.exposure.cap_parser import parse_liability_cap
 from lexgraph_lah.exposure.fx import quantize_myr, resolve_fx_rates
 from lexgraph_lah.exposure.models import (
@@ -79,8 +81,12 @@ def solve_quantitative_exposure(
             p78.tenure_months,
             p78.settlement_month,
         )
+    # A company that runs no critical infrastructure cannot be fined for its incidents.
+    regimes = req.regimes or applicable_regimes(
+        safe_text, ("ACT_709", "ACT_854", "ACT_378")
+    )
     penalties = evaluate_penalty_lattice(
-        regimes=req.regimes,
+        regimes=regimes,
         as_of_date=req.as_of_date,
         non_compliant_invoice_count=req.non_compliant_invoice_count,
         invoice_penalty_mode=req.invoice_penalty_mode,
@@ -129,8 +135,10 @@ def solve_quantitative_exposure(
         if parsed.carveout_supercap_myr is not None
         else parsed.resolved_myr
     )
-    is_uncapped = effective_cap is None and (
-        statutory_ceiling > ZERO or req.total_contract_value_myr > ZERO
+    is_uncapped = (
+        effective_cap is None
+        and not parsed.needs_contract_value
+        and (statutory_ceiling > ZERO or req.total_contract_value_myr > ZERO)
     )
     unhedged_gap = (
         quantize_myr(max(ZERO, statutory_ceiling - effective_cap))
@@ -146,8 +154,10 @@ def solve_quantitative_exposure(
         effective_cap_myr=effective_cap,
         tcv_myr=req.total_contract_value_myr,
     )
+    cited = [sid for p in penalties for sid in p.span_ids]
+    verified = citations_known(cited)
     tel = compute_telemetry_summary(
-        0, 0, (time.perf_counter() - started) * 1000.0, 0, True
+        0, 0, (time.perf_counter() - started) * 1000.0, 0, verified
     )
     manifest_id: str | None = None
     if req.record_attestation and ledger is not None:
@@ -158,14 +168,14 @@ def solve_quantitative_exposure(
                 tenant_id,
                 req.as_of_date.isoformat(),
                 req.territorial_scope.value,
-                req.regimes,
+                regimes,
             ),
             as_of_date=req.as_of_date,
             regimes=[p.regime_code for p in penalties],
             territorial_scope=req.territorial_scope.value,
-            is_verified_grounded=True,
+            is_verified_grounded=verified,
             trace_id=tel.trace_id,
-            citation_span_ids=[sid for p in penalties for sid in p.span_ids],
+            citation_span_ids=cited,
         )
         manifest.manifest_sha256 = compute_manifest_sha256(manifest)
         manifest_id = ledger.record(manifest, tel).manifest_id

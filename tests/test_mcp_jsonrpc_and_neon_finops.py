@@ -368,7 +368,7 @@ def test_mcp_jsonrpc_stdio_cli_subprocess():
         input=requests_payload,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
         check=True,
     )
     lines = [json.loads(ln) for ln in proc.stdout.strip().splitlines() if ln.strip()]

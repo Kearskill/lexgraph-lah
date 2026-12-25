@@ -41,7 +41,7 @@ class ContractLSPServer:
         self.as_of_date = as_of_date  # None follows the calendar
         self.territory = TerritorialScope.ALL_MALAYSIA
         self.regimes: list[str] | None = None
-        self.tcv_myr = Decimal("500000.00")
+        self.tcv_myr = Decimal(0)  # not known unless the editor says so
         self.docs: dict[str, str] = {}
         self.diags: dict[str, list[dict[str, Any]]] = {}
         self.symbols: dict[str, list[dict[str, Any]]] = {}
