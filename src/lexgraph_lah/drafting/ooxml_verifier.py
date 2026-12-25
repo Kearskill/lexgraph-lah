@@ -17,6 +17,7 @@ from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.core.ooxml_edit import paragraph_text
 from lexgraph_lah.drafting.ooxml_builder import validate_ooxml_package
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
+from lexgraph_lah.ingestion.clause_numbers import find_marks
 from lexgraph_lah.ingestion.contract_ast import (
     build_contract_ast,
     extract_docx_structured,
@@ -145,6 +146,8 @@ def verify_rpr_preservation(docx_bytes: bytes, author: str | None = None) -> boo
 def extract_docx_cross_ref_issues(ast_graph: _d.ContractASTGraph) -> list[str]:
     """Detect broken internal `Clause N` / `SEC-N` references in the accepted AST."""
     cids = {c.clause_id for c in ast_graph.clauses}
+    # The parts of a sentence ("5. The Supplier shall: 5.1 ...") are in the text of clause 5.
+    cids |= {f"SEC-{m.label}" for m in find_marks(ast_graph.scrubbed_text)}
     return list(
         dict.fromkeys(
             f"{cn.clause_id} -> missing target {tgt}"

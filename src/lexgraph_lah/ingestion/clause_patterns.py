@@ -879,6 +879,15 @@ OTHER_PARTY_CAUSED_RE = _rx(
         [^.;]{0,60}?\b(?:not|no)\b[^.;]{0,90}?\bby\s+(?:the\s+|its\s+)?
         (?:vendor|supplier|processor|data\s+processor|contractor|(?:service\s+)?provider)\b"""
 )
+# "... shall have no liability whatsoever", not "... for indirect or consequential loss".
+OWES_NOTHING_RE = _rx(
+    r"""\b(?:no|zero|nil)\s+(?:[^\s.;]+\s+){0,3}?(?:liabilit(?:y|ies)|obligations?|dut(?:y|ies))\b
+        (?![^.;]*\b(?:indirect|consequential|special|incidental|punitive|exemplary)\b)
+        [^.;]{0,60}?\b(?:whatsoever|of\s+any\s+kind|(?:under|in\s+connection\s+with|arising\s+(?:from|out\s+of))\s+th(?:is|e)\s+(?:agreement|contract))\b
+    |\b(?:tiada|tidak\s+(?:menanggung|mempunyai))\s+(?:[^\s.;]+\s+){0,2}?(?:liabiliti|tanggungan|kewajipan)\b
+        (?![^.;]*\b(?:tidak\s+langsung|berbangkit|khas|sampingan|punitif)\b)
+        [^.;]{0,60}?\b(?:apa\s*-?\s*apa\s*pun|sama\s+sekali|(?:di\s+bawah|berkaitan\s+dengan|berbangkit\s+daripada)\s+(?:perjanjian|kontrak)\s+ini)\b"""
+)
 OVERRIDES_RE = _rx(
     r"\bnotwithstanding\b|\bwalau\s+apa\s*pun\b|\bwalau\s+bagaimana\s*pun\b"
 )

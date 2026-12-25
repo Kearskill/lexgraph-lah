@@ -70,6 +70,8 @@ class Settings(BaseSettings):
 
     # Phase 5: Firewall XML limits, durable portfolio jobs/webhooks, clause AST cache & tenant FinOps budget
     docx_max_xml_part_bytes: int = 5 * 1024 * 1024
+    # Larger requests get HTTP 413. A file of 25 MB sent as base64 in JSON needs 34 MB.
+    max_request_bytes: int = 50 * 1024 * 1024
     portfolio_job_store: str = "memory"
     portfolio_job_db_path: str = ":memory:"
     portfolio_job_postgres_dsn: str = ""

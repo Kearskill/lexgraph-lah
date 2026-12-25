@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import bisect
+import functools
 import json
 import re
 from typing import Any, BinaryIO
@@ -11,17 +13,19 @@ _MAX_LSP_CONTENT_BYTES = 16 * 1024 * 1024
 
 
 def _utf16_len(s: str) -> int:
-    return sum(2 if ord(ch) > 0xFFFF else 1 for ch in s)
+    return len(s) if s.isascii() else len(s.encode("utf-16-le", "surrogatepass")) // 2
 
 
-def _line_spans(text: str) -> list[tuple[int, int]]:
+# Every clause and finding of a text asks for its lines again.
+@functools.lru_cache(maxsize=2)
+def _line_spans(text: str) -> tuple[tuple[int, int], ...]:
     spans: list[tuple[int, int]] = []
     pos = 0
     for m in _LSP_NL_RE.finditer(text):
         spans.append((pos, m.start()))
         pos = m.end()
     spans.append((pos, len(text)))
-    return spans
+    return tuple(spans)
 
 
 def utf8_col_to_utf16(line: str, char_idx: int) -> int:
@@ -69,14 +73,8 @@ def char_span_to_lsp_range(
     spans = _line_spans(text)
 
     def _to_pos(offset: int) -> dict[str, int]:
-        ln = 0
-        line_start = 0
-        for idx, (s_i, _e_i) in enumerate(spans):
-            if s_i <= offset:
-                ln = idx
-                line_start = s_i
-            else:
-                break
+        ln = max(0, bisect.bisect_right(spans, offset, key=lambda span: span[0]) - 1)
+        line_start = spans[ln][0]
         return {"line": ln, "character": _utf16_len(text[line_start:offset])}
 
     return {"start": _to_pos(s), "end": _to_pos(e)}

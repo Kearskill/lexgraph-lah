@@ -13,6 +13,7 @@ from fastapi.responses import Response
 
 from lexgraph_lah.agents.graph import _DEFAULT_TEMPORAL_STORE
 from lexgraph_lah.api import transport as _tr
+from lexgraph_lah.api.offload import apart
 from lexgraph_lah.attestation.bundle import build_lexpack_bundle
 from lexgraph_lah.core.clock import today
 from lexgraph_lah.graph.deontic_solver import normalize_regimes
@@ -58,6 +59,7 @@ def record_v2_span(
 
 
 @v2_xlsx_router.post("/api/v1/spreadsheet/remediate-xlsx")
+@apart
 async def api_v1_remediate_xlsx(
     request: Request,
     format: Literal["json", "xlsx", "lexpack"] = "xlsx",

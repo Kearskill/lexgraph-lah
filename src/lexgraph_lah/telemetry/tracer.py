@@ -57,12 +57,12 @@ class TelemetryRegistry:
 
     def init_otel(self, endpoint: str | None = None) -> bool:
         """
-        Initializes Arize Phoenix OpenTelemetry collector and LangChain auto-instrumentation
-        if running in a live environment. Safe no-op in unit tests.
+        Sends traces to the Arize Phoenix collector at `endpoint`, with those of LangChain.
+        Without an endpoint tracing stays off.
         """
         with self._lock:
-            if self._otel_initialized:
-                return True
+            if self._otel_initialized or not endpoint:
+                return self._otel_initialized
             try:
                 from openinference.instrumentation.langchain import (
                     LangChainInstrumentor,

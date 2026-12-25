@@ -330,7 +330,7 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                         _fmt(*(" ".join(t) for t in zip(*(i.texts for i in issues)))),
                         " ".join(i.redline_for(cn.text) for i in issues),
                         list(dict.fromkeys(n for i in issues for n in i.node_ids)),
-                        edits=edits_for(issues, cn.text),
+                        edits=edits_for(issues, cn.text, context=cn.context),
                         trap=trap,
                         p_h=ph if late else min(ph, 72.0) if told_late else None,
                         p_d=pd

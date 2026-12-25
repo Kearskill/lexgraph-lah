@@ -9,6 +9,9 @@ from lexgraph_lah.ingestion.clause_split import split_clauses
 from lexgraph_lah.lsp.protocol import char_span_to_lsp_range
 from lexgraph_lah.schemas.domain import TerritorialScope
 
+# "No issues found" above each of 200 clauses would hide the clauses with issues.
+_MANY_CLAUSES = 40
+
 
 def parse_lsp_scope(raw: Any) -> TerritorialScope:
     val = str(raw or "").strip().lower()
@@ -28,6 +31,8 @@ def build_code_lenses(
 ) -> list[dict[str, Any]]:
     """Builds a summary for the whole document and one for each clause ($0.00 USD).
 
+    In a long contract only the clauses with findings get one.
+
     `notice_limit_hours` is the strictest legal limit for reporting an incident.
     """
     _ = uri
@@ -46,12 +51,15 @@ def build_code_lenses(
             "command": {"title": top_title, "command": ""},
         }
     ]
-    for clause in split_clauses(text):
+    clauses = split_clauses(text)
+    for clause in clauses:
         rng = char_span_to_lsp_range(text, clause.start, clause.end)
         first, last = rng["start"]["line"], rng["end"]["line"]
         found = sum(
             1 for d in diagnostics if first <= int(d["range"]["start"]["line"]) <= last
         )
+        if not found and len(clauses) > _MANY_CLAUSES:
+            continue
         title = f"{found} finding(s)" if found else "no issues found"
         lenses.append(
             {

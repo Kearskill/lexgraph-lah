@@ -502,7 +502,7 @@
             <div class="tp-sh-title">${esc(c.title)}</div>
             <div class="tp-sh-text">${esc(currentLang === 'bm' ? c.clause_bm : c.clause_en)}</div>
             <div class="tp-caption">${esc(c.note)}</div>
-            <button type="button" class="tp-btn tp-btn-primary tp-insert-sh-btn" data-sh-id="${esc(c.clause_id)}" onclick="tpInsertSafeHarbor('${esc(c.clause_id)}')">
+            <button type="button" class="tp-btn tp-btn-primary tp-insert-sh-btn" data-sh-id="${esc(c.clause_id)}" onclick="tpInsertSafeHarbor(this.dataset.shId)">
               <span>Insert Below the Selection</span>
             </button>
           </article>`

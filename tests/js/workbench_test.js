@@ -73,6 +73,23 @@ const tests = {
     assert.equal(laws(), 'ACT_53', 'a law that was picked stays');
   },
 
+  async 'an id cannot break out of the script of a button'() {
+    const evil = `'");STOLEN.push(1);("'\\ &#39; <b>`;
+    const finding = { ...FINDING, violated_statute_ids: [evil], source_span_ids: [evil] };
+    const page = await open({ '/compliance/check': { body: { ...AUDIT, findings: [finding] } } });
+    await page.run('runComplianceAudit()');
+    const html = page.el('findingsContainer').children.at(-1).innerHTML;
+    assert.doesNotMatch(html, /<b>/);
+    page.run('var STOLEN = [], SEEN = []; inspectFindingInDrawer = (...given) => SEEN.push(given);');
+    for (const [, script] of html.matchAll(/onclick="(inspectFindingInDrawer[^"]*)"/g)) {
+      // What a browser does with an attribute before it runs it.
+      page.run(script.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
+    }
+    assert.equal(page.run('JSON.stringify(SEEN)'), JSON.stringify([[0, evil], [0]]));
+    assert.equal(page.run('STOLEN.length'), 0);
+  },
+
   async 'an error is never saved as a Word file'() {
     const page = await open({
       '/compliance/check': { body: AUDIT },

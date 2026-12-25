@@ -12,6 +12,10 @@ from lexgraph_lah.runtime.calendar_my import MYT_TZ
 SELF_BILLED_CODES = frozenset({"11", "12", "13", "14"})
 
 
+def _misplaced(value: Any, what: str) -> ValueError:
+    return ValueError(f"The e-invoice gives {value!r:.40} where {what} belongs.")
+
+
 def dec(val: Any, default: str = "0.00") -> Decimal:
     """Reads an amount such as 15000 or "15,000.00". A missing one becomes `default`."""
     if val is None or val == "":
@@ -20,9 +24,16 @@ def dec(val: Any, default: str = "0.00") -> Decimal:
         amount = Decimal(str(val).strip().replace(",", ""))
     except InvalidOperation:
         amount = Decimal("NaN")
-    if not amount.is_finite():
-        raise ValueError(f"The e-invoice gives {val!r} where an amount belongs.")
+    if not amount.is_finite() or (amount and abs(amount.adjusted()) > 15):
+        raise _misplaced(val, "an amount")
     return amount
+
+
+def group(obj: Any, name: str) -> dict[str, Any]:
+    """A part of an e-invoice that holds other fields, such as its TaxTotal."""
+    if isinstance(found := unwrap_ubl(obj), dict):
+        return found
+    raise _misplaced(found, name)
 
 
 def parse_dt(raw: Any) -> datetime | None:

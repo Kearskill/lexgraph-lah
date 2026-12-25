@@ -20,8 +20,10 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel, Field, ValidationError
 
+from lexgraph_lah import __version__
 from lexgraph_lah.agents.graph import _DEFAULT_TEMPORAL_STORE, build_compliance_graph
 from lexgraph_lah.api import transport as _tr
+from lexgraph_lah.api.offload import apart, iterate_apart
 from lexgraph_lah.api.round_diff_routes import (
     handle_compile_signoff_memo,
     handle_diff_rounds,
@@ -704,6 +706,7 @@ async def _execute_compliance_check(
 
 
 @router.post("/compliance/check", response_model=_d.ContractAuditResponse)
+@apart
 async def check_compliance(
     payload: _d.ComplianceCheckRequest,
     request: Request,
@@ -718,6 +721,7 @@ _sse_frame = lambda ev, d: f"event: {ev}\ndata: {json.dumps(d, default=str)}\n\n
 
 
 @router.post("/compliance/stream")
+@apart
 async def stream_compliance(
     payload: _d.ComplianceCheckRequest, request: Request
 ) -> StreamingResponse:
@@ -817,13 +821,14 @@ async def stream_compliance(
         )
 
     return StreamingResponse(
-        _gen(),
+        iterate_apart(_gen()),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
 @router.post("/compliance/upload", response_model=_d.ContractAuditResponse)
+@apart
 async def upload_compliance_contract(request: Request) -> _d.ContractAuditResponse:
     fields, fb, fn = await _tr.parse_single_upload(request)
     if not (rtf := fields.get("raw_text", "")) and fb is None:
@@ -917,6 +922,7 @@ async def upload_compliance_contract(request: Request) -> _d.ContractAuditRespon
 
 
 @router.post("/compliance/export-docx")
+@apart
 async def export_redline_docx(payload: ExportDocxRequest) -> Response:
     tid, eff_d = (
         get_request_tenant_id(),
@@ -981,6 +987,7 @@ async def export_redline_docx(payload: ExportDocxRequest) -> Response:
 
 
 @router.get("/api/v1/deontic/envelope", response_model=_d.CompositeDeonticEnvelope)
+@apart
 async def api_v1_deontic_envelope(
     regimes: str = Query("ACT_709"),
     as_of_date: Annotated[date | None, Query()] = None,
@@ -989,11 +996,12 @@ async def api_v1_deontic_envelope(
     return DeonticEnvelopeResolver(_DEFAULT_TEMPORAL_STORE).resolve(
         regimes=_tr.parse_regimes_field(regimes),
         as_of_date=as_of_date or today(),
-        territorial_scope=territorial_scope,
+        territorial_scope=_tr.parse_scope(territorial_scope),
     )
 
 
 @router.post("/api/v1/compliance/scan", response_model=_d.PDPAComplianceScanResponse)
+@apart
 async def api_v1_compliance_scan(
     payload: _d.PDPAComplianceScanRequest,
 ) -> _d.PDPAComplianceScanResponse:
@@ -1001,11 +1009,13 @@ async def api_v1_compliance_scan(
 
 
 @router.post("/api/v1/pii/scrub", response_model=_d.PIIScrubSummary)
+@apart
 async def api_v1_pii_scrub(payload: PIIScrubRequest) -> _d.PIIScrubSummary:
     return scrub_malaysian_pii(payload.text)
 
 
 @router.get("/api/v1/retrieval/search", response_model=_d.RetrievalSearchResponse)
+@apart
 async def api_v1_retrieval_search(
     q: str = Query(..., min_length=1),
     as_of_date: Annotated[date | None, Query()] = None,
@@ -1023,6 +1033,7 @@ async def api_v1_retrieval_search(
 
 
 @router.post("/api/v1/retrieval/explain", response_model=_d.RetrievalExplainResponse)
+@apart
 async def api_v1_retrieval_explain(
     payload: _d.RetrievalExplainRequest,
 ) -> _d.RetrievalExplainResponse:
@@ -1057,6 +1068,7 @@ async def api_v1_bilingual_statute(
 
 
 @router.get("/api/v1/lineage/diff", response_model=_d.StatutoryVersionDiff)
+@apart
 async def api_v1_lineage_diff_get(
     provision_id: Annotated[str, Query(min_length=1)],
     from_date: Annotated[date, Query()],
@@ -1072,6 +1084,7 @@ async def api_v1_lineage_diff_get(
 
 
 @router.post("/api/v1/lineage/diff", response_model=_d.StatutoryVersionDiff)
+@apart
 async def api_v1_lineage_diff_post(
     payload: _d.StatutoryDiffRequest,
 ) -> _d.StatutoryVersionDiff:
@@ -1087,6 +1100,7 @@ async def api_v1_lineage_diff_post(
 @router.post(
     "/api/v1/lineage/delta-audit", response_model=_d.ContractDeltaAuditResponse
 )
+@apart
 async def api_v1_lineage_delta_audit(
     payload: _d.ContractDeltaAuditRequest, request: Request
 ) -> _d.ContractDeltaAuditResponse:
@@ -1115,6 +1129,7 @@ async def api_v1_crosswalk_divergence_get(
 @router.post(
     "/api/v1/crosswalk/divergence", response_model=_d.BilingualDivergenceReport
 )
+@apart
 async def api_v1_crosswalk_divergence_post(
     payload: _d.BilingualDivergenceRequest, request: Request
 ) -> _d.BilingualDivergenceReport:
@@ -1151,6 +1166,7 @@ async def api_v1_crosswalk_divergence_post(
 @router.post(
     "/api/v1/research/point-in-time", response_model=_d.PointInTimeResearchResponse
 )
+@apart
 async def api_v1_research_point_in_time(
     payload: _d.PointInTimeResearchRequest,
 ) -> _d.PointInTimeResearchResponse:
@@ -1180,6 +1196,7 @@ async def api_v1_mcp_tools() -> dict[str, Any]:
 
 
 @router.post("/api/v1/mcp/call")
+@apart
 async def api_v1_mcp_call(payload: MCPToolCallRequest) -> dict[str, Any]:
     try:
         return {
@@ -1191,6 +1208,7 @@ async def api_v1_mcp_call(payload: MCPToolCallRequest) -> dict[str, Any]:
 
 
 @router.post("/api/v1/security/scan", response_model=_d.DocumentSecurityReport)
+@apart
 async def api_v1_security_scan(request: Request) -> _d.DocumentSecurityReport:
     if "multipart/form-data" in request.headers.get("content-type", "").lower():
         fields, fb, fn = await _tr.parse_single_upload(request)
@@ -1218,6 +1236,7 @@ async def api_v1_security_scan(request: Request) -> _d.DocumentSecurityReport:
 @router.post(
     "/api/v1/portfolio/blast-radius", response_model=_d.PortfolioBlastRadiusResponse
 )
+@apart
 async def api_v1_portfolio_blast_radius(
     payload: _d.PortfolioBlastRadiusRequest,
 ) -> _d.PortfolioBlastRadiusResponse:
@@ -1231,6 +1250,7 @@ async def api_v1_portfolio_blast_radius(
     status_code=202,
     response_model=_d.PortfolioJobStatusResponse,
 )
+@apart
 async def api_v1_submit_portfolio_job(
     request: Request, response: Response
 ) -> _d.PortfolioJobStatusResponse:
@@ -1293,6 +1313,7 @@ async def api_v1_list_portfolio_dlq(request: Request) -> _d.PortfolioDLQListResp
     "/api/v1/portfolio/jobs/{job_id}/requeue",
     response_model=_d.PortfolioJobStatusResponse,
 )
+@apart
 async def api_v1_requeue_portfolio_job(
     job_id: str, request: Request, reset_checkpoints: bool = Query(False)
 ) -> _d.PortfolioJobStatusResponse:
@@ -1327,6 +1348,7 @@ async def api_v1_get_portfolio_job(
 
 
 @router.post("/api/v1/hitl/reviews", response_model=_d.HITLReviewRecord)
+@apart
 async def api_v1_record_hitl_review(
     payload: _d.HITLReviewRequest, request: Request
 ) -> _d.HITLReviewRecord:
@@ -1360,6 +1382,7 @@ async def api_v1_list_playbook(request: Request) -> _d.PlaybookListResponse:
 
 
 @router.post("/api/v1/hitl/playbook/promote", response_model=_d.PrecedentPlaybookRule)
+@apart
 async def api_v1_promote_playbook_rule(
     payload: _d.PlaybookPromoteRequest, request: Request
 ) -> _d.PrecedentPlaybookRule:
@@ -1377,6 +1400,7 @@ async def api_v1_promote_playbook_rule(
 
 
 @router.post("/api/v1/negotiation/diff-docx", response_model=_d.CounterpartyRedlineDiff)
+@apart
 async def api_v1_negotiation_diff_docx(request: Request) -> _d.CounterpartyRedlineDiff:
     tid = get_request_tenant_id(request)
     kw: dict[str, Any] = {
@@ -1443,6 +1467,7 @@ async def api_v1_negotiation_diff_docx(request: Request) -> _d.CounterpartyRedli
 
 
 @router.post("/api/v1/negotiation/compile-counter-docx", response_model=None)
+@apart
 async def api_v1_compile_counter_docx(
     request: Request, response_format: Literal["json", "docx"] = Query("json")
 ) -> _d.CounterRedlineCompileResult | Response:
@@ -1559,6 +1584,7 @@ async def api_v1_compile_counter_docx(
 @router.post(
     "/api/v1/deontic/incident-playbook", response_model=_d.IncidentPlaybookResponse
 )
+@apart
 async def api_v1_incident_playbook(
     payload: _d.IncidentPlaybookRequest, request: Request
 ) -> _d.IncidentPlaybookResponse:
@@ -1572,6 +1598,7 @@ async def api_v1_incident_playbook(
 
 
 @router.post("/api/v1/deontic/regulatory-pack", response_model=None)
+@apart
 async def api_v1_deontic_regulatory_pack(
     payload: _d.RegulatoryPackRequest, request: Request
 ) -> _d.RegulatoryPackResponse | Response:
@@ -1676,6 +1703,7 @@ def _save_verified_deal_room(
 
 
 @router.post("/api/v1/deal-room/verify", response_model=_d.DealRoomCoherenceReport)
+@apart
 async def api_v1_deal_room_verify(request: Request) -> _d.DealRoomCoherenceReport:
     tid = get_request_tenant_id(request)
     if "multipart/form-data" in request.headers.get("content-type", "").lower():
@@ -1712,13 +1740,11 @@ async def api_v1_deal_room_verify(request: Request) -> _d.DealRoomCoherenceRepor
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
         rm = await _tr.validate_body_422(request, _d.DealRoomVerifyRequest)
-    try:
-        return _save_verified_deal_room(rm, tid)[1]
-    except (ZipBombError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _tr.run_http_mapped(_save_verified_deal_room, rm, tid, key_status=None)[1]
 
 
 @router.post("/api/v1/deal-room/diff-rounds", response_model=DealRoomRoundDiffReport)
+@apart
 async def api_v1_deal_room_diff_rounds(request: Request) -> DealRoomRoundDiffReport:
     return await handle_diff_rounds(
         request,
@@ -1732,6 +1758,7 @@ async def api_v1_deal_room_diff_rounds(request: Request) -> DealRoomRoundDiffRep
 
 
 @router.post("/api/v1/deal-room/{packet_id}/compile-signoff-memo", response_model=None)
+@apart
 async def api_v1_deal_room_compile_signoff_memo(
     packet_id: str,
     request: Request,
@@ -1754,6 +1781,7 @@ async def api_v1_deal_room_compile_signoff_memo(
 
 
 @router.post("/api/v1/deal-room/{packet_id}/compile-omnibus-addendum")
+@apart
 async def api_v1_deal_room_compile_omnibus_addendum(
     packet_id: str, request: Request, rehydrate_pii: bool = Query(False)
 ) -> Response:
@@ -1787,6 +1815,7 @@ async def api_v1_deal_room_compile_omnibus_addendum(
 
 
 @router.post("/api/v1/deal-room/upload-zip", response_model=None)
+@apart
 async def api_v1_deal_room_upload_zip(
     request: Request,
     format: Literal["json", "lexpack"] = Query("json"),
@@ -1817,9 +1846,9 @@ async def api_v1_deal_room_upload_zip(
             extract_deal_room_docs_from_zip(zb, role_overrides=rov),
             f"DEAL-ZIP-{hashlib.sha256(zb).hexdigest()[:8].upper()}",
         )
-        rec, rep = _save_verified_deal_room(rm, tid)
     except (ZipBombError, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    rec, rep = _tr.run_http_mapped(_save_verified_deal_room, rm, tid, key_status=None)
     if ef == "json":
         return rep
     bb, lm = _tr.run_http_mapped(
@@ -1850,6 +1879,7 @@ async def api_v1_deal_room_upload_zip(
 
 
 @router.get("/api/v1/attestation/{manifest_id}/bundle")
+@apart
 async def api_v1_attestation_bundle(
     manifest_id: str,
     request: Request,
@@ -1929,6 +1959,7 @@ async def api_v1_get_attestation(manifest_id: str) -> _d.AttestationLedgerRecord
 
 
 @router.post("/api/v1/attestation/verify", response_model=_d.AttestationVerifyResponse)
+@apart
 async def api_v1_verify_attestation(
     payload: _d.AttestationVerifyRequest,
 ) -> _d.AttestationVerifyResponse:
@@ -1941,6 +1972,7 @@ async def api_v1_verify_attestation(
 
 
 @router.post("/mcp")
+@apart
 async def mcp_jsonrpc_http(request: Request) -> Response:
     try:
         body = json.loads((await request.body()).decode("utf-8"))
@@ -1969,6 +2001,7 @@ async def mcp_jsonrpc_http(request: Request) -> Response:
 
 
 @router.get("/graph/nodes", response_model=_d.GraphTopologyResponse)
+@apart
 async def get_graph_nodes(
     as_of_date: Annotated[date | None, Query()] = None,
     act_name: str | None = Query(None),
@@ -2116,7 +2149,7 @@ async def get_health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "lexgraph-lah",
-        "version": "2.1.0",
+        "version": __version__,
         "model_name": settings.model_name,
         "usd_to_myr_rate": settings.usd_to_myr_rate,
         "phoenix_collector_endpoint": settings.phoenix_collector_endpoint,

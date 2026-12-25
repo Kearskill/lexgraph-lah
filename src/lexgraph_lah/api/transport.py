@@ -12,6 +12,7 @@ from collections.abc import Callable
 from datetime import date
 from email import policy
 from email.parser import BytesParser
+from enum import Enum
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -41,8 +42,41 @@ def parse_bool_flag(raw: Any, default: bool = False) -> bool:
     return str(raw).strip().lower() in _TRUE_SET if str(raw).strip() else default
 
 
+def error_text(exc: Exception) -> str:
+    """What is wrong with the input, without sending the input itself back."""
+    if not isinstance(exc, ValidationError):
+        return str(exc)
+    return "; ".join(
+        f"{'.'.join(map(str, e['loc'])) or 'request'}: {e['msg']}"
+        for e in exc.errors(include_url=False, include_context=False)
+    )
+
+
+async def json_object(request: Request) -> dict[str, Any]:
+    """The JSON object in the body of a request."""
+    try:
+        data = json.loads(await request.body())
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(
+            status_code=422, detail=f"The request body is not valid JSON: {exc}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=422, detail="The request body must be a JSON object."
+        )
+    return data
+
+
 def parse_date_opt(raw: str | None) -> date | None:
-    return date.fromisoformat(s) if (s := (raw or "").strip()) else None
+    if not (s := (raw or "").strip()):
+        return None
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail=f"'{s}' is not a date. Write it as YYYY-MM-DD, such as 2026-12-25.",
+        ) from None
 
 
 def parse_regimes_field(
@@ -64,32 +98,42 @@ def normalize_lang_literal(raw: str) -> Literal["bm", "ms", "en", "bilingual"]:
     return low if low in {"bm", "ms", "en"} else "bilingual"  # type: ignore[return-value]
 
 
+def _one_of[E: Enum](raw: str | None, default: E, what: str) -> E:
+    kind = type(default)
+    try:
+        return kind((raw or "").strip() or default)
+    except ValueError:
+        known = ", ".join(str(e.value) for e in kind)
+        raise HTTPException(
+            status_code=422,
+            detail=f"'{raw}' is not a known {what}. Use one of: {known}.",
+        ) from None
+
+
 def parse_scope(raw: str | None) -> _d.TerritorialScope:
-    return _d.TerritorialScope(
-        (raw or "").strip() or _d.TerritorialScope.ALL_MALAYSIA.value
-    )
+    return _one_of(raw, _d.TerritorialScope.ALL_MALAYSIA, "territorial scope")
 
 
 def parse_persona(raw: str | None) -> _d.OutputPersona:
-    return _d.OutputPersona((raw or "").strip() or _d.OutputPersona.PRACTITIONER.value)
+    return _one_of(raw, _d.OutputPersona.PRACTITIONER, "persona")
 
 
 async def parse_multipart_parts(
     request: Request, *, file_names: frozenset[str] = frozenset({"file"})
 ) -> tuple[dict[str, str], list[tuple[str, str | None, bytes]], str]:
     ct = request.headers.get("content-type", "")
-    body = await request.body()
     if "application/json" in ct.lower():
-        data = json.loads(body.decode("utf-8"))
+        data = await json_object(request)
         return (
             {
-                k: (",".join(v) if isinstance(v, list) else str(v))
+                k: (",".join(map(str, v)) if isinstance(v, list) else str(v))
                 for k, v in data.items()
                 if v is not None
             },
             [],
             ct,
         )
+    body = await request.body()
     msg = BytesParser(policy=policy.default).parsebytes(
         b"Content-Type: " + ct.encode("latin-1") + b"\r\n\r\n" + body
     )
@@ -201,7 +245,7 @@ async def validate_body_422[M: BaseModel](request: Request, model: type[M]) -> M
     try:
         return model.model_validate_json(await request.body())
     except (ValidationError, ValueError, json.JSONDecodeError, binascii.Error) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=error_text(exc)) from exc
 
 
 def actor_from_request(request: Request) -> tuple[str, str, str]:
@@ -273,15 +317,23 @@ def binary_download(
 
 
 def run_http_mapped[T](
-    fn: Callable[..., T], *args: Any, key_status: int = 404, **kwargs: Any
+    fn: Callable[..., T], *args: Any, key_status: int | None = 404, **kwargs: Any
 ) -> T:
+    """Answers bad input with 4xx. `key_status=None` is for calls that look nothing up."""
     try:
         return fn(*args, **kwargs)
     except HTTPException:
         raise
     except KeyError as exc:
+        if key_status is None:
+            raise
         raise HTTPException(status_code=key_status, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=error_text(exc)) from exc
+    except SyntaxError as exc:  # what both XML parsers raise
+        raise HTTPException(
+            status_code=422,
+            detail=f"The file is damaged: a part of it is not valid XML ({exc}).",
+        ) from exc

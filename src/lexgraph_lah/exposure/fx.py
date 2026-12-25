@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from lexgraph_lah.exposure.models import CurrencyCode
 from lexgraph_lah.telemetry.cost_tracker import default_bnm_fx_provider
@@ -20,7 +20,10 @@ DEFAULT_FX_RATES_TO_MYR: dict[str, Decimal] = {
 
 def quantize_myr(value: Decimal) -> Decimal:
     """Rounds a Decimal monetary value to 2 decimal places using ROUND_HALF_UP."""
-    return value.quantize(CENT, rounding=ROUND_HALF_UP)
+    try:
+        return value.quantize(CENT, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        raise ValueError(f"The amount {value:.2E} is too large to work with.") from None
 
 
 def resolve_fx_rates(

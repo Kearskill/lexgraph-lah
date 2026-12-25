@@ -37,7 +37,10 @@ def parse_xml_ubl(raw: str, vault: ReversiblePIIVault) -> MyInvoisUBLDocument:
     """Parses UBL 2.1 XML safely (XXE/DTD/network disabled) with exact Decimal math."""
     if _XXE_RE.search(raw):
         raise ValueError("XXE / DTD entity declarations are forbidden in UBL XML.")
-    root = etree.fromstring(raw.encode("utf-8"), parser=_SAFE_XML_PARSER)
+    try:
+        root = etree.fromstring(raw.encode("utf-8"), parser=_SAFE_XML_PARSER)
+    except etree.XMLSyntaxError as exc:
+        raise ValueError(f"The e-invoice is not valid XML: {exc}") from exc
     inv_id = _xt(root, "./*[local-name()='ID']", "INV-XML")
     tcode = _xt(root, "./*[local-name()='InvoiceTypeCode']", "01")
     cur = _xt(root, "./*[local-name()='DocumentCurrencyCode']", "MYR").upper()

@@ -16,12 +16,13 @@ from typing import Any, TextIO
 
 from pydantic import ValidationError
 
+from lexgraph_lah import __version__
 from lexgraph_lah.mcp.tools import MCP_TOOL_DEFINITIONS, dispatch_mcp_tool_async
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 SERVER_INFO: dict[str, str] = {
     "name": "lexgraph-lah",
-    "version": "2.1.0",
+    "version": __version__,
 }
 
 

@@ -12,6 +12,7 @@ from lexgraph_lah.myinvois.models import MyInvoisLineItem, MyInvoisUBLDocument
 from lexgraph_lah.myinvois.ubl_helpers import (
     SELF_BILLED_CODES,
     dec,
+    group,
     issue_date,
     mask_tin,
     parse_dt,
@@ -36,7 +37,7 @@ def _parse_json_line(idx: int, ln: dict[str, Any], cur: str) -> MyInvoisLineItem
     )
     raw_tx = ln.get("tax_amount")
     if raw_tx is None and isinstance(ln.get("TaxTotal"), list) and ln["TaxTotal"]:
-        raw_tx = ln["TaxTotal"][0].get("TaxAmount")
+        raw_tx = group(ln["TaxTotal"], "TaxTotal").get("TaxAmount")
     tx = quantize_myr(dec(unwrap_ubl(raw_tx)))
     up = quantize_myr(
         dec(unwrap_ubl(ln.get("unit_price")), str(ext / qty if qty else ext))
@@ -56,9 +57,7 @@ def _parse_json_line(idx: int, ln: dict[str, Any], cur: str) -> MyInvoisLineItem
 def _parse_json_ubl(
     data: dict[str, Any], vault: ReversiblePIIVault
 ) -> MyInvoisUBLDocument:
-    root = unwrap_ubl(data.get("Invoice")) or data
-    if not isinstance(root, dict):
-        raise TypeError("Invalid MyInvois UBL JSON root.")
+    root = group(unwrap_ubl(data.get("Invoice")) or data, "Invoice")
     inv_id = str(unwrap_ubl(root.get("ID") or root.get("invoice_id")) or "INV-UNKNOWN")
     tcode = str(
         unwrap_ubl(root.get("InvoiceTypeCode") or root.get("invoice_type_code")) or "01"
@@ -80,12 +79,15 @@ def _parse_json_ubl(
     sup_cc = str(root.get("supplier_country") or "MYS").upper()
     raw_lines = root.get("InvoiceLine") or root.get("line_items") or []
     items = [
-        _parse_json_line(i, ln, cur)
-        for i, ln in enumerate(raw_lines, 1)
-        if isinstance(ln, dict)
+        _parse_json_line(i, group(ln, "an invoice line"), cur)
+        for i, ln in enumerate(
+            raw_lines if isinstance(raw_lines, list) else [raw_lines], 1
+        )
     ]
-    lmt = unwrap_ubl(root.get("LegalMonetaryTotal")) or root
-    txb = unwrap_ubl(root.get("TaxTotal")) or root
+    lmt = group(
+        unwrap_ubl(root.get("LegalMonetaryTotal")) or root, "LegalMonetaryTotal"
+    )
+    txb = group(unwrap_ubl(root.get("TaxTotal")) or root, "TaxTotal")
     ext_s = str(sum((i.line_extension_amount for i in items), _ZERO))
     tax_s = str(sum((i.tax_amount for i in items), _ZERO))
     t_excl = quantize_myr(
@@ -129,6 +131,15 @@ def _parse_json_ubl(
     )
 
 
+def _read_json(text: str) -> dict[str, Any]:
+    try:
+        data: dict[str, Any] = json.loads(text)
+        json.dumps(data, ensure_ascii=False).encode()  # half characters cannot be sent
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"The e-invoice is not valid JSON: {exc}") from exc
+    return data
+
+
 def parse_myinvois_ubl(
     raw: str | bytes, *, vault: ReversiblePIIVault | None = None
 ) -> MyInvoisUBLDocument:
@@ -138,7 +149,7 @@ def parse_myinvois_ubl(
         raise ValueError("MyInvois UBL payload exceeds 5 MB safety limit.")
     stripped, eff_vault = text.strip(), vault or ReversiblePIIVault()
     if stripped.startswith("{"):
-        return _parse_json_ubl(json.loads(stripped), eff_vault)
+        return _parse_json_ubl(_read_json(stripped), eff_vault)
     if stripped.startswith("<"):
         return parse_xml_ubl(stripped, eff_vault)
     raise ValueError("Unsupported MyInvois UBL format; expected JSON object or XML.")

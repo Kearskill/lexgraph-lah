@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import logging
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -7,18 +9,24 @@ from urllib.parse import urlparse
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from pydantic_core import PydanticSerializationError
 from starlette.datastructures import Headers, MutableHeaders
-from starlette.responses import Response
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from lexgraph_lah import __version__
 from lexgraph_lah.agents.graph import _DEFAULT_TEMPORAL_STORE
 from lexgraph_lah.api.routes import router
 from lexgraph_lah.config import settings
 from lexgraph_lah.db.bootstrap import bootstrap_configured_backends
 from lexgraph_lah.middleware.pii_scrubber import PIIScrubberMiddleware
-from lexgraph_lah.security.auth import EnterpriseSecurityMiddleware
+from lexgraph_lah.middleware.request_size import RequestSizeMiddleware
+from lexgraph_lah.security.auth import EnterpriseSecurityMiddleware, read_api_keys
 from lexgraph_lah.telemetry.tracer import telemetry_registry
 
+logger = logging.getLogger(__name__)
 WORD_ADDIN_FRAME_ANCESTORS_CSP = (
     "frame-ancestors 'self' https://*.officeapps.live.com "
     "https://*.office.com https://*.sharepoint.com"
@@ -115,10 +123,34 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Bootstraps configured DB schemas idempotently at startup and closes cleanly."""
     if settings.auto_bootstrap_db:
         bootstrap_configured_backends()
+    for problem in read_api_keys(settings.resolved_api_keys_raw())[1]:
+        logger.error("Configured API keys: %s", problem)
+    if settings.app_env.strip().lower() != "test":
+        telemetry_registry.init_otel(endpoint=settings.phoenix_collector_endpoint)
     yield
     backend = getattr(_DEFAULT_TEMPORAL_STORE, "backend", None)
     if backend is not None and hasattr(backend, "close"):
         backend.close()
+
+
+async def _refuse_invalid_request(_request: Request, exc: Exception) -> Response:
+    """Names the mistakes. FastAPI's own answer repeats the input, which may be a whole
+    contract, and fails (HTTP 500) on input that is not text."""
+    errors = exc.errors() if isinstance(exc, RequestValidationError) else []
+    detail = [{k: e[k] for k in ("type", "loc", "msg")} for e in errors]
+    return Response(
+        json.dumps({"detail": detail}), status_code=422, media_type="application/json"
+    )
+
+
+async def _refuse_half_characters(_request: Request, exc: Exception) -> Response:
+    """Half of an emoji, as left by cutting a text, can be read but not sent back."""
+    if "surrogates not allowed" not in str(exc):
+        raise exc
+    return JSONResponse(
+        {"detail": "The request contains half a character, such as a cut emoji."},
+        status_code=422,
+    )
 
 
 def create_app() -> FastAPI:
@@ -128,11 +160,14 @@ def create_app() -> FastAPI:
             "Point-in-Time Legal Graph-RAG, Automated Entity/Citation Verification, "
             "and FinOps-Instrumented Compliance Engine"
         ),
-        version="2.1.0",
+        version=__version__,
         lifespan=lifespan,
     )
+    app.add_exception_handler(RequestValidationError, _refuse_invalid_request)
+    app.add_exception_handler(PydanticSerializationError, _refuse_half_characters)
     app.add_middleware(PIIScrubberMiddleware)
     app.add_middleware(EnterpriseSecurityMiddleware)
+    app.add_middleware(RequestSizeMiddleware)
     app.add_middleware(WordAddinHeadersMiddleware)
     app.include_router(router)
     return app
@@ -148,7 +183,6 @@ def main(argv: list[str] | None = None) -> None:
 
         raise SystemExit(run_cli(cli_args))
 
-    telemetry_registry.init_otel(endpoint=settings.phoenix_collector_endpoint)
     uvicorn.run(
         "lexgraph_lah.main:app",
         host="0.0.0.0",

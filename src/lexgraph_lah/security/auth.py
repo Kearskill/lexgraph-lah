@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import threading
 import time
 from collections import defaultdict, deque
@@ -77,9 +78,13 @@ def _b64url_decode(segment: str) -> bytes:
         raise JWTValidationError("Malformed base64url JWT segment.") from exc
 
 
-def _norm_role(raw: Any) -> AuthRole:
-    r = str(raw or "auditor").strip().lower()
-    return r if r in VALID_AUTH_ROLES else "auditor"  # type: ignore[return-value]
+def _role(raw: Any) -> str:
+    """The role as it was written. A key or token that names none is an auditor's."""
+    return str(raw or "auditor").strip().lower()
+
+
+def _unknown_role(role: str) -> str:
+    return f"unknown role '{role}'. Use one of: {', '.join(sorted(VALID_AUTH_ROLES))}."
 
 
 def _load_key(pem: str | None, expected: type, label: str, *, private: bool) -> Any:
@@ -152,7 +157,10 @@ def verify_jwt_token(
     issuer: str | None = None,
     audience: str | None = None,
 ) -> dict[str, Any]:
-    """Verifies a compact JWS/JWT signature and standard `exp`/`nbf`/`iss`/`aud` claims."""
+    """Verifies a compact JWS/JWT signature and standard `exp`/`nbf`/`iss`/`aud` claims.
+
+    A token without an expiry is refused: a leaked one would be good for ever.
+    """
     parts = token.strip().split(".")
     if len(parts) != 3:
         raise JWTValidationError("JWT must consist of three dot-separated segments.")
@@ -191,6 +199,8 @@ def verify_jwt_token(
             raise JWTValidationError(f"Invalid {alg} JWT signature.") from exc
     else:
         raise JWTValidationError(f"Unsupported JWT algorithm '{alg}'.")
+    if claims.get("exp") is None:
+        raise JWTValidationError("JWT has no expiry ('exp' claim).")
     now = time.time()
     for fld, is_bad, msg in (
         ("exp", lambda v: now >= v, "JWT token has expired."),
@@ -199,8 +209,10 @@ def verify_jwt_token(
         if (val := claims.get(fld)) is not None:
             try:
                 num = float(val)
-            except (TypeError, ValueError) as exc:
-                raise JWTValidationError(f"JWT '{fld}' claim must be numeric.") from exc
+            except (TypeError, ValueError, OverflowError):
+                num = math.nan
+            if not math.isfinite(num):
+                raise JWTValidationError(f"JWT '{fld}' claim must be a number.")
             if is_bad(num):
                 raise JWTValidationError(msg)
     if issuer and claims.get("iss") != issuer:
@@ -215,6 +227,58 @@ def verify_jwt_token(
         if audience not in aud_l:
             raise JWTValidationError("JWT 'aud' claim mismatch.")
     return claims
+
+
+def read_api_keys(config: str) -> tuple[dict[str, dict[str, str]], list[str]]:
+    """The configured API keys by SHA-256 digest, and what is wrong with the setting.
+
+    Either `{"<sha256>": {"tenant_id": …, "role": …, "subject": …}}` or
+    `key:tenant:role:subject,…`. Nothing in the problems gives away a key.
+    """
+    entries: list[tuple[str, str, str, str]] = []
+    problems: list[str] = []
+    if (text := (config or "").strip()).startswith("{"):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            return {}, [f"the JSON cannot be read ({exc}), so no key is accepted."]
+        for digest, entry in parsed.items():
+            en = entry if isinstance(entry, dict) else {}
+            entries.append(
+                (
+                    str(digest).strip().lower(),
+                    str(en.get("tenant_id") or "").strip(),
+                    _role(en.get("role")),
+                    str(en.get("subject") or "api-key-user"),
+                )
+            )
+    else:
+        for item in filter(None, (t.strip() for t in text.split(","))):
+            key, tenant, role, subject = (
+                [p.strip() for p in item.split(":")] + [""] * 4
+            )[:4]
+            is_digest = len(key) == 64 and all(
+                c in "0123456789abcdef" for c in key.lower()
+            )
+            entries.append(
+                (
+                    key.lower() if is_digest else hash_api_key(key) if key else "",
+                    tenant,
+                    _role(role),
+                    subject or "api-key-user",
+                )
+            )
+    keys: dict[str, dict[str, str]] = {}
+    for n, (digest, tenant, role, subject) in enumerate(entries, 1):
+        if not digest or not tenant:
+            problems.append(f"entry {n} has no key or no tenant and is ignored.")
+            continue
+        if role not in VALID_AUTH_ROLES:
+            problems.append(
+                f"entry {n} (tenant '{tenant}') is refused: {_unknown_role(role)}"
+            )
+        keys[digest] = {"tenant_id": tenant, "role": role, "subject": subject}
+    return keys, problems
 
 
 class APIKeyRegistry:
@@ -259,31 +323,7 @@ class APIKeyRegistry:
             self._keys.clear()
 
     def lookup(self, raw_key: str, *, extra_json: str = "") -> dict[str, str] | None:
-        pres, cands, cfg = hash_api_key(raw_key), {}, (extra_json or "").strip()
-        if cfg.startswith("{"):
-            try:
-                if isinstance(parsed := json.loads(cfg), dict):
-                    for kh, en in parsed.items():
-                        if isinstance(en, dict) and en.get("tenant_id"):
-                            cands[str(kh).strip().lower()] = {
-                                "tenant_id": str(en["tenant_id"]),
-                                "role": _norm_role(en.get("role")),
-                                "subject": str(en.get("subject") or "api-key-user"),
-                            }
-            except json.JSONDecodeError:
-                pass
-        elif cfg:
-            for item in (t.strip() for t in cfg.split(",") if ":" in t):
-                ps = [p.strip() for p in item.split(":")]
-                if ps[0] and len(ps) > 1 and ps[1]:
-                    is_hex = len(ps[0]) == 64 and all(
-                        c in "0123456789abcdefABCDEF" for c in ps[0]
-                    )
-                    cands[ps[0].lower() if is_hex else hash_api_key(ps[0])] = {
-                        "tenant_id": ps[1],
-                        "role": _norm_role(ps[2] if len(ps) > 2 else "auditor"),
-                        "subject": ps[3] if len(ps) > 3 and ps[3] else "api-key-user",
-                    }
+        pres, (cands, _) = hash_api_key(raw_key), read_api_keys(extra_json)
         with self._lock:
             cands.update(self._keys)
         return next(
@@ -448,10 +488,12 @@ def _authenticate_principal(
             return _err(
                 403, "Cross-tenant X-Tenant-ID spoofing rejected for API key principal."
             )
+        if en["role"] not in VALID_AUTH_ROLES:
+            return _err(403, f"This API key has the {_unknown_role(en['role'])}")
         return TenantAuthContext(
             tenant_id=en["tenant_id"],
             subject=en["subject"],
-            role=_norm_role(en["role"]),
+            role=en["role"],  # type: ignore[arg-type]
             auth_method="api_key",
         )
     if auth_mode == "jwt":
@@ -476,14 +518,12 @@ def _authenticate_principal(
             return _err(
                 403, "Cross-tenant X-Tenant-ID spoofing rejected for JWT principal."
             )
-        if (
-            rr := str(cl.get("role") or "auditor").strip().lower()
-        ) not in VALID_AUTH_ROLES:
-            return _err(403, f"Invalid RBAC role '{rr}' in JWT.")
+        if (role := _role(cl.get("role"))) not in VALID_AUTH_ROLES:
+            return _err(403, f"This JWT has the {_unknown_role(role)}")
         return TenantAuthContext(
             tenant_id=ctid,
             subject=str(cl.get("sub") or "jwt-subject"),
-            role=_norm_role(rr),
+            role=role,  # type: ignore[arg-type]
             auth_method="jwt",
             claims=cl,
         )

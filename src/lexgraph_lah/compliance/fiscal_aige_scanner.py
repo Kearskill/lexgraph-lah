@@ -218,8 +218,10 @@ class _Checker:
         return [c for c in self.clauses if c.extracted_metrics.get(fact) is True]
 
     def _is_whole_agreement(self) -> bool:
+        # 5.1 to 5.6 are one clause of an agreement, not six.
+        numbers = {c.clause_id.partition(".")[0] for c in self.clauses}
         return (
-            len(self.clauses) >= _AGREEMENT_CLAUSES
+            len(numbers) >= _AGREEMENT_CLAUSES
             or sum(len(c.text) for c in self.clauses) >= _AGREEMENT_CHARS
         )
 

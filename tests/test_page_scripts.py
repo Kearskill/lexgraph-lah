@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -36,3 +37,10 @@ def test_page_script(test_file: str, scripts: list[str]) -> None:
         check=False,
     )
     assert run.returncode == 0, run.stderr or run.stdout
+
+
+@pytest.mark.parametrize("script", sorted(_UI.rglob("*.js")), ids=lambda p: p.name)
+def test_no_value_stands_between_quotes_in_a_handler(script: Path) -> None:
+    """`onclick="show('${id}')"` runs whatever the id holds, even if it was escaped."""
+    source = script.read_text(encoding="utf-8")
+    assert re.findall(r"""\bon[a-z]+="[^"\n]*'\$\{[^\n]{0,60}""", source) == []

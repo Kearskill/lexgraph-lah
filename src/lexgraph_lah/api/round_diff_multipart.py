@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import base64
-import json
 from datetime import date
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
-from typing import cast
 
 from fastapi import Request
 
+from lexgraph_lah.api import transport as _tr
 from lexgraph_lah.deal_room.ingestor import extract_deal_room_docs_from_zip
 from lexgraph_lah.deal_room.models import DealRoomDocRole, DealRoomDocumentInput
 from lexgraph_lah.deal_room.round_diff_io import RoundSource
@@ -44,15 +43,6 @@ def _part_to_doc(fname: str | None, raw: bytes, idx: int) -> DealRoomDocumentInp
         filename=name,
         raw_text=raw.decode("utf-8", errors="replace"),
     )
-
-
-def _parse_roles(raw_json: str) -> dict[str, DealRoomDocRole] | None:
-    if not raw_json.strip():
-        return None
-    parsed = json.loads(raw_json)
-    if not isinstance(parsed, dict):
-        raise TypeError("roles_json must be a JSON object.")
-    return {str(k): cast(DealRoomDocRole, str(v)) for k, v in parsed.items()}
 
 
 async def load_multipart_rounds(
@@ -101,7 +91,7 @@ async def load_multipart_rounds(
             elif name:
                 fields[name] = raw.decode("utf-8", errors="replace")
 
-    roles = _parse_roles(fields.get("roles_json", ""))
+    roles = _tr.parse_roles_json(fields.get("roles_json"))
     b_src: RoundSource = (
         extract_deal_room_docs_from_zip(b_zip, role_overrides=roles)
         if b_zip is not None
@@ -116,20 +106,13 @@ async def load_multipart_rounds(
         raise ValueError(
             "Multipart diff-rounds requires both baseline and incoming inputs."
         )
-    eff_date = (
-        date.fromisoformat(fields["as_of_date"].strip())
-        if fields.get("as_of_date", "").strip()
-        else None
-    )
+    eff_date = _tr.parse_date_opt(fields.get("as_of_date"))
     regs = (
         [r.strip() for r in fields["regimes"].split(",") if r.strip()]
         if fields.get("regimes", "").strip()
         else None
     )
-    terr = TerritorialScope(
-        fields.get("territorial_scope", "").strip()
-        or TerritorialScope.ALL_MALAYSIA.value
-    )
+    terr = _tr.parse_scope(fields.get("territorial_scope"))
     return (
         b_src,
         i_src,

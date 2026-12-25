@@ -331,6 +331,19 @@ def overrides_and_weakens(text: str) -> bool:
     )
 
 
+def overrides_protection(text: str) -> bool:
+    """True when a sentence that overrides the whole agreement takes away duties about data.
+
+    "Notwithstanding anything to the contrary, neither party is liable for indirect loss" leaves
+    the duties to protect data and to report incidents as they are.
+    """
+    return any(
+        overrides_and_weakens(s)
+        and (_p.PROTECTIVE_RE.search(s) or _p.OWES_NOTHING_RE.search(s))
+        for s in sentences(canonicalize_legal_text(text))
+    )
+
+
 def is_protective(text: str) -> bool:
     """True when a clause is about data incidents, security, personal data or audits."""
     return bool(_p.PROTECTIVE_RE.search(canonicalize_legal_text(text)))
@@ -395,6 +408,7 @@ __all__ = [
     "mentions_dpo",
     "mentions_personal_data",
     "overrides_and_weakens",
+    "overrides_protection",
     "protections",
     "read_clause",
     "read_incident_notice",

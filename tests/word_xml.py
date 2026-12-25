@@ -64,6 +64,7 @@ def docx(
     comments: dict[int, str] | None = None,
     styles: str = "",
     settings: str = "",
+    numbering: str = "",
     before_body: str = "",
 ) -> bytes:
     notes = "".join(
@@ -79,6 +80,8 @@ def docx(
         parts["word/styles.xml"] = f"<w:styles {_NS}>{styles}</w:styles>"
     if settings:
         parts["word/settings.xml"] = f"<w:settings {_NS}>{settings}</w:settings>"
+    if numbering:
+        parts["word/numbering.xml"] = f"<w:numbering {_NS}>{numbering}</w:numbering>"
     return ox.write_deterministic_zip(parts)
 
 

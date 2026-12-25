@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from lexgraph_lah import __version__
 from lexgraph_lah.schemas.domain import RiskSeverity, TerritorialScope
 
 
@@ -111,7 +112,7 @@ def build_sarif_210_log(
     territorial_scope: TerritorialScope,
     regimes: list[str],
     suppressed_count: int = 0,
-    semantic_version: str = "2.1.0",
+    semantic_version: str = __version__,
 ) -> dict[str, Any]:
     """Emits an OASIS SARIF 2.1.0 JSON structure suitable for GitHub Code Scanning."""
     rules_by_id: dict[str, dict[str, Any]] = {}

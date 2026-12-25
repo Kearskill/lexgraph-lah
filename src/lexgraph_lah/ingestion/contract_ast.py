@@ -17,15 +17,19 @@ from pydantic import BaseModel, Field
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.ingestion.business_facts import business_facts, contract_topics
+from lexgraph_lah.ingestion.clause_context import in_context, topics_with
 from lexgraph_lah.ingestion.clause_facts import (
     clause_metrics,
     is_protective,
     overrides_and_weakens,
+    overrides_protection,
+    protections,
 )
-from lexgraph_lah.ingestion.clause_split import split_clauses
+from lexgraph_lah.ingestion.clause_split import ClauseSpan, split_clauses
 from lexgraph_lah.ingestion.deadlines import (
     extract_numeric_sla_from_text,
 )
+from lexgraph_lah.ingestion.docx_numbers import WordNumbers
 from lexgraph_lah.ingestion.text_canonicalizer import (
     canonicalize_legal_text,
     is_malay,
@@ -304,6 +308,7 @@ def extract_docx_structured(
         if "word/document.xml" not in zf.namelist():
             raise ValueError("Invalid .docx archive: missing word/document.xml")
         root = ET.fromstring(zf.read("word/document.xml"))
+        numbers = WordNumbers(zf)
     body, paras, tbls, pno, lp, tc = (
         root.find(f"{_W_NS}body"),
         list[tuple[int, str]](),
@@ -319,11 +324,19 @@ def extract_docx_structured(
                 or ch.find(f".//{_W_NS}lastRenderedPageBreak") is not None
             ):
                 pno += 1
-            if j := _extract_paragraph_text(ch):
-                paras.append((pno, j))
-                lp = j
+            j, taken_out = (
+                _extract_paragraph_text(ch),
+                f"{_W_NS}pPr/{_W_NS}rPr/{_W_NS}del",
+            )
+            number = numbers.next(ch) if j or ch.find(taken_out) is None else ""
+            if j:
+                shown = f"{number} {j}" if number else j
+                paras.append((pno, shown))
+                lp = shown if number[:1].isalpha() else j  # "Schedule 1", not "1."
         elif ch.tag == f"{_W_NS}tbl" and (rows := _extract_table_rows(ch)):
             tc += 1
+            for cell_paragraph in ch.iter(f"{_W_NS}p"):
+                numbers.next(cell_paragraph)
             hm = _MOD_RES["sched_hdr"].match(lp)
             sm = (
                 hm
@@ -490,8 +503,8 @@ def extract_contract_paragraphs(
 
 def _segment_scrubbed_text(
     scrubbed_text: str, page_paragraphs: list[tuple[int, str]]
-) -> list[tuple[str, str, int, int, int, int]]:
-    """Returns (clause ID, text, page, position, start, end) for each clause."""
+) -> list[tuple[ClauseSpan, str, int, int]]:
+    """Returns (clause, its text, page, position) for each clause."""
     pages, cur = list[tuple[int, int, int]](), 0
     for page, para in page_paragraphs:
         if (i := scrubbed_text.find(para[:40], cur)) != -1:
@@ -499,15 +512,22 @@ def _segment_scrubbed_text(
             pages.append((i, cur, page))
     return [
         (
-            clause_id,
-            scrubbed_text[start:end],
-            next((page for s, e, page in pages if s <= start <= e), 1),
+            clause,
+            scrubbed_text[clause.start : clause.end],
+            next((page for s, e, page in pages if s <= clause.start <= e), 1),
             position,
-            start,
-            end,
         )
-        for position, (clause_id, start, end) in enumerate(split_clauses(scrubbed_text))
+        for position, clause in enumerate(split_clauses(scrubbed_text))
     ]
+
+
+def _heading_of(clause: str) -> str:
+    """The first words of a clause, up to its first colon or the end of its title."""
+    line = clause.strip().split("\n", 1)[0]
+    if ":" in line[:120] or not re.match(r"[\d.]+[.)]?\s", line):
+        return clause.split(":", 1)[0].strip() if ":" in clause else clause[:60]
+    title = re.match(r"[\d.]+[.)]?\s+[^.;]{3,70}(?=[.;]|$)", line)
+    return title[0] if title else line[:60]
 
 
 def narrowed_term(term: str, text: str) -> tuple[str, str] | None:
@@ -531,16 +551,19 @@ def extract_clause_metrics(
     table_rows: list[list[str]] | None = None,
     *,
     topics: frozenset[str] = frozenset(),
+    context: str = "",
 ) -> dict[str, float | str | bool]:
     """What a clause says, as facts the rules can test.
 
-    `topics` is what the contract around the clause is about.
+    `topics` is what the contract around the clause is about, `context` the heading it stands under.
     """
-    m = clause_metrics(clause_text)
+    m = clause_metrics(in_context(clause_text, context))
     low = canonicalize_legal_text(clause_text).lower()
     if "regulator_audit_access" not in m and _AUDIT_ACCESS_RE.search(low):
         m["regulator_audit_access"] = True
-    m.update(business_facts(clause_text, table_rows, topics=topics))
+    m.update(
+        business_facts(clause_text, table_rows, topics=topics_with(topics, context))
+    )
     if _MOD_RES["venue_ctx"].search(low):
         if _MOD_RES["my_venue"].search(low):
             m["malaysia_venue_or_law"] = True
@@ -570,12 +593,14 @@ def _make_clause_node(
     trows: list[list[str]] | None = None,
     *,
     topics: frozenset[str],
+    context: str = "",
 ) -> _d.ContractClauseNode:
     return _d.ContractClauseNode(
         clause_id=cid,
         heading=heading[:80],
         section_type=stype,
         text=txt,
+        context=context,
         paragraph_idx=pidx,
         pdf_page=max(1, page),
         start_char=max(0, s),
@@ -596,7 +621,9 @@ def _make_clause_node(
         ),
         defined_terms=dterms,
         referenced_clauses=refs,
-        extracted_metrics=extract_clause_metrics(txt, trows, topics=topics),
+        extracted_metrics=extract_clause_metrics(
+            txt, trows, topics=topics, context=context
+        ),
         table_rows=trows or [],
     )
 
@@ -655,8 +682,8 @@ def build_contract_ast(
     scr, _ = vault.scrub(full_t)
     clauses, thds = list[_d.ContractClauseNode](), [t.heading.strip() for t in dtbls]
     topics = contract_topics(scr)
-    for cid, seg, pno, pidx, s_off, ec in _segment_scrubbed_text(scr, pparas):
-        fl = seg.split(":", 1)[0].strip() if ":" in seg else seg[:60]
+    for (cid, s_off, ec, ctx), seg, pno, pidx in _segment_scrubbed_text(scr, pparas):
+        fl = _heading_of(seg)
         fll = fl.lower()
         st: Literal[
             "DEFINITION", "OPERATIVE", "PRIORITY_OVERRIDE", "SCHEDULE", "GENERAL"
@@ -706,6 +733,7 @@ def build_contract_ast(
                 [m.group("term").strip() for m in _MOD_RES["definition"].finditer(seg)],
                 refs,
                 topics=topics,
+                context=ctx,
             )
         )
     s_by_id = {c.clause_id: c for c in clauses if c.section_type == "SCHEDULE"}
@@ -765,7 +793,7 @@ def build_contract_ast(
             cid
             for r in refs
             for cid in c_by_id
-            if cid != src and (cid == r or cid.startswith(f"{r}."))
+            if cid != src and (cid == r or cid.startswith((f"{r}.", f"{r}-p")))
         ]
 
     for dc in clauses:
@@ -802,30 +830,35 @@ def build_contract_ast(
         if not (om := _MOD_RES["override"].search(sc.text)):
             continue
         trig = om.group("phrase").strip()
-        tgts = [
-            r for r in sc.referenced_clauses if r in c_by_id and r != sc.clause_id
-        ] or _pt(
+        tgts = _pt(
             sc.clause_id,
             [f"SEC-{m.group(1)}" for m in _MOD_RES["clause_ref"].finditer(sc.text)],
         )
+        nh_ov, _ = extract_numeric_sla_from_text(sc.text)
+        abroad = bool(sc.extracted_metrics.get("foreign_venue_detected"))
+        # A deadline in the overriding clause replaces the one it overrides.
+        late = nh_ov is not None and nh_ov > 72.0
+        weakens = overrides_and_weakens(sc.text)
         if not tgts and _has_kw(
             trig.lower(), "anything to the contrary|peruntukan lain|perjanjian"
         ):
+            # It overrides the whole agreement: only what it is about counts.
+            weakens = overrides_protection(sc.text)
+            late = late and "incident_notice_max_hours" in sc.extracted_metrics
             tgts = [
                 oc.clause_id
                 for oc in clauses
-                if oc.clause_id != sc.clause_id and is_protective(oc.text)
+                if oc.clause_id != sc.clause_id
+                and (
+                    protections(in_context(oc.text, oc.context))
+                    or (abroad and oc.extracted_metrics.get("malaysia_venue_or_law"))
+                )
             ]
-        nh_ov, _ = extract_numeric_sla_from_text(sc.text)
-        weakens = overrides_and_weakens(sc.text)
-        abroad = bool(sc.extracted_metrics.get("foreign_venue_detected"))
         for tid in dict.fromkeys(tgts):
             if tid in c_by_id:
                 target = c_by_id[tid]
-                # A deadline in the overriding clause replaces the one it overrides.
-                late = nh_ov is not None and nh_ov > 72.0
                 ho = (
-                    (weakens and is_protective(target.text))
+                    (weakens and is_protective(in_context(target.text, target.context)))
                     or (
                         late and "incident_notice_max_hours" in target.extracted_metrics
                     )

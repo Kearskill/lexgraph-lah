@@ -28,6 +28,7 @@ from lexgraph_lah.graph.temporal_store import (
     TemporalGraphStore,
     get_default_temporal_store,
 )
+from lexgraph_lah.ingestion.clause_context import in_context
 from lexgraph_lah.ingestion.clause_facts import (
     ClauseFact,
     addresses_person,
@@ -360,9 +361,10 @@ class _Scan:
         """Finds what the clauses say about personal data: conflicts, and duties met."""
         limit = notice_target(self.env, self.env.active_node_ids).limit_hours
         slowest, security = ClauseFact("", 0.0), ""
-        for _, start, end in split_clauses(text):
+        for _, start, end, context in split_clauses(text):
             clause = text[start:end]
-            facts = {str(name): fact for name, fact in read_clause(clause).items()}
+            read = read_clause(in_context(clause, context))
+            facts = {str(name): fact for name, fact in read.items()}
             metrics = {name: fact.value for name, fact in facts.items()}
             for issue in clause_issues(metrics, self.env, self.as_of, self.store):
                 rule = _RULES.get(issue.metric)
