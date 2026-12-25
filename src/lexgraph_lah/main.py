@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,9 +17,10 @@ from lexgraph_lah.api.routes import router
 from lexgraph_lah.config import settings
 from lexgraph_lah.db.bootstrap import bootstrap_configured_backends
 from lexgraph_lah.middleware.pii_scrubber import PIIScrubberMiddleware
-from lexgraph_lah.security.auth import EnterpriseSecurityMiddleware
+from lexgraph_lah.security.auth import EnterpriseSecurityMiddleware, read_api_keys
 from lexgraph_lah.telemetry.tracer import telemetry_registry
 
+logger = logging.getLogger(__name__)
 WORD_ADDIN_FRAME_ANCESTORS_CSP = (
     "frame-ancestors 'self' https://*.officeapps.live.com "
     "https://*.office.com https://*.sharepoint.com"
@@ -115,6 +117,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Bootstraps configured DB schemas idempotently at startup and closes cleanly."""
     if settings.auto_bootstrap_db:
         bootstrap_configured_backends()
+    for problem in read_api_keys(settings.resolved_api_keys_raw())[1]:
+        logger.error("Configured API keys: %s", problem)
     yield
     backend = getattr(_DEFAULT_TEMPORAL_STORE, "backend", None)
     if backend is not None and hasattr(backend, "close"):

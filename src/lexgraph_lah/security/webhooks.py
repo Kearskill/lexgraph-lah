@@ -12,7 +12,6 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
-from urllib.parse import urlparse
 
 import httpx
 
@@ -36,7 +35,10 @@ _IP_RULES = (
     ("is_multicast", "Multicast IP address"),
     ("is_reserved", "Reserved IP address"),
     ("is_unspecified", "Unspecified IP address"),
+    ("is_site_local", "Site-local IP address"),
 )
+# A name can stand for many addresses. No more than these are tried.
+_MOST_ADDRESSES = 4
 
 
 class SSRFViolationError(ValueError):
@@ -60,10 +62,10 @@ def _is_forbidden_ip(ip_str: str) -> str | None:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return f"Invalid IP address '{ip_str}'."
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        ip = ip.ipv4_mapped or ip.sixtofour or ip
     for attr, lbl in _IP_RULES:
-        if getattr(ip, attr):
+        if getattr(ip, attr, False):
             return f"{lbl} '{ip}' is blocked by SSRF guard."
     return (
         None
@@ -72,20 +74,69 @@ def _is_forbidden_ip(ip_str: str) -> str | None:
     )
 
 
+def _is_ip_address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _host_name(url: httpx.URL) -> str:
+    """The host in the form in which it is looked up and certified."""
+    return url.raw_host.decode("ascii").strip().lower().rstrip(".")
+
+
+def _post_to_checked_address(
+    client: httpx.Client,
+    webhook_url: str,
+    addresses: list[str],
+    body: bytes,
+    headers: dict[str, str],
+) -> httpx.Response:
+    """Posts to an address that was checked, under the name of the host in the URL.
+
+    The server's certificate has to be for that name.
+    """
+    url = httpx.URL(webhook_url.strip())
+    failure: httpx.TransportError = httpx.ConnectError("No address to connect to.")
+    for address in addresses[:_MOST_ADDRESSES]:
+        try:
+            return client.post(
+                url.copy_with(host=address),
+                content=body,
+                headers={**headers, "Host": url.netloc.decode("ascii")},
+                extensions={"sni_hostname": _host_name(url)},
+            )
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            failure = exc
+    raise failure
+
+
 def validate_webhook_url_ssrf(
     url: str,
     *,
     dns_resolver: DNSResolver | None = None,
     is_production: bool | None = None,
 ) -> list[str]:
-    """Validates `webhook_url` against scheme, credentials, private IPs, and DNS rebinding."""
+    """Checks a webhook URL and every address that its host name stands for.
+
+    Returns these addresses. Connect to one of them and not to the name, which can stand
+    for another address when it is looked up again (DNS rebinding).
+    """
     if not (raw := (url or "").strip()):
         raise SSRFViolationError("Webhook URL cannot be empty.")
-    p = urlparse(raw)
-    if (sc := p.scheme.lower()) not in {"http", "https"}:
+    sc = raw.split("://", 1)[0].lower() if "://" in raw else "none"
+    if sc not in {"http", "https"}:
         raise SSRFViolationError(
-            f"Unsupported webhook URL scheme '{sc or 'none'}'; only http/https allowed."
+            f"Unsupported webhook URL scheme '{sc}'; only http/https allowed."
         )
+    try:
+        p = httpx.URL(raw)
+    except httpx.InvalidURL as exc:
+        raise SSRFViolationError(f"Webhook URL is not valid: {exc}") from exc
+    if p.port is not None and not 0 < p.port < 65536:
+        raise SSRFViolationError(f"Webhook URL has an invalid port: {p.port}.")
     if (
         settings.is_production if is_production is None else is_production
     ) and sc != "https":
@@ -94,22 +145,19 @@ def validate_webhook_url_ssrf(
         )
     if p.username or p.password:
         raise SSRFViolationError("Embedded credentials in webhook URL are prohibited.")
-    if not (host := (p.hostname or "").strip().lower().rstrip(".")):
+    if not (host := _host_name(p)):
         raise SSRFViolationError("Webhook URL missing hostname.")
     if host in _BLOCKED_HOSTS or host.endswith((".localhost", ".internal")):
         raise SSRFViolationError(f"Webhook hostname '{host}' is blocked by SSRF guard.")
-    try:
-        ip_lit = str(ipaddress.ip_address(host))
-        if err := _is_forbidden_ip(ip_lit):
+    if _is_ip_address(host):
+        if err := _is_forbidden_ip(host):
             raise SSRFViolationError(err)
-        return [ip_lit]
-    except ValueError:
-        pass
+        return [host]
     try:
         res = (dns_resolver or _default_dns_resolver)(
             host, p.port or (443 if sc == "https" else 80)
         )
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise SSRFViolationError(
             f"DNS resolution failed for webhook host '{host}': {exc}"
         ) from exc
@@ -190,11 +238,6 @@ def deliver_signed_webhook(
         "X-LexGraph-Ed25519": se,
         "X-LexGraph-Signing-Key-Id": sg.key_id,
     }
-    kw: dict[str, Any] = {
-        "timeout": to,
-        "follow_redirects": False,
-        **({"transport": transport} if transport is not None else {}),
-    }
 
     def _st(
         st: Literal["PENDING", "DELIVERED", "FAILED", "BLOCKED_SSRF"],
@@ -216,28 +259,29 @@ def deliver_signed_webhook(
 
     last_s: int | None = None
     last_e: str | None = None
-    for att in range(1, lim + 1):
-        try:
-            validate_webhook_url_ssrf(
-                webhook_url, dns_resolver=dns_resolver, is_production=is_production
-            )
-        except SSRFViolationError as exc:
-            return _st("BLOCKED_SSRF", att, last_s, str(exc))
-        try:
-            with httpx.Client(**kw) as cli:
-                resp = cli.post(webhook_url, content=pb, headers=hdrs)
-            last_s = resp.status_code
-            if 200 <= resp.status_code < 300:
-                return _st(
-                    "DELIVERED",
-                    att,
-                    resp.status_code,
-                    None,
-                    datetime.now(UTC).isoformat(),
+    # With a transport of its own, the client does not use a proxy named in the
+    # environment. A proxy would look the host name up again.
+    with httpx.Client(
+        transport=transport or httpx.HTTPTransport(), timeout=to, follow_redirects=False
+    ) as cli:
+        for att in range(1, lim + 1):
+            try:
+                addresses = validate_webhook_url_ssrf(
+                    webhook_url, dns_resolver=dns_resolver, is_production=is_production
                 )
-            last_e = f"HTTP {resp.status_code}"
-        except (httpx.HTTPError, OSError, TimeoutError) as exc:
-            last_e = str(exc)
-        if att < lim and bo > 0.0:
-            time.sleep(bo * (2 ** (att - 1)))
+            except SSRFViolationError as exc:
+                return _st("BLOCKED_SSRF", att, last_s, str(exc))
+            try:
+                resp = _post_to_checked_address(cli, webhook_url, addresses, pb, hdrs)
+                last_s = resp.status_code
+                if resp.is_success:
+                    now = datetime.now(UTC).isoformat()
+                    return _st("DELIVERED", att, last_s, None, now)
+                last_e = f"HTTP {last_s}"
+                if resp.is_redirect:
+                    last_e += " (redirects are not followed)"
+            except (httpx.HTTPError, OSError, TimeoutError) as exc:
+                last_e = str(exc)
+            if att < lim and bo > 0.0:
+                time.sleep(bo * (2 ** (att - 1)))
     return _st("FAILED", lim, last_s, last_e or "Webhook delivery exhausted retries.")
