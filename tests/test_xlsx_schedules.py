@@ -332,7 +332,7 @@ def test_review_copy_keeps_every_figure_and_adds_the_findings_beside_them() -> N
     assert cells["Payouts", "E5"] == "Prices exclude tax"
     assert cells["Payouts", "H1"] == "LexGraph finding"
     assert "RM 12,000.55" in cells["Payouts", "H2"]
-    assert "within 1 hour" in cells["Payouts", "H2"]
+    assert "within 2 hours" in cells["Payouts", "H2"]
     assert "own e-invoice" in cells["Payouts", "H3"] and cells["Payouts", "I3"]
     assert cells["Payouts", "H5"] == ""
 
@@ -374,7 +374,7 @@ def test_summary_and_findings_sheets_state_only_what_was_checked() -> None:
     assert cells["LexGraph Findings", "B2"] == "2"
     # Four findings under three laws: only those three are cited.
     cited = [cells.get(("LexGraph Attestation", f"B{r}"), "") for r in range(6, 10)]
-    assert ["Act 53" in cited[0], "Act 872" in cited[1], "BNM" in cited[2]] == [
+    assert ["BNM" in cited[0], "Act 872" in cited[1], "Act 53" in cited[2]] == [
         True
     ] * 3
     assert cited[3] == ""

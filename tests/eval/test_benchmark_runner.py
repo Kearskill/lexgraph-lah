@@ -38,7 +38,7 @@ async def test_benchmark_runner_mock_mode_and_markdown_table():
     assert "Mean Cost per Audit (USD & MYR)" in report
     assert "BENCH-09-CRITIC-SELF-CORRECTION-LOOP" in report
     assert "BENCH-11-COUNTERFACTUAL-ACT854-RETRY" in report
-    assert "BENCH-12-FINTECH-BNM-RMIT-1H-ENVELOPE" in report
+    assert "BENCH-12-FINTECH-BNM-2H-ENVELOPE" in report
     assert "BENCH-15-ABSTENTION-GATE-OOD" in report
     assert "BENCH-16-TERRITORIAL-5TIER-RERANK" in report
     assert "BENCH-17-PREFLIGHT-PII-SCRUB-GATE" in report

@@ -19,7 +19,7 @@ _CAP_REGIME_SPECS: tuple[tuple[str, str, str, str], ...] = (
         "ACT_709",
         "DATA_BREACH_UNDER_CAPPED",
         "data_breach",
-        "Personal Data Protection Act 2010 [Act 709] s. 9",
+        "Personal Data Protection Act 2010 [Act 709] s. 5(2)",
     ),
     (
         "ACT_758",
@@ -31,7 +31,7 @@ _CAP_REGIME_SPECS: tuple[tuple[str, str, str, str], ...] = (
         "ACT_854",
         "CYBERSECURITY_UNDER_CAPPED",
         "regulatory_fines",
-        "Cyber Security Act 2024 [Act 854] s. 22",
+        "Cyber Security Act 2024 [Act 854] s. 23(2)",
     ),
 )
 

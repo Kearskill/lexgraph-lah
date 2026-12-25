@@ -235,6 +235,9 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
 
     _fmt = lambda pe, re_, pb, rb: _format_rationale(pe, re_, pb, rb, persona, language)
     evids = [s for s in (dom, pdpa) if s in aids] or [pdpa]
+    laws = " and ".join(
+        dict.fromkeys(_DEFAULT_TEMPORAL_STORE.nodes[s].citation for s in evids)
+    )
     if ast_g:
         for tr in ast_g.shadow_override_traps:
             if (oid := tr.overriding_clause_id) in cov:
@@ -246,7 +249,7 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
             red = (
                 f"Notwithstanding {oid}, this Agreement and all disputes shall remain exclusively governed by the laws of Malaysia with Kuala Lumpur / AIAC venue as specified in {tid}, without displacement by foreign arbitration or forum schedules."
                 if is_fv
-                else f"Notwithstanding anything to the contrary in {oid}, the Vendor's obligations under {tid}, Act 709, Act 854, and BNM RMiT (including {int(ph)}-hour incident notification and regulatory audit rights) shall NOT be limited, waived, or excluded."
+                else f"Notwithstanding anything to the contrary in {oid}, nothing in this Agreement limits, waives or excludes the obligations in {tid} or those under {laws}."
             )
             _emit(
                 oid,
@@ -282,7 +285,7 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
                         f"Takrifan sempit bagi '{nt.term_name}' mengecualikan insiden yang wajib dilapor di bawah undang-undang.",
                         f"Definisi '{nt.term_name}' terlalu sempit dan menyembunyikan insiden kebocoran data.",
                     ),
-                    f'"{nt.term_name}" shall include any suspected or confirmed unauthorized access, disclosure, loss, or cyber security incident affecting personal data or NCII systems within the full scope of Act 709 and Act 854.',
+                    f'"{nt.term_name}" includes any actual or suspected breach, loss or misuse of, or unauthorized access to, personal data, and any cyber security incident affecting the systems used to provide the services.',
                     list(evids),
                 )
         rb = env.resolved_bounds if env is not None else {}

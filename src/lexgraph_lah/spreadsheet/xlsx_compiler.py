@@ -8,11 +8,7 @@ from datetime import date
 from decimal import Decimal
 
 from lexgraph_lah.core import rules as _rl
-from lexgraph_lah.graph.deontic_solver import (
-    ALL_SUPPORTED_REGIMES,
-    DeonticEnvelopeResolver,
-    normalize_regimes,
-)
+from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
@@ -86,17 +82,17 @@ def compile_review_workbook(
     from the people who know the facts.
     """
     pii = pii_store or default_pii_session_store
-    laws = normalize_regimes(regimes or list(ALL_SUPPORTED_REGIMES))
     audit, workbook = audit_workbook(
         xlsx_bytes,
         document_id=document_id,
         as_of_date=as_of_date,
-        regimes=laws,
+        regimes=regimes,
         tenant_id=tenant_id,
         audit_session_id=audit_session_id,
         pii_store=pii,
         total_contract_value_myr=total_contract_value_myr,
     )
+    laws = audit.regimes_evaluated
     known = pii.load_session(tenant_id, audit.audit_session_id) or {}
     vault = ReversiblePIIVault(initial_mapping=known)
 

@@ -37,7 +37,7 @@ def _format_comment_body(
 ) -> str:
     citations = [
         (
-            f"{sid}: {sn.act_name} ({sn.act_number} {sn.section_code})"
+            f"{sid}: {sn.act_name} ({sn.citation})"
             + (f" [{sn.gazette_ref}]" if sn.gazette_ref else "")
         )
         if (sn := statutes_by_id.get(sid))

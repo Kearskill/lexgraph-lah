@@ -23,11 +23,7 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from lexgraph_lah.agents.graph import counterfactual_auditor_node
-from lexgraph_lah.api.routes import (
-    _SAFE_HARBOR_CLAUSE_LIBRARY,
-    _cache_key,
-    get_word_addin_safe_harbor_clauses,
-)
+from lexgraph_lah.api.routes import _cache_key, get_word_addin_safe_harbor_clauses
 from lexgraph_lah.cli.sarif import build_sarif_210_log
 from lexgraph_lah.compliance.clause_cache import (
     ClauseASTCache,
@@ -37,6 +33,7 @@ from lexgraph_lah.compliance.clause_cache import (
 )
 from lexgraph_lah.compliance.sla_cascade import get_kuala_lumpur_tz
 from lexgraph_lah.deal_room.conflict_solver import verify_deal_room_coherence
+from lexgraph_lah.drafting.clause_library import CLAUSE_LIBRARY
 from lexgraph_lah.exposure.stamp_duty import calculate_stamp_duty
 from lexgraph_lah.graph.deontic_solver import (
     DeonticEnvelopeResolver,
@@ -913,11 +910,11 @@ def test_hist60_myt_timezone_fallback_and_feb29_closure(
     assert res_d.month == 2 and res_d.day == (29 if leap_years % 4 == 0 else 28)
 
 
-@given(idx=st.integers(min_value=0, max_value=len(_SAFE_HARBOR_CLAUSE_LIBRARY) - 1))
-def test_hist61_safe_harbor_multi_regime_filter_and_alias_parity(idx: int) -> None:
-    clause = _SAFE_HARBOR_CLAUSE_LIBRARY[idx]
-    all_regs = {clause["regime_id"], *clause.get("regime_ids", ())}
-    for reg in all_regs:
+@given(clause=st.sampled_from(CLAUSE_LIBRARY))
+def test_hist61_safe_harbor_multi_regime_filter_and_alias_parity(
+    clause: dict[str, Any],
+) -> None:
+    for reg in clause["regime_ids"]:
         out = asyncio.run(get_word_addin_safe_harbor_clauses(regime=reg, q=None))
         assert any(c["clause_id"] == clause["clause_id"] for c in out["clauses"])
     out_53 = asyncio.run(get_word_addin_safe_harbor_clauses(regime="ACT_53", q=None))

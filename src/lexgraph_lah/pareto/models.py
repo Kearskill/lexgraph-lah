@@ -38,9 +38,8 @@ class ParetoSynthesisRequest(BaseModel):
     document_id: str = "PARETO-DOC-001"
     raw_text: str = ""
     as_of_date: date = Field(default_factory=lambda: date(2026, 9, 15))
-    regimes: list[str] = Field(
-        default_factory=lambda: ["ACT_709", "ACT_854", "BNM_RMIT"]
-    )
+    # Empty means the PDPA and the rules of the sectors that the text mentions.
+    regimes: list[str] = Field(default_factory=list)
     territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
     total_contract_value_myr: Decimal = Field(
         default=Decimal("1000000.00"), ge=Decimal("0.00")

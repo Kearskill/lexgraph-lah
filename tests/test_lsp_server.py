@@ -257,7 +257,8 @@ def test_a_sector_limit_applies_only_where_the_contract_names_the_sector() -> No
         "u", f"{clause}, as BNM RMiT requires.", as_of_date=date(2026, 3, 15)
     )
     assert finding["code"] == "LEX-SLA-CASCADE"
-    assert "limit in force is 1 hour" in finding["message"]
+    assert "notify Bank Negara Malaysia within 2 hours" in finding["message"]
+    assert "BNM-BCM-10-5-V1" in finding["message"]
 
 
 def test_lsp_utf16_emoji_offsets_latency_and_error_handling() -> None:

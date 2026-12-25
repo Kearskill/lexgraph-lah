@@ -120,7 +120,7 @@ def test_live_postgres_bootstrap_and_store_parity() -> None:
         as_of_date=date(2026, 3, 15),
         tier_1_preferred="Notify Commissioner within 48 hours.",
         tier_2_fallback="Notify Commissioner within 72 hours.",
-        tier_3_statutory_floor="PDPA s. 9 / Guideline No. 02/2025 <= 72h floor.",
+        tier_3_statutory_floor="Commissioner's Circular No. 2/2025: within 72 hours.",
         rationale="CI live Postgres parity rule.",
         attestation_manifest_id=manifest.manifest_id,
         created_by="ci-auditor",

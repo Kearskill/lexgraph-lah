@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
+from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.graph import deontic_solver as ds
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.ingestion import contract_ast as cast
@@ -93,7 +94,7 @@ def _eval_snapshot(
             msg = f"Clause {cid} restricts regulatory audit ({ab.dominating_citation})."
             hits[(cid, _CATS[2])] = (q, _S.CRITICAL, [ab.dominating_node_id], msg)
         if lb and m.get("processor_direct_liability") is not None:
-            msg = f"Clause {cid} waives statutory liability ({lb.dominating_citation})."
+            msg = f"Clause {cid} excludes liability for data incidents ({lb.dominating_citation})."
             hits[(cid, _CATS[3])] = (q, _S.CRITICAL, [lb.dominating_node_id], msg)
 
     active = set(env.active_node_ids)
@@ -129,12 +130,7 @@ def sweep_contract_horizon(
     """Sweeps `[start_date, end_date]` across statutory cutovers at zero LLM cost."""
     t0 = time.perf_counter()
     gs = store or get_default_temporal_store()
-    sc = (
-        territorial_scope
-        if isinstance(territorial_scope, domain.TerritorialScope)
-        else domain.TerritorialScope(str(territorial_scope))
-    )
-    regs = ds.normalize_regimes(regimes) if regimes else list(ds.ALL_SUPPORTED_REGIMES)
+    sc = domain.TerritorialScope(territorial_scope)
     ast_obj = (
         ast_graph
         or cast.build_contract_ast(
@@ -144,6 +140,13 @@ def sweep_contract_horizon(
             filename=filename,
             token_style="vault",
         )[0]
+    )
+    regs = (
+        ds.normalize_regimes(regimes)
+        if regimes
+        else applicable_regimes(
+            "\n".join(c.text for c in ast_obj.clauses), ds.ALL_SUPPORTED_REGIMES
+        )
     )
     cutovers = collect_statutory_cutover_dates(
         gs, start_date=start_date, end_date=end_date, regimes=regs, territorial_scope=sc
@@ -162,9 +165,7 @@ def sweep_contract_horizon(
             seen.add((cid, cat))
             matched = [nodes_map[tid] for tid in tids if tid in nodes_map]
             dom_reg = ds.infer_node_regime(matched[0]) if matched else regs[0]
-            raw_cits = [
-                nd.gazette_ref or f"{nd.act_number} {nd.section_code}" for nd in matched
-            ]
+            raw_cits = [nd.gazette_ref or nd.citation for nd in matched]
             bps.append(
                 domain.HorizonBreakpoint(
                     effective_date=cut_date,

@@ -31,10 +31,10 @@ en_ex|\b(?:need\s+not|not\s+(?:be\s+)?(?:required|obliged|obligated)\s+to|no\s+(
 en_pr|\b(?:shall\s+not|shall\s+be\s+no|must\s+not|may\s+not|cannot|prohibited\s+from|no\s+(?:\w+\s+){1,4}shall)\b
 en_ob|\b(?:shall|must|is\s+required\s+to|are\s+required\s+to|mandates?|directly\s+bound|is\s+bound\s+to|are\s+bound\s+to)\b
 en_pe|\b(?:may|is\s+entitled\s+to|are\s+entitled\s+to|at\s+(?:its|his|her|their)\s+discretion|permitted\s+to)\b
-ms_ex|\b(?:tidak\s+(?:perlu|wajib|diwajibkan|dikehendaki)|tiada\s+kewajipan(?:\s+untuk)?|dikecualikan\s+daripada)\b
+ms_ex|\b(?:(?<!yang\s)tidak\s+(?:perlu|wajib|diwajibkan|dikehendaki)|tiada\s+kewajipan(?:\s+untuk)?|dikecualikan\s+daripada)\b
 ms_pr|\b(?:tidak\s+boleh|dilarang|tiada\s+(?:\w+\s+){0,5}boleh|tanpa\s+diskriminasi)\b
 ms_ob|\b(?:hendaklah|wajib|mewajibkan|mesti|terikat\s+secara\s+langsung|dikehendaki)\b
-ms_pe|\b(?:boleh|berhak|mengikut\s+budi\s+bicaranya|dibenarkan)\b
+ms_pe|\b(?:boleh(?!\s+(?:berlaku|didenda|dihukum|dipenjarakan|menyebabkan|mengakibatkan|dihubungi)\b)|berhak|mengikut\s+budi\s+bicaranya|dibenarkan(?!\s+di\s+bawah))\b
 en_pv|\bProvided\s+that\b
 ms_pv|\bDengan\s+syarat\s+bahawa\b
 rm|\bRM\s*([0-9][0-9,]*(?:\.\d+)?)(?:\s*(million|juta|billion|bilion|thousand|ribu))?\b

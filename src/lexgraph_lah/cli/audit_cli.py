@@ -20,6 +20,7 @@ from lexgraph_lah.cli.sarif import (
 from lexgraph_lah.compliance.clause_checks import clause_issues
 from lexgraph_lah.compliance.deal_room_verifier import verify_deal_room_coherence
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
+from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.graph.deontic_solver import (
     ALL_SUPPORTED_REGIMES,
     DeonticEnvelopeResolver,
@@ -138,6 +139,12 @@ def _make_rule_id(sids: list[str], fallback: str) -> str:
     return f"LEX-{slug[:36] or 'RULE'}"
 
 
+def parse_regimes(raw: str | None) -> list[str] | None:
+    """The laws named on the command line, or None to choose them from the contracts."""
+    named = [code.strip() for code in (raw or "").split(",") if code.strip()]
+    return normalize_regimes(named) if named else None
+
+
 def _dr_conflict_to_finding(
     conf: _d.DealRoomConflict,
     uri_by_doc_id: dict[str, str],
@@ -165,9 +172,10 @@ def _scan_single_file(
     artifact_uri: str,
     as_of_date: date,
     territorial_scope: _d.TerritorialScope,
-    regimes: list[str],
+    regimes: list[str] | None,
     store: TemporalGraphStore,
-) -> tuple[list[CLIAuditFinding], str]:
+) -> tuple[list[CLIAuditFinding], str, list[str]]:
+    """Returns the findings, the text without personal data, and the laws checked."""
     raw_b, doc_id = file_path.read_bytes(), file_path.stem
     sec = scan_document_security(
         document_id=doc_id, file_bytes=raw_b, filename=file_path.name
@@ -199,8 +207,9 @@ def _scan_single_file(
         raw_text=scr.masked_text or "[EMPTY_DOCUMENT]",
         token_style="vault",
     )
+    checked = regimes or applicable_regimes(scr.masked_text, ALL_SUPPORTED_REGIMES)
     env = DeonticEnvelopeResolver(store).resolve(
-        regimes=regimes, as_of_date=as_of_date, territorial_scope=territorial_scope
+        regimes=checked, as_of_date=as_of_date, territorial_scope=territorial_scope
     )
     findings.extend(
         CLIAuditFinding(
@@ -246,7 +255,7 @@ def _scan_single_file(
         for cn in ast_g.clauses
         for issue in clause_issues(cn.extracted_metrics, env, as_of_date, store)
     )
-    return findings, scr.masked_text
+    return findings, scr.masked_text, checked
 
 
 def _evaluate_exit_code(
@@ -313,7 +322,7 @@ def run_cli_audit(
     paths: list[str],
     as_of_date: date,
     territorial_scope: _d.TerritorialScope,
-    regimes: list[str],
+    regimes: list[str] | None = None,
     deal_room: bool = False,
     output_format: Literal["table", "json", "markdown", "sarif", "junit"] = "table",
     output_path: Path | None = None,
@@ -323,6 +332,7 @@ def run_cli_audit(
     horizon_until: date | None = None,
     store: TemporalGraphStore | None = None,
 ) -> tuple[int, str]:
+    """Audits files. Without `regimes`, each contract is checked against the laws that fit it."""
     tfiles, base_dir, gs = (
         _discover_target_files(paths),
         Path.cwd(),
@@ -337,9 +347,10 @@ def run_cli_audit(
         list[_d.DealRoomDocumentInput](),
         dict[str, str](),
     )
+    used = set[str]()
     for fp in tfiles:
         uri = _to_sarif_uri(fp, base_dir)
-        fl, mtxt = _scan_single_file(
+        fl, mtxt, checked = _scan_single_file(
             fp,
             artifact_uri=uri,
             as_of_date=as_of_date,
@@ -348,6 +359,7 @@ def run_cli_audit(
             store=gs,
         )
         all_f.extend(fl)
+        used.update(checked)
         uris[fp.stem] = uri
         if deal_room:
             dr_in.append(
@@ -367,6 +379,8 @@ def run_cli_audit(
             store=gs,
         )
         all_f.extend(_dr_conflict_to_finding(c, uris) for c in dr.conflicts)
+        used.update(dr.regimes_evaluated)
+    laws = regimes or [r for r in ALL_SUPPORTED_REGIMES if r in used]
     plain = persona.strip().upper() == "RAKYAT"
     for f in all_f:
         f.persona_summary = (
@@ -422,7 +436,7 @@ def run_cli_audit(
                 findings=all_f,
                 as_of_date=as_of_date,
                 territorial_scope=territorial_scope,
-                regimes=regimes,
+                regimes=laws,
                 suppressed_count=supp,
             ),
             indent=2,
@@ -435,7 +449,7 @@ def run_cli_audit(
                 "files_scanned": len(tfiles),
                 "as_of_date": as_of_date.isoformat(),
                 "territorial_scope": territorial_scope.value,
-                "regimes": regimes,
+                "regimes": laws,
                 "persona": persona.strip().upper(),
                 "baseline_suppressed_count": supp,
                 "fail_on": fail_on,
@@ -466,7 +480,7 @@ paths|pos|-|+|-|Contract file(s) or directory (.docx, .pdf, .txt) to audit.
 --as-of|opt|as_of|2026-03-15|-|Point-in-time Malaysian statutory evaluation date (YYYY-MM-DD).
 --horizon-until,--horizon-end|opt|horizon_until|None|-|Optional contract expiry date (YYYY-MM-DD) for cutover sweep.
 --territory|opt|-|@t|-|Malaysian territorial scope.
---regimes|opt|-|@r|-|Comma-separated statutory regime codes.
+--regimes|opt|-|None|-|Comma-separated codes of the laws to check. Default: the laws that fit each contract.
 --deal-room|flag|-|-|-|Run cross-document Deal-Room coherence checks across scanned files.
 --baseline-sarif|path|baseline_sarif|None|-|Prior SARIF 2.1.0 baseline file to suppress pre-existing findings.
 --persona|opt|-|practitioner|practitioner,rakyat|Explanation voice persona.
@@ -481,22 +495,13 @@ def main(argv: list[str] | None = None) -> int:
         prog="lexgraph-lah audit",
         description="Zero-server Contract-as-Code compliance scanner with OASIS SARIF 2.1.0 & JUnit output ($0.00 USD).",
     )
-    add_args_dsl(
-        p,
-        _AUDIT_ARGS_DSL,
-        {
-            "t": _d.TerritorialScope.ALL_MALAYSIA.value,
-            "r": ",".join(ALL_SUPPORTED_REGIMES),
-        },
-    )
+    add_args_dsl(p, _AUDIT_ARGS_DSL, {"t": _d.TerritorialScope.ALL_MALAYSIA.value})
     a = p.parse_args(argv)
     code, out = run_cli_audit(
         paths=a.paths,
         as_of_date=date.fromisoformat(a.as_of),
         territorial_scope=_d.TerritorialScope(a.territory),
-        regimes=normalize_regimes(
-            [r.strip() for r in a.regimes.split(",") if r.strip()]
-        ),
+        regimes=parse_regimes(a.regimes),
         deal_room=bool(a.deal_room),
         output_format=a.output_format,
         output_path=a.output,

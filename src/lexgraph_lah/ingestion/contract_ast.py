@@ -59,7 +59,11 @@ ins_l2|\b(?:local\s+(?:malaysian\s+)?creditors?\s+(?:hereby\s+)?waive|mengetepik
 ins_in_s|\b(?:automatic(?:ally)?\s+(?:imposes?\s+(?:an?\s+)?)?stay|foreign\s+(?:comi\s+|insolvency\s+)?stay|subject\s+to\s+(?:automatic\s+)?foreign\s+(?:insolvency\s+)?stay|moratorium|penggantungan\s+automatik)\b
 ins_in_n|\b(?:shall\s+not\s+(?:apply|impose)|excluded\s+under|carved\s+out|tidak\s+terpakai|dikecualikan)\b
 macc_w|\b(?:waiv(?:e|es|ing)|exclud(?:e|es|ing)|exempt(?:s|ed)?|disappl(?:y|ies)|no\s+liability)\b[^.]{0,80}\b(?:act\s*694|macc|sprm|s(?:ection)?\.?\s*17a|corporate\s+liability|associated\s+persons?|anti-bribery|anti-corruption|liabiliti\s+korporat)\b
-fsa_ov|\b(?:overrides?\s+act\s*758|waives?\s+banking\s+secrecy|without\s+schedule\s*14|mengetepikan\s+kerahsiaan\s+perbankan|tanpa\s+jadual\s*14)\b
+fsa_ov|\b(?:overrides?\s+act\s*758|waives?\s+banking\s+secrecy|without\s+schedule\s*11|mengetepikan\s+kerahsiaan\s+perbankan|tanpa\s+jadual\s*11)\b
+sub_free|\b(?:(?:men)?sub-?\s?(?:contract|kontrak)\w*|sub-?\s?processors?|subpemproses)\b.{0,120}\b(?:without\b.{0,40}?\b(?:notice|notif\w+|inform\w+|approval|consent|permission)|(?:at|in)\s+its\s+(?:sole|absolute)\s+discretion|tanpa\b.{0,40}?\b(?:notis|makluman|pemberitahuan|memaklumkan|kelulusan|kebenaran|persetujuan))\b|\b(?:without\b.{0,40}?\b(?:notice|notif\w+|inform\w+|approval|consent|permission)|(?:at|in)\s+its\s+(?:sole|absolute)\s+discretion)\b.{0,120}\bsub-?\s?(?:contract|processor)
+sub_barred|\b(?:(?:shall|may|must|will|can)\s+not|cannot|not\s+(?:permitted|entitled|allowed)|tidak\s+boleh|dilarang)\b
+sub_secret|\b(?:need\s+not|not\s+(?:be\s+)?(?:required|obliged)\s+to|no\s+(?:obligation|duty)\s+to|tidak\s+perlu)\b.{0,40}\b(?:notify|inform|tell|disclose|notice|memaklumkan|notis)\b.{0,90}\bsub-?\s?(?:contract|processor|kontrak|pemproses)
+sub_told|\b(?:shall|must|will|hendaklah|mesti)\b(?:(?!\b(?:not|without|tidak|tanpa)\b).){0,60}?\b(?:notify|inform|notice|memaklumkan|notis)\b.{0,140}\bsub-?\s?(?:contract|processor|kontrak|pemproses)|\bsub-?\s?(?:contract|processor|kontrak|pemproses)\w*\b.{0,140}\b(?:upon|after|by|with|on|selepas|dengan)\s+(?:\w+\s+){0,6}(?:notice|notis)\b
 fsa_dc|\b(?:may\s+disclose|share|transfer|monetize|use\s+for\s+(?:marketing|ai\s+training))\b[^.]{0,90}\b(?:affiliates?|sub-?processors?|third\s+part(?:y|ies)|vendors?|commercial|pihak\s+ketiga)\b
 cpa_v1|\b(?:unilaterally\s+(?:vary|amend|increase|modify)|change\s+(?:fees?|prices?|terms?)\s+at\s+any\s+time)\b[^.]{0,90}\b(?:without\s+(?:prior\s+)?(?:notice|consent|exit|right\s+to\s+cancel)|binding\s+immediately|no\s+right\s+to\s+terminate|tanpa\s+(?:notis|hak\s+penamatan))\b
 cpa_v2|\b(?:unilaterally\s+(?:vary|amend|increase|modify)|amend\s+fees?\s+at\s+sole\s+discretion|pindaan\s+harga\s+secara\s+sepihak)\b
@@ -94,7 +98,6 @@ _BOOL_KW_RULES = tuple(
     for ctx, mk, kws in _rl.parse_dsl_rows(
         """
 -|bnm_crypto_key_owned_by_vendor|vendor owns all cryptographic key|vendor retains sole ownership of encryption key|exclusive ownership of all encryption key|sole ownership of all encryption key|vendor holds exclusive ownership|no byok|provider holds sole encryption key|kunci kriptografi dimiliki vendor
--|bnm_subcontractor_unrestricted|sub-contract without prior approval|subcontract without prior approval|sub-contractors without prior|subcontractors without prior|sub-contractor without prior|subcontractor without prior|sub-contract at its sole discretion|subcontractor without written consent|sub-kontrak tanpa kelulusan
 -|gig_context_present|gig worker|pekerja gig|platform provider|penyedia platform|e-hailing|p-hailing|ride-hailing|freelance rider|freelance driver|gig service|act 872|akta 872|gig workers tribunal|tribunal pekerja gig|perkeso
 -|gig_service_schedule_omitted|no written service schedule|no written schedule|without a written service agreement|without mandatory schedule|waives mandatory service agreement|waives service agreement schedule|excludes mandatory schedule|verbal engagement only|oral engagement only|tiada jadual perjanjian perkhidmatan|mengecualikan jadual perjanjian|perkhidmatan lisan sahaja|tanpa perjanjian perkhidmatan bertulis
 -|gig_unilateral_algo_deactivation|unilateral algorithmic deactivation|algorithmic deactivation without notice|deactivate account without notice|deactivate the gig worker|deactivation at its sole discretion|terminate platform access without notice|unilateral rate reduction|unilateral rate cut|reduce commission or rate without notice|modify fee rates unilaterally|algorithmic suspension without review|menyahaktifkan akaun secara sepihak|pemotongan kadar bayaran secara sepihak|penyahaktifan algoritma tanpa notis
@@ -131,7 +134,7 @@ _NARROW_DEF_RULES = tuple(
         """
 security incident,insiden keselamatan,breach|excluding,shall not include,only if confirmed,proven malice,tidak termasuk,kecuali,exceeding 48 hours,confirmed exfiltration,without unauthorized,dikecualikan,mengecualikan|Narrow definition of '{t}' excludes statutory breach/incident triggers mandated by Act 709 s. 12B and Act 854 s. 23.
 personal data,data peribadi|excluding business,excluding ip,excluding metadata,shall not include nric,tidak termasuk|Narrow definition of '{t}' carves out personal data categories protected under Act 709 Section 4.
-sub-processor,subprocessor,sub-pemproses|excluding affiliates,excluding cloud,tidak termasuk|Narrow definition of '{t}' exempts cloud/affiliate processors from Act 709 s. 5(1A) and BNM RMiT vendor accountability.
+sub-processor,subprocessor,sub-pemproses|excluding affiliates,excluding cloud,tidak termasuk|Narrow definition of '{t}' leaves out cloud or affiliate processors, which Act 709 s. 5(1A) binds directly.
 """,
         3,
     )
@@ -581,6 +584,17 @@ def _segment_scrubbed_text(
     ]
 
 
+def _subcontracts_without_notice(low: str) -> bool:
+    """True when a party may bring in sub-contractors and the clause requires no notice."""
+    if _MOD_RES["sub_told"].search(low):
+        return False
+    return any(
+        _MOD_RES["sub_secret"].search(s)
+        or (_MOD_RES["sub_free"].search(s) and not _MOD_RES["sub_barred"].search(s))
+        for s in re.split(r"[.;\n]+", low)
+    )
+
+
 def _extract_clause_metrics(
     clause_text: str, table_rows: list[list[str]] | None = None
 ) -> dict[str, float | str | bool]:
@@ -660,6 +674,8 @@ def _extract_clause_metrics(
     for ck, mk, kws in _BOOL_KW_RULES:
         if (ck is None or m.get(ck)) and _rl.has_any(low, kws):
             m[mk] = True
+    if _subcontracts_without_notice(low):
+        m["bnm_subcontractor_unrestricted"] = True
     if _rl.has_any(low, _KW_MAP["ins_ctx"]):
         m["insolvency_context_present"] = True
         if all_rm:
@@ -726,12 +742,13 @@ def _extract_clause_metrics(
         low,
         "customer account|customer document|customer financial record|banking secrecy|financial institution customer|account holder data|act 758|fsa s. 133|rekod akaun pelanggan|dokumen pelanggan bank|kerahsiaan perbankan",
     )
-    sch14 = _has_kw(
+    # Schedule 11, or the grounds in it that contracts usually name.
+    permitted = _has_kw(
         low,
-        "schedule 14|jadual 14|written bnm|written approval of bank negara|written secrecy undertaking|aku janji kerahsiaan bertulis|prior written consent of the customer|kebenaran bertulis pelanggan",
+        "schedule 11|jadual 11|written bnm|written approval of bank negara|written secrecy undertaking|aku janji kerahsiaan bertulis|prior written consent of the customer|kebenaran bertulis pelanggan",
     )
     if _MOD_RES["fsa_ov"].search(low) or (
-        fsa_ctx and not sch14 and _MOD_RES["fsa_dc"].search(low)
+        fsa_ctx and not permitted and _MOD_RES["fsa_dc"].search(low)
     ):
         m["fsa_unauthorized_customer_disclosure"] = True
     cpa_ctx = _has_kw(

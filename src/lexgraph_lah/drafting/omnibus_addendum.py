@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from lexgraph_lah.attestation.bundle import build_lexpack_bundle
 from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.core.rules import parse_dsl_rows, record_zero_token_attestation
+from lexgraph_lah.deal_room.ingestor import normalize_defined_term
 from lexgraph_lah.drafting.ooxml_builder import (
     OOXMLDocumentBuilder,
     validate_ooxml_package,
@@ -19,7 +20,7 @@ from lexgraph_lah.middleware.pii_scrubber import (
     default_pii_session_store,
     scrub_malaysian_pii,
 )
-from lexgraph_lah.schemas.domain import DealRoomPacketRecord
+from lexgraph_lah.schemas.domain import DealRoomCoherenceReport, DealRoomPacketRecord
 from lexgraph_lah.security.attestation_ledger import (
     AttestationLedger,
     compute_manifest_sha256,
@@ -29,18 +30,93 @@ from lexgraph_lah.security.attestation_ledger import (
 if TYPE_CHECKING:
     from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 
+# A row is included only if the packet was checked against its law.
+# LAW|SOURCE|WHO MUST DO WHAT|TERM (EN)|TERM (BM)
 _SCHED_1_DSL = """
-BNM RMiT s. 10.32 & Outsourcing|<= 1 hour critical alert; BYOK & audit access|Sub-Processor shall notify Customer within 45 minutes (0.75h, preserving >=25% triage margin), support Customer-held BYOK keys, and grant full BNM regulator audit access.|Subpemproses hendaklah memberi notis dalam 45 minit, menyokong kunci BYOK milik pelanggan dan membenarkan akses audit BNM sepenuhnya.
-NACSA Act 854 P.U. (A) 220/2024|<= 6h NCII initial alert; <= 14d full report|Downstream processor shall escalate NCII cyber incidents within 4.5 hours and deliver forensic root-cause artifacts within 10 days to preserve statutory filing deadlines.|Pemproses hiliran hendaklah melaporkan insiden NCII dalam 4.5 jam serta menyerahkan laporan forensik dalam tempoh 10 hari.
-PDPA Act 709 No. 02/2025 & s. 129|<= 72h Commissioner; <= 7d data subjects; CBPDT|Downstream escalation within 48h (keeping >=25% buffer before 72h notice); 2-year Data Breach Register retention; cross-border transfers strictly via Act A1727 s. 129 adequacy/binding rules.|Pemberitahuan hiliran dalam 48 jam, simpanan Daftar Kebocoran Data 2 tahun dan pemindahan rentas sempadan patuh s. 129 Akta A1727.
-Data Sharing Act 2025 Act 864 s. 17(1)|Direct statutory binding on third-party contractors|Every sub-processor handling public-sector agency data is directly bound by Act 864 security, purpose-limitation, and audit mandates.|Setiap subkontraktor data sektor awam terikat secara langsung di bawah Seksyen 17(1) Akta Perkongsian Data 2025.
+BNM_RMIT|Bank Negara Malaysia: Business Continuity Management (BNM/RH/PD 028-126) para. 10.5; Outsourcing (BNM/RH/PD 028-93); RMiT|A financial institution tells Bank Negara Malaysia within 2 hours of confirming a cyber incident.|Sub-Processor shall notify Customer of a cyber incident within 1 hour of becoming aware of it, keep the encryption keys under Customer's control (BYOK), and give Customer, its external auditors and Bank Negara Malaysia audit access.|Subpemproses hendaklah memaklumkan Pelanggan tentang insiden siber dalam tempoh 1 jam selepas menyedarinya, mengekalkan kunci penyulitan di bawah kawalan Pelanggan (BYOK), dan memberikan akses audit kepada Pelanggan, juruaudit luarnya dan Bank Negara Malaysia.
+ACT_854|Cyber Security Act 2024 [Act 854] s. 23; P.U. (A) 220/2024 reg. 2|A national critical information infrastructure entity tells NACSA and its sector lead at once, gives details within 6 hours and supplementary information within 14 days.|Sub-Processor shall notify Customer of a cyber security incident within 4 hours of becoming aware of it and supply what Customer needs for the supplementary information within 10 days.|Subpemproses hendaklah memaklumkan Pelanggan tentang insiden keselamatan siber dalam tempoh 4 jam selepas menyedarinya dan membekalkan maklumat yang diperlukan Pelanggan bagi maklumat tambahan dalam tempoh 10 hari.
+ACT_709|Personal Data Protection Act 2010 [Act 709] ss 12B and 129; Commissioner's Circular No. 2/2025|A data controller tells the Commissioner of a notifiable breach within 72 hours and the people affected within 7 days after that.|Sub-Processor shall notify Customer of a personal data breach within 24 hours of becoming aware of it, supply what Customer needs for its breach register, and send personal data abroad only as Act 709 s. 129 allows.|Subpemproses hendaklah memaklumkan Pelanggan tentang pelanggaran data peribadi dalam tempoh 24 jam selepas menyedarinya, membekalkan maklumat yang diperlukan bagi daftar pelanggaran data Pelanggan, dan memindahkan data peribadi ke luar negara hanya seperti yang dibenarkan oleh Akta 709 s. 129.
+ACT_864|Data Sharing Act 2025 [Act 864] s. 17|A third party that works on data shared between Federal agencies must protect it as the Act requires (s. 17(2)).|Where Sub-Processor migrates, integrates or analyses data shared under Act 864, it shall protect the data as s. 17(2) requires and start only once the data provider has consented (s. 17(1)).|Jika Subpemproses menjalankan kerja migrasi, integrasi atau analitik data yang dikongsi di bawah Akta 864, Subpemproses hendaklah melindungi data itu seperti yang dikehendaki oleh s. 17(2) dan memulakan kerja hanya selepas penyedia data memberikan persetujuan (s. 17(1)).
 """
+# LAW|SUBJECT|SOURCE|TERM (EN)|TERM (BM)
 _SCHED_2_DSL = """
-Invoicing > RM10,000 Milestones|Income Tax Act 1967 [Act 53] s. 82C & s. 120(1)(d)|Consolidated monthly e-invoicing is strictly prohibited for single transactions or split tranches exceeding RM10,000. Vendor shall issue individual validated LHDN MyInvois e-invoices bearing TIN & 72-hour UIN.
-Principal vs Subsidiary Instruments|Stamp Act 1949 [Act 378] s. 4, s. 52 & 2026 SDSAS|MSA designated Principal Instrument (ad valorem stamp duty); DPA/SOW/Guarantee designated Subsidiary Instruments (RM10 nominal duty per s. 4(3)). Parties shall file & remit SDSAS stamp duty within 30 days of execution (admissibility under s. 52).
+ACT_53|E-invoices|Income Tax Act 1967 [Act 53] s. 82C; e-Invoice Specific Guideline para. 3.7.2|Vendor shall issue a separate validated e-invoice for every transaction above RM10,000 and shall not include it in a consolidated e-invoice, unless the tax authority allows Vendor to do so.|Vendor hendaklah mengeluarkan e-Invois berasingan yang disahkan bagi setiap transaksi melebihi RM10,000 dan tidak memasukkannya dalam e-Invois disatukan, melainkan dibenarkan oleh LHDN.
+ACT_378|Stamp duty|Stamp Act 1949 [Act 378] ss 47, 47A and 52|The parties shall present each dutiable instrument for stamping within 30 days of signing. Vendor pays the duty unless the parties agree otherwise in writing.|Pihak-pihak hendaklah mengemukakan setiap surat cara yang boleh dikenakan duti untuk disetem dalam tempoh 30 hari dari tarikh tandatangan. Vendor membayar duti melainkan pihak-pihak bersetuju sebaliknya secara bertulis.
 """
-_SCHEDULE_1_ROWS = [list(r) for r in parse_dsl_rows(_SCHED_1_DSL, 4)]
-_SCHEDULE_2_ROWS = [list(r) for r in parse_dsl_rows(_SCHED_2_DSL, 3)]
+
+
+def _schedule(table: str, regimes: list[str]) -> list[list[str]]:
+    return [cells for law, *cells in parse_dsl_rows(table, 5) if law in regimes]
+
+
+def _operative_clauses(rep: DealRoomCoherenceReport) -> list[tuple[str, str, str]]:
+    """Changes only what the conflicts found call for: (title, English, Malay)."""
+    kinds = {c.conflict_type for c in rep.conflicts}
+    every = ", ".join(d.doc_id for d in rep.documents)
+    en = f"This Addendum amends and supersedes the terms of {every} that conflict with it."
+    bm = f"Adendum ini meminda dan menggantikan terma dalam {every} yang bercanggah dengannya."
+    if "PRECEDENCE_INVERSION" in kinds:
+        en += (
+            " On the protection of personal data and on incident notices, the data processing"
+            " agreement and the SLA schedule prevail over every other document, whatever"
+            " those documents say about their order of precedence."
+        )
+        bm += (
+            " Bagi perlindungan data peribadi dan pemberitahuan insiden, perjanjian"
+            " pemprosesan data dan jadual SLA mengatasi semua dokumen lain, walau apa pun"
+            " yang dinyatakan dalam dokumen itu tentang susunan keutamaannya."
+        )
+    clauses = [("Priority / Keutamaan", en, bm)]
+    terms = sorted({t.term for t in rep.defined_terms_index if t.exclusions})
+    if "DEFINED_TERM_DRIFT" in kinds and terms:
+        named = ", ".join(terms)
+        en = f"The exclusions in the definitions of {named} are deleted in their entirety."
+        bm = f"Pengecualian dalam takrif {named} dimansuhkan sepenuhnya."
+        normal = {normalize_defined_term(term) for term in terms}
+        if normal & {"personal data", "sensitive personal data"}:
+            en += (
+                ' "Personal Data" has the meaning given in section 4 of the Personal Data'
+                " Protection Act 2010 [Act 709] and includes biometric data."
+            )
+            bm += (
+                ' "Data Peribadi" mempunyai maksud yang diberikan dalam seksyen 4 Akta'
+                " Perlindungan Data Peribadi 2010 [Akta 709] dan termasuk data biometrik."
+            )
+        if "security incident" in normal:
+            en += (
+                ' "Security Incident" means any suspected or confirmed unauthorised access'
+                " to, disclosure of, or loss of data or systems, whatever its cause."
+            )
+            bm += (
+                ' "Insiden Keselamatan" bermaksud apa-apa akses tanpa kebenaran kepada, atau'
+                " pendedahan atau kehilangan, data atau sistem, sama ada disyaki atau"
+                " disahkan, tanpa mengira puncanya."
+            )
+        clauses.append(("Definitions / Takrif", en, bm))
+    if _changes_governing_law(rep):
+        clauses.append(
+            (
+                "Governing law / Undang-undang yang mentadbir",
+                (
+                    f"The laws of Malaysia govern {every}, superseding any foreign seat. Rules"
+                    " that apply only in Peninsular Malaysia, Sabah, Sarawak or Labuan apply to"
+                    " the work done there."
+                ),
+                (
+                    f"Undang-undang Malaysia mentadbir {every}. Peraturan yang terpakai hanya di"
+                    " Semenanjung Malaysia, Sabah, Sarawak atau Labuan terpakai bagi kerja yang"
+                    " dilakukan di sana."
+                ),
+            )
+        )
+    return clauses
+
+
+def _changes_governing_law(rep: DealRoomCoherenceReport) -> bool:
+    kinds = {c.conflict_type for c in rep.conflicts}
+    return "TERRITORIAL_JURISDICTION_SPLIT" in kinds or (
+        "PRECEDENCE_INVERSION" in kinds and any(d.foreign_seats for d in rep.documents)
+    )
 
 
 def _check_tenant(record: DealRoomPacketRecord, tenant_id: str) -> None:
@@ -111,11 +187,11 @@ def compile_omnibus_addendum(
     )
     b.add_heading("RECITALS / MUKADIMAH", level=1)
     b.add_paragraph(
-        f"The Parties have entered into the linked commercial instruments enumerated below. Automated zero-token Deal-Room Coherence analysis identified {len(rep.conflicts)} statutory/contractual conflict witnesses requiring deterministic bilateral variation and harmonization.",
+        f"The parties have entered into the documents listed below. An automated comparison found {len(rep.conflicts)} conflict(s) between them. This draft Addendum proposes changes to resolve these; counsel should review it before the parties sign.",
         bold_prefix="(A) Background: ",
     )
     b.add_table(
-        ["Order", "Instrument ID", "Role", "Instrument Title", "Governing Seat"],
+        ["No.", "Document", "Role", "Title", "Governing law / place"],
         [
             [
                 str(i),
@@ -123,40 +199,17 @@ def compile_omnibus_addendum(
                 d.detected_role,
                 _rh(d.title),
                 f"Prior: {', '.join(d.foreign_seats)} (Superseded by Laws of Malaysia)"
-                if d.foreign_seats
-                else (", ".join(d.territorial_hints) or record.territorial_scope.value),
+                if d.foreign_seats and _changes_governing_law(rep)
+                else ", ".join([*d.foreign_seats, *d.territorial_hints]) or "-",
             ]
             for i, d in enumerate(rep.documents, 1)
         ],
         col_widths_dxa=[800, 1700, 2100, 3160, 1600],
         mono_columns={0, 1},
     )
-    sup_ids = ", ".join(d.doc_id for d in rep.documents)
-    b.add_heading("OPERATIVE STATUTORY VARIATION CLAUSES / KLAUSA VARIASI", level=1)
-    b.add_numbered_clause(
-        "1. Statutory Order of Precedence & Supersession",
-        f"This Omnibus Statutory Variation Addendum hereby amends and supersedes all inconsistent terms across linked instruments ({sup_ids}), including any MSA, DPA, SLA Schedule, SOW Pricing, Corporate Guarantee, Sub-Processor Flow-Down schedule, or Amendment Side Letter. Notwithstanding any conflicting commercial Order of Precedence clause in the MSA or any Side Letter, mandatory Malaysian statutory protections, DPA safeguards, and Critical SLA Schedule incident deadlines shall govern. No commercial cap shall limit statutory regulatory penalties under PDPA Act 709 [Act A1727] Section 9 (RM1,000,000) or mandatory data subject remedies, and all prior liability caps below statutory exposure are deleted and superseded.",
-        body_bm="Adendum Variasi Statutori ini meminda dan menggantikan semua terma bercanggah dalam semua instrumen berkaitan. Walau apa pun klausa keutamaan komersial dalam MSA atau Surat Sampingan, kewajipan statutori Malaysia, Adendum Pemprosesan Data (DPA), dan Jadual SLA kritikal hendaklah mengatasi serta menggantikan mana-mana had liabiliti komersial atau tempoh notis yang lebih panjang di bawah Akta 709 [Akta A1727] Seksyen 9.",
-    )
-    dterms = (
-        ", ".join(sorted({t.term for t in rep.defined_terms_index if t.exclusions}))
-        or "Personal Data, Security Incident, Confidential Information"
-    )
-    b.add_numbered_clause(
-        "2. Harmonized Bilingual Defined Terms (Act A1727 Restoration)",
-        f'All narrow exclusions across linked instruments ({sup_ids}) affecting ({dterms}) are deleted in their entirety. "Personal Data" means any personal data under PDPA 2010 [Act 709 / Act A1727] including biometric data, KYC templates, health and financial identifiers, and metadata. "Security Incident" means any suspected or confirmed unauthorized access, exfiltration, or system compromise regardless of proven malice or duration.',
-        body_bm='Segala pengecualian sempit bagi terma takrif adalah dimansuhkan sepenuhnya. "Data Peribadi" bermaksud data peribadi di bawah Akta A1727 termasuk data biometrik dan templat KYC.',
-    )
-    seat = (
-        "Peninsular Malaysia (Kuala Lumpur High Court Commercial Division)"
-        if "All Malaysia" in record.territorial_scope.value
-        else record.territorial_scope.value
-    )
-    b.add_numbered_clause(
-        "3. Governing Law & Territorial Seat Harmonization",
-        f"Each linked instrument in Deal Packet {record.packet_id} ({sup_ids}) is governed exclusively by the Federal Laws of Malaysia with harmonized Malaysian Statutory Partition seat in {seat}, superseding any foreign seat and preserving non-excludable territorial protections for Sabah (Cap. 67), Sarawak (Cap. 76), and Labuan (Act 704) where employees or operations are situated.",
-        body_bm=f"Semua instrumen dalam Pakej {record.packet_id} dikawal selia oleh Undang-Undang Persekutuan Malaysia dengan pembahagian wilayah berkanun yang diselaraskan bagi Sabah, Sarawak dan Labuan.",
-    )
+    b.add_heading("AGREED CHANGES / PINDAAN YANG DIPERSETUJUI", level=1)
+    for number, (title, body_en, body_bm) in enumerate(_operative_clauses(rep), 1):
+        b.add_numbered_clause(f"{number}. {title}", body_en, body_bm=body_bm)
     b.add_heading("REMEDIATION SUMMARY BY CONFLICT WITNESS", level=2)
     b.add_table(
         [
@@ -189,31 +242,25 @@ def compile_omnibus_addendum(
         col_widths_dxa=[1400, 2200, 2200, 3560],
         mono_columns={0, 2},
     )
-    b.add_heading(
-        "SCHEDULE 1 — SLA & INCIDENT FLOW-DOWN ALIGNMENT TABLE / JADUAL 1", level=1
-    )
-    b.add_table(
-        [
-            "Regime / Statute",
-            "Statutory / Upstream Ceiling",
-            "Mandatory Flow-Down Term (EN)",
-            "Terma Aliran Statutori (BM)",
-        ],
-        _SCHEDULE_1_ROWS,
-        col_widths_dxa=[1650, 1750, 3180, 2780],
-    )
-    b.add_heading(
-        "SCHEDULE 2 — LHDN MYINVOIS & ACT 378 STAMP DUTY ALLOCATION / JADUAL 2", level=1
-    )
-    b.add_table(
-        [
-            "Fiscal Instrument",
-            "Applicable Malaysian Statute",
-            "Mandatory Closing Covenant & Payment Allocation",
-        ],
-        _SCHEDULE_2_ROWS,
-        col_widths_dxa=[2100, 2300, 4960],
-    )
+    if rows := _schedule(_SCHED_1_DSL, record.regimes_evaluated):
+        b.add_heading(
+            "SCHEDULE 1 — INCIDENT NOTICES AND SUB-PROCESSORS / JADUAL 1", level=1
+        )
+        b.add_table(
+            ["Law", "What it requires", "Agreed term (EN)", "Terma dipersetujui (BM)"],
+            rows,
+            col_widths_dxa=[1650, 1950, 2980, 2780],
+        )
+    if rows := _schedule(_SCHED_2_DSL, record.regimes_evaluated):
+        b.add_heading(
+            "SCHEDULE 2 — E-INVOICES AND STAMP DUTY / JADUAL 2",
+            level=1,
+        )
+        b.add_table(
+            ["Subject", "Law", "Agreed term (EN)", "Terma dipersetujui (BM)"],
+            rows,
+            col_widths_dxa=[1100, 2000, 3180, 3080],
+        )
     b.add_heading("EXECUTION & AUTHORIZED SIGNATORIES", level=1)
     b.add_table(
         [

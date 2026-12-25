@@ -132,7 +132,7 @@ E2B | ncii | infrastruktur maklumat kritikal negara;akta 854;seksyen 23
 E2B | cyber security incident | insiden keselamatan siber;6 jam;14 hari
 E2B | risk assessment | penilaian risiko siber;audit
 E2B | rmit | pengurusan risiko teknologi;bnm
-E2B | bnm rmit | pengurusan risiko teknologi;bank negara malaysia;1 jam
+E2B | bnm rmit | pengurusan risiko teknologi;bank negara malaysia;2 jam
 E2B | cloud | perkhidmatan awan;audit awan;pelan keluar
 E2B | exit plan | pelan keluar;perkhidmatan awan
 E2B | notwithstanding | walau apa pun

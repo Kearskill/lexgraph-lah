@@ -87,7 +87,7 @@ _SECURITY = _Rule(
 _BREACH = _Rule(
     "ACT709-SEC12B-BREACH",
     "Mandatory Data Breach Notification",
-    "Section 12B [Act 709] & PDPD Guideline No. 02/2025",
+    "Section 12B [Act 709] and Commissioner's Circular No. 2/2025",
     "Can the Commissioner and the people affected be told of a data breach within the legal time limits?",
     (
         f"Report a data leak at {_PORTAL}.",
@@ -131,7 +131,7 @@ _RULES = {
     "dpo_refused": _Rule(
         "ACT709-SEC12A-DPO",
         "Data Protection Officer (DPO) Appointment",
-        "Section 12A [Act 709] & JPDP Circular 01/2025",
+        "Section 12A [Act 709] and Commissioner's Circular No. 1/2025",
         "Is a data protection officer appointed where Section 12A requires one?",
         (f"Look for the company's data protection officer, or ask {_PDP} for help.",),
         _PORTAL,

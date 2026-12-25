@@ -332,20 +332,11 @@ def build_precedence_dag(analyzed_docs: list[AnalyzedDealDoc]) -> PrecedenceDAG:
                 ed.notice_hours = doc.notice_hours
             if doc.liability_cap_myr is not None:
                 ed.liability_cap_myr = doc.liability_cap_myr
-            elif cur and any(
-                k in dlow
-                for k in (
-                    "no commercial cap shall limit statutory",
-                    "no commercial cap shall restrict statutory",
-                    "deleted and superseded",
-                )
-            ):
-                ed.liability_cap_myr = None
             if doc.foreign_seats:
                 ed.foreign_seats.extend(
                     f for f in doc.foreign_seats if f not in ed.foreign_seats
                 )
-            elif cur:
+            elif cur and "laws of malaysia" in dlow:
                 ed.foreign_seats.clear()
             if PRECEDENCE_TRIGGER_RE.search(doc.scrubbed_text):
                 explicit_src.setdefault(doc.doc_id, []).append(tgt.doc_id)

@@ -70,8 +70,8 @@ def _eval_pareto(sub: str, case: BenchmarkCase, ablated: bool) -> tuple[bool, st
     by_p = {p.profile: p for p in r.packages}
     ok = r.status == "FEASIBLE" and len(r.packages) == 3
     checks = {
-        "bnm_45m": all(
-            p.terms.vendor_incident_notice_minutes <= 45 for p in r.packages
+        "bnm_90m": all(
+            p.terms.vendor_incident_notice_minutes <= 90 for p in r.packages
         ),
         "act854_270m": all(
             p.terms.vendor_incident_notice_minutes <= 270 for p in r.packages

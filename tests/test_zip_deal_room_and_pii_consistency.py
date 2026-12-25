@@ -79,6 +79,7 @@ def _build_deal_zip(
             (
                 "Order of Precedence: Commercial terms of this MSA supersede any subordinate "
                 "Data Processing Agreement (DPA) or SLA Schedule. Maximum aggregate liability is capped at RM50,000. "
+                "Vendor shall notify Customer of a data breach within 30 days. "
                 'Clause 1 Definitions: "Personal Data" has the statutory meaning under Act 709 including biometric data.'
             ),
         ],

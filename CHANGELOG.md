@@ -6,7 +6,17 @@ All notable changes to `lexgraph-lah` are documented in this file using [Keep a 
 
 ### Fixed
 - **PDPA commencement dates:** The amended s. 9 and direct processor liability (s. 5(1A), up to RM 1,000,000) now apply from `2025-04-01`, and the DPO and breach-notification duties (ss. 12A and 12B) from `2025-06-01`, as gazetted in `P.U. (B) 522/2024`. All of them previously applied from `2025-01-01`. No engine now claims one of these duties, or the 72-hour limit, on an earlier date.
-- **72-hour limit:** Now attributed to PDPD Guideline No. 02/2025. Section 12B itself says "as soon as practicable".
+- **72-hour limit:** Now attributed to Commissioner's Circular No. 2/2025. Section 12B itself says "as soon as practicable".
+- **Personal data law:** Every PDPA provision was rewritten from the official English and Malay texts, with quotations and page numbers. Circular No. 1/2025 (data protection officers), Circular No. 2/2025 (breach notification) and the cross-border guideline now carry their real names. A transfer impact assessment is an option, not a duty.
+- **Bank Negara Malaysia:** A financial institution must report a confirmed cyber incident within **2 hours** (Business Continuity Management, para. 10.5). The corpus said 1 hour and cited a paragraph of RMiT that says something else. The rules on encryption keys, sub-contractors, audits and compensation now cite the documents that contain them.
+- **Financial Services Act:** Permitted disclosures are in Schedule 11, not Schedule 14. RM 10 million and five years are maximum penalties, not duties.
+- **Sector rules:** Rules for banks, critical infrastructure and public-sector data count only if the contract concerns that sector. A bank guarantee or a "business day" does not make a contract a banking contract.
+- **Incident pack and dossier:** They drafted notices with invented facts and stated deadlines that no law sets. They now contain only the notices and deadlines that bind the chosen party, mark unknown facts as blanks, and say when each notice is needed.
+- **Deal-room addendum:** Changes only the terms that the conflicts call for, lists only the laws that were checked, and settles both sample packets. A liability cap below RM 1,000,000 is no longer called a breach of the PDPA.
+- **Clause library:** The ready-made clauses were rewritten from the sources and say whether the law asks for them or they are good practice.
+- **Fines:** The table of maximum fines cites the provision and date of each amount for Acts 709, 758, 854 and 866.
+- **Citations:** Read "Act 709 s. 12B" and "Akta 709 s. 12B" instead of internal codes such as `SEC-12B`.
+- **Questions about two laws:** Are answered from both.
 - **Removed authorities that could not be traced to any official source:** three court decisions (`CASE-HC-2021-004`, `CASE-COA-2024-002`, `CASE-FC-2025-001`), `P.U. (A) 342/2024` and `P.U. (B) 512/2024`.
 - **Offline contract check:** Clauses are judged by what they say, not by their number. An ordinary clause numbered 8.1, 8.2, 4.2 or 4.3 is no longer reported as a violation, and a harmful clause is reported once, under its own number.
 - **One reader for every engine:** The contract check, `audit`, the PDPA scanner, the negotiation critic, the counter-draft, the editor, the SLA cascade, deal rooms, the Word verifier and the house playbook now read clauses through one sentence-by-sentence reader (EN and BM) and one judge, so they agree. They used to match fixed phrases: most harmful clauses in other words were missed, and the editor and the playbook flagged about half of all ordinary ones, such as "payment within 30 days".
@@ -35,6 +45,8 @@ All notable changes to `lexgraph-lah` are documented in this file using [Keep a 
 - **Regime labels:** The Penal Code, the Federal Constitution and *Cubic Electronics* are no longer labelled as PDPA provisions.
 
 ### Changed
+- **Laws checked by default:** Commands and endpoints that are given no laws check every supported law that fits the contract, or the laws of the party's role. `regulatory-pack` needs `--discovery`.
+- **Renamed identifiers:** Provisions, duties and pack items for BNM, the FSA and the PDPA have new ids, for example `BNM-BCM-10-5-V1`, `INCIDENT_BNM_2H` and `PDPD-72H-COMMISSIONER-NOTICE`. Stored ledgers that use the old duty names still load.
 - **Finding names:** The `audit` command reports "Data Breach Notification" and "Statutory Liability Exclusion", as the contract check does. The editor has new codes such as `LEX-PDPA-CONSENT` and `LEX-PDPA-RETENTION`, and the PDPA scanner reports transfers abroad as `ACT709-SEC129-TRANSFER`.
 
 ## [2.1.0] - 2026-12-21

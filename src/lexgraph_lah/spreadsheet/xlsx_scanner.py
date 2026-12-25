@@ -8,14 +8,11 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from lexgraph_lah.compliance.sectors import laws_to_check
 from lexgraph_lah.compliance.sla_cascade import incident_deadlines
 from lexgraph_lah.exposure.models import ExposureCalculationRequest
 from lexgraph_lah.exposure.solver import solve_quantitative_exposure
-from lexgraph_lah.graph.deontic_solver import (
-    ALL_SUPPORTED_REGIMES,
-    DeonticEnvelopeResolver,
-    normalize_regimes,
-)
+from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.middleware.pii_scrubber import (
     EncryptedPIISessionStore,
@@ -52,11 +49,11 @@ def audit_workbook(
 ) -> tuple[XlsxAuditReport, EvaluatedWorkbook]:
     """Audits a schedule; also returns the calculated workbook the audit is based on."""
     eff_date = as_of_date or date(2026, 9, 15)
-    eff_regimes = normalize_regimes(regimes or list(ALL_SUPPORTED_REGIMES))
     sid = audit_session_id or f"xlsx-{uuid.uuid4().hex[:8]}"
     vault_store = pii_store or default_pii_session_store
 
     fw = inspect_xlsx_security(xlsx_bytes)
+    eff_regimes = laws_to_check(fw.sanitized_text, regimes)
     wb = parse_xlsx_workbook(xlsx_bytes, firewall=fw)
     eval_wb = evaluate_workbook_formulas(wb)
 
@@ -124,6 +121,7 @@ def audit_workbook(
     report = XlsxAuditReport(
         document_id=document_id,
         as_of_date=eff_date,
+        regimes_evaluated=eff_regimes,
         audit_session_id=sid,
         firewall_passed=not fw.findings,
         security_findings=fw.findings,

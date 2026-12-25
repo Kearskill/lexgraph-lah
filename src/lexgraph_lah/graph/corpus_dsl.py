@@ -7,6 +7,7 @@ from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from lexgraph_lah.schemas import domain as _d
+from lexgraph_lah.schemas.citation import full_citation
 
 if TYPE_CHECKING:
     from lexgraph_lah.graph.temporal_store import TemporalGraphStore
@@ -125,6 +126,12 @@ def _build_node(
             if str(kw.get("language", "en")).lower() in {"bm", "ms"}
             else "en",
             "text": text,
+            "canonical_citation": full_citation(
+                kw.get("act_name", ""),
+                kw.get("act_number", ""),
+                sec_code,
+                malay=str(kw.get("language", "en")).lower() in {"bm", "ms"},
+            ),
             **span_ov,
         }
         kw["source_spans"] = [_d.SourceSpan(**sp_kw)]

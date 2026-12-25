@@ -27,7 +27,7 @@ def test_sla_cascade_all_roles_triage_buffer_and_bm_hari_bekerja():
     < 25% operational triage buffer breach, BM 'dalam tempoh 3 hari bekerja' parsing,
     compliant sub-processor window (0.25h), and bilingual EN/BM replacement redlines.
     """
-    # 1. BNM Financial Institution: 48h vendor window breaches 1h BNM RMiT & 6h NACSA
+    # 1. BNM Financial Institution: 48h vendor window breaches BNM's 2h and NACSA's 6h
     rep_fi = verify_sla_cascade(
         party_role="BNM_FINANCIAL_INSTITUTION",
         contract_text="Clause 7 Breach Notice: Vendor shall notify Client within 48 hours.",

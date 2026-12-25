@@ -19,7 +19,7 @@ ALL_SUPPORTED_REGIMES: tuple[str, ...] = tuple(_REGIMES_RAW.split())
 _REGIME_ALIAS_TABLE = """
 ACT_709|act_709;act 709;act709;pdpa;pdpa 2010;personal data protection act 2010;akta 709;p.u.(b) 522/2024;p.u. (b) 522/2024;cbpdt
 ACT_854|act_854;act 854;act854;csa;csa 2024;cyber security act 2024;akta 854;p.u.(a) 220/2024;p.u. (a) 220/2024;p.u.(a) 219/2024;p.u. (a) 219/2024;p.u.(a) 221/2024;p.u. (a) 221/2024;p.u.(a) 222/2024;p.u. (a) 222/2024;p.u.(a) 47/2025;p.u. (a) 47/2025
-BNM_RMIT|bnm_rmit;bnm rmit;rmit;bnm;bnm/rh/pd 028-98;bnm outsourcing;bnm/rh/pd 028-99
+BNM_RMIT|bnm_rmit;bnm rmit;rmit;bnm;bnm/rh/pd 028-98;bnm outsourcing;bnm/rh/pd 028-93;bnm business continuity management;bnm/rh/pd 028-126
 ACT_265|act_265;act 265;act265;ea 1955;employment act 1955;akta 265;akta kerja 1955
 SABAH_CAP67|sabah_cap67;sabah cap 67;sabah cap. 67;cap. 67;cap 67;sabah labour ordinance;ordinan buruh sabah
 SARAWAK_CAP76|sarawak_cap76;sarawak cap 76;sarawak cap. 76;cap. 76;cap 76;sarawak labour ordinance;ordinan buruh sarawak
@@ -39,7 +39,7 @@ ACT_882|act_882;act 882;act882;akta 882;government procurement;perolehan kerajaa
 ACT_877|act_877;act 877;act877;akta 877;cross-border insolvency;cross border insolvency;insolvensi rentas sempadan;p.u. (b) 311/2026;p.u.(b) 311/2026;p.u. (a) 299/2026;p.u.(a) 299/2026;comi
 ACT_694|act_694;act 694;act694;akta 694;macc;sprm;s. 17a;section 17a;t.r.u.s.t.;adequate procedures;p.u. (b) 247/2020
 ACT_712|act_712;act 712;act712;akta 712;competition act;competition act 2010;akta persaingan 2010;mycc
-ACT_758|act_758;act 758;act758;akta 758;fsa;fsa 2013;financial services act;financial services act 2013;akta perkhidmatan kewangan 2013;banking secrecy;schedule 14
+ACT_758|act_758;act 758;act758;akta 758;fsa;fsa 2013;financial services act;financial services act 2013;akta perkhidmatan kewangan 2013;banking secrecy;schedule 11
 ACT_599|act_599;act 599;act599;akta 599;cpa;cpa 1999;consumer protection act;consumer protection act 1999;akta perlindungan pengguna 1999;part iiia;unfair contract terms
 ACT_777_BO|act_777_bo;act_777;act 777;act777;akta 777;act a1701;a1701;companies act 2016;akta syarikat 2016;division 8a;beneficial ownership;beneficial owner;pemunya benefisial;e-bos;ebos;pd 7/2021
 CYBERCRIMES_BILL_2026|cybercrimes_bill_2026;cybercrimes bill 2026;cybercrimes bill;cybercrime bill;cybercrimes 2026;ruu jenayah siber;jenayah siber 2026;mydigital id
@@ -51,7 +51,6 @@ _REGIME_ALIASES = {
     for a in al.split(";")
 }
 _COND_RANK = {
-    "bnm_oversight_and_exit_plan_required": 3,
     "consent_or_adequacy_required": 2,
     "consent_only": 1,
 }
@@ -69,7 +68,7 @@ MOSTI_AIGE|aige;mosti;ai governance
 ACT_872|872;gig worker;pekerja gig
 ACT_694|694;macc;sprm;17a;rasuah;corruption;bribery;t.r.u.s.t;247/2020
 ACT_712|712;competition;persaingan;mycc;bid rigging;bid-rigging;384/2010
-ACT_758|758;financial services act;perkhidmatan kewangan;banking secrecy;kerahsiaan perbankan;schedule 14;jadual 14;276/2013
+ACT_758|758;financial services act;perkhidmatan kewangan;banking secrecy;kerahsiaan perbankan;schedule 11;jadual 11;276/2013
 ACT_712|713;act a1800;act a1801;a1800;a1801;competition amendment 2026
 ACT_599|599;consumer protection;perlindungan pengguna;part iiia;bahagian iiia;unfair contract;terma tidak adil;32/2011
 ACT_877|877;insolvency;insolvensi;311/2026;299/2026;comi
@@ -363,7 +362,7 @@ class DeonticEnvelopeResolver:
                 unit=wc.unit,
                 dominating_regime=w.regime_id,
                 dominating_node_id=w.node_id,
-                dominating_citation=f"{w.act_number} {w.section_code}",
+                dominating_citation=w.citation,
                 provenance_chain=cs,
             )
             seen_r = {w.regime_id}
@@ -397,7 +396,7 @@ class DeonticEnvelopeResolver:
                 unit=pw.constraint.unit,
                 dominating_regime=pw.regime_id,
                 dominating_node_id=pw.node_id,
-                dominating_citation=f"{pw.act_number} {pw.section_code}",
+                dominating_citation=pw.citation,
                 provenance_chain=pcs,
             )
             advs[mk] = ab
@@ -410,7 +409,7 @@ class DeonticEnvelopeResolver:
                 notice_stage=rc.notice_stage or rc.metric_key,
                 regime_id=rw.regime_id,
                 node_id=rw.node_id,
-                citation=f"{rw.act_number} {rw.section_code}",
+                citation=rw.citation,
                 metric_key=rc.metric_key,
                 operator=rc.operator,
                 threshold_value=rc.threshold_value,

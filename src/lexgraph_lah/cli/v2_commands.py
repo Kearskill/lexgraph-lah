@@ -8,14 +8,13 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from lexgraph_lah.cli.audit_cli import _evaluate_exit_code, add_args_dsl
+from lexgraph_lah.cli.audit_cli import _evaluate_exit_code, add_args_dsl, parse_regimes
 from lexgraph_lah.cli.sarif import CLIAuditFinding
 from lexgraph_lah.cli.v2_exposure_cli import (
     emit_cli_output,
     render_findings_report,
     run_exposure_cli,
 )
-from lexgraph_lah.graph.deontic_solver import ALL_SUPPORTED_REGIMES, normalize_regimes
 from lexgraph_lah.lsp import run_stdio_server
 from lexgraph_lah.runtime import (
     MYT_TZ,
@@ -32,7 +31,7 @@ from lexgraph_lah.spreadsheet import compile_review_workbook, scan_xlsx_schedule
 _XLSX_ARGS = """
 file|pos|-|None|-|-
 --as-of|opt|as_of|2026-09-15|-|-
---regimes|opt|-|@r|-|-
+--regimes|opt|-|None|-|laws to check, separated by commas (default: those that fit the workbook)
 --review-out,--remediate-out|path|review_out|None|-|write a copy with findings and actions beside the unchanged figures
 --rehydrate-pii|flag|rehydrate_pii|-|-|-
 --format|opt|fmt|json|json,table,markdown,sarif,junit|-
@@ -46,7 +45,7 @@ _OBL_ARGS = """
 --doc-id|opt|doc_id|CLI-CONTRACT-001|-|-
 --territory|opt|-|W.P. Kuala Lumpur|-|-
 --weekend-override|opt|weekend_override|auto|-|-
---regimes|opt|-|@r|-|-
+--regimes|opt|-|None|-|laws whose duties to list, separated by commas
 --event-type|opt|event_type|CONTRACT_SIGNED|-|-
 --occurred-at|opt|occurred_at|2026-08-24T10:00:00+08:00|-|-
 --format|opt|fmt|json|json,ics,table|-
@@ -57,15 +56,18 @@ _OBL_ARGS = """
 def run_xlsx_audit_cli(argv: list[str] | None = None) -> int:
     """Offline `lexgraph-lah xlsx-audit` firewall, formula DAG & schedule trap auditor."""
     p = argparse.ArgumentParser(prog="lexgraph-lah xlsx-audit")
-    add_args_dsl(p, _XLSX_ARGS, {"r": ",".join(ALL_SUPPORTED_REGIMES)})
+    add_args_dsl(p, _XLSX_ARGS)
     args = p.parse_args(argv)
     fp = Path(args.file)
     raw_bytes = fp.read_bytes()
     eff_d = date.fromisoformat(args.as_of)
-    regs = normalize_regimes([r.strip() for r in args.regimes.split(",") if r.strip()])
     rep = scan_xlsx_schedule(
-        raw_bytes, document_id=fp.stem, as_of_date=eff_d, regimes=regs
+        raw_bytes,
+        document_id=fp.stem,
+        as_of_date=eff_d,
+        regimes=parse_regimes(args.regimes),
     )
+    regs = rep.regimes_evaluated
     if args.review_out is not None:
         review, _ = compile_review_workbook(
             raw_bytes,
@@ -114,20 +116,16 @@ def run_xlsx_audit_cli(argv: list[str] | None = None) -> int:
 def run_obligations_cli(argv: list[str] | None = None) -> int:
     """Offline `lexgraph-lah obligations` compiler, CAS event driver & .ics exporter."""
     p = argparse.ArgumentParser(prog="lexgraph-lah obligations")
-    add_args_dsl(p, _OBL_ARGS, {"r": ",".join(ALL_SUPPORTED_REGIMES)})
+    add_args_dsl(p, _OBL_ARGS)
     args = p.parse_args(argv)
     store = ObligationStore(backend=SQLiteObligationBackend(args.db))
     if args.action == "compile":
-        regs = normalize_regimes(
-            [r.strip() for r in args.regimes.split(",") if r.strip()]
-        )
         rec = compile_obligations(
             document_id=args.doc_id,
-            regimes=regs,
+            regimes=parse_regimes(args.regimes),
             territory=args.territory,
             weekend_override=args.weekend_override,
             ledger_id=args.ledger_id,
-            include_all_12=True,
         )
         store.save_ledger(rec)
     elif args.action == "event":

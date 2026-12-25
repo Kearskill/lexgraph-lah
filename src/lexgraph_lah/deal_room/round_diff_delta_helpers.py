@@ -23,7 +23,6 @@ def scan_round_view(
     env: _d.CompositeDeonticEnvelope,
     eff_date: Any,
     gs: TemporalGraphStore,
-    regs: list[str],
 ) -> tuple[
     dict[tuple[str, str], dict[str, ClauseBreach]],
     dict[str, list[tuple[PersistedClauseSnapshot, ClauseBreach]]],
@@ -35,7 +34,7 @@ def scan_round_view(
     advs: list[_d.ClauseAudit] = []
     for s in view.snapshots:
         brs, adv = extract_snapshot_breaches(
-            s, envelope=env, as_of_date=eff_date, store=gs, regimes=regs
+            s, envelope=env, as_of_date=eff_date, store=gs
         )
         by_dc[(s.doc_id, s.clause_id)] = brs
         advs.extend(adv)

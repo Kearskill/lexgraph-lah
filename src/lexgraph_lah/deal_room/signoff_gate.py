@@ -121,7 +121,7 @@ class SignOffMatrixResolver:
                     "DPO_ACT_709",
                     f"Tight PDPA notice margin ({m.concession_headroom:+g}h)",
                 )
-            elif m.regime_id == "BNM_RMIT" and m.concession_headroom <= 0.25:
+            elif m.regime_id == "BNM_RMIT" and m.headroom_pct < 50.0:
                 _add(
                     "BNM_RMIT_RISK",
                     f"Tight BNM RMiT margin ({m.concession_headroom:+g}{m.unit})",

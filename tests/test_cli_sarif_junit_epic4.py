@@ -126,7 +126,7 @@ def test_cli_subcommands_deal_room_diff_statute_regpack_and_bare_server(
         encoding="utf-8",
     )
     (deal_dir / "dpa.txt").write_text(
-        "DPA Clause 2: Act 709 RM 1,000,000 liability; 1h BNM RMiT alert. Seat: Peninsular Malaysia.",
+        "DPA Clause 2: Act 709 RM 1,000,000 liability; 2h BNM incident notice. Seat: Peninsular Malaysia.",
         encoding="utf-8",
     )
     addendum_out = tmp_path / "omnibus.docx"

@@ -170,23 +170,6 @@ def compute_concession_margins(
         for rreg, mk, unit, dr, fl, cit in _STAT_SPECS:
             if rreg in reg_set and (cv := _num(m, mk)) is not None:
                 items.append((mk, rreg, unit, dr, cv, _num(bm, mk), fl, cit))
-        if (
-            "ACT_709" in reg_set
-            and s.liability_cap_myr is not None
-            and s.doc_role in {"MSA", "DPA"}
-        ):
-            items.append(
-                (
-                    "liability_cap_myr",
-                    "ACT_709",
-                    "MYR",
-                    "min_floor",
-                    float(s.liability_cap_myr),
-                    bs.liability_cap_myr if bs else None,
-                    1_000_000.0,
-                    "PDPA s. 9",
-                )
-            )
         for mk, reg, unit, dr, cv, bv, fl, cit in items:
             margins.append(
                 _margin(mk, reg, s.doc_id, s.clause_id, unit, dr, cv, bv, fl, cit)

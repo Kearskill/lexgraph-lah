@@ -476,7 +476,7 @@ def test_prop_clock_tick_overdue_monotonic(extra_days: int) -> None:
             + timedelta(days=extra_days),
         ),
     )
-    bnm = next(o for o in ticked.obligations if o.kind == "INCIDENT_BNM_1H")
+    bnm = next(o for o in ticked.obligations if o.kind == "INCIDENT_BNM_2H")
     assert bnm.state == "BREACHED_OVERDUE"
 
 

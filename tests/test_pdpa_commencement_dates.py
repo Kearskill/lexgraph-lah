@@ -3,7 +3,7 @@
 P.U. (B) 522/2024 brought Act A1727 into force in phases: the amended section 9 and direct
 processor liability (section 5(1A), up to RM 1,000,000) on 2025-04-01, then the DPO and
 breach-notification duties (sections 12A and 12B) on 2025-06-01. The 72-hour limit comes from
-PDPD Guideline No. 02/2025, which took effect with section 12B.
+Commissioner's Circular No. 2/2025, which took effect with section 12B.
 """
 
 import asyncio

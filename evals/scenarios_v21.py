@@ -12,7 +12,7 @@ _V21Kind = Literal["v21_pareto", "v21_myinvois", "v21_automaton", "v21_merkle_ls
 
 # cid|title|kind|subkind|iso_date|regimes_csv|severity|contract_text
 _SPEC = """
-BENCH-136-PARETO-BNM-45M|BNM RMiT 1h => 45m vendor notice|v21_pareto|bnm_45m|2026-09-15|ACT_709,ACT_854,BNM_RMIT|LOW|Cap RM 100,000. Notify within 24 hours.
+BENCH-136-PARETO-BNM-90M|BNM 2h => 90m vendor notice|v21_pareto|bnm_90m|2026-09-15|ACT_709,ACT_854,BNM_RMIT|LOW|Cap RM 100,000. Notify within 24 hours.
 BENCH-137-PARETO-ACT854-270M|Act 854 6h => 270m vendor notice|v21_pareto|act854_270m|2026-09-15|ACT_709,ACT_854|LOW|Cap RM 100,000. Notify within 12 hours.
 BENCH-138-PARETO-ACT709-3240M|Act 709 72h => 3240m vendor notice|v21_pareto|act709_3240m|2026-09-15|ACT_709|LOW|Cap RM 100,000. Notify within 96 hours.
 BENCH-139-PARETO-LAD-FLOOR|Act 136 s.75 LAD bps & cap bounds|v21_pareto|lad_floor|2026-09-15|ACT_709,ACT_854,BNM_RMIT|LOW|Cap RM 500,000. LAD RM 10,000 per day.

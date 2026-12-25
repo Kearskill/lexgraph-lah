@@ -17,6 +17,7 @@ from lexgraph_lah.cli.audit_cli import (
     _evaluate_exit_code,
     _to_sarif_uri,
     add_args_dsl,
+    parse_regimes,
 )
 from lexgraph_lah.cli.audit_cli import main as audit_main
 from lexgraph_lah.cli.diff_rounds_cli import run_diff_rounds_cli
@@ -40,11 +41,7 @@ from lexgraph_lah.drafting.omnibus_addendum import (
     compile_deal_room_lexpack,
     compile_omnibus_addendum,
 )
-from lexgraph_lah.graph.deontic_solver import (
-    ALL_SUPPORTED_REGIMES,
-    normalize_regime_key,
-    normalize_regimes,
-)
+from lexgraph_lah.graph.deontic_solver import normalize_regime_key
 from lexgraph_lah.graph.diff_engine import diff_statute_lineage
 from lexgraph_lah.graph.horizon_sweep import sweep_contract_horizon
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
@@ -111,7 +108,7 @@ paths|pos|-|+|-|Deal-room .zip archive, directory, or 2..15 .docx/.pdf/.txt file
 --packet-id|opt|packet_id|CLI-DEAL-PACKET|-|-
 --as-of|opt|as_of|2026-09-15|-|-
 --territory|opt|-|@t|-|-
---regimes|opt|-|@r|-|-
+--regimes|opt|-|None|-|Comma-separated codes of the laws to check. Default: the laws that fit the documents.
 --roles-json|opt|roles_json|None|-|Optional JSON object or path overriding document roles.
 --rehydrate-pii|flag|rehydrate_pii|-|-|Re-hydrate vaulted PII locally in compiled artifacts.
 --format|opt|output_format|table|table,json,markdown,sarif,junit,lexpack|-
@@ -130,19 +127,21 @@ _DIFF_ARGS = """
 _RP_ARGS = """
 --doc-id|opt|doc_id|CLI-REGPACK-001|-|-
 --discovery|req|-|-|-|ISO-8601 discovery timestamp.
---execution-date|opt|execution_date|None|-|-
---role|opt|-|BNM_FINANCIAL_INSTITUTION|DATA_USER_CONTROLLER,NCII_ENTITY,BNM_FINANCIAL_INSTITUTION,PUBLIC_SECTOR_AGENCY_ACT_864|-
---regimes|opt|-|ACT_709,ACT_854,BNM_RMIT,ACT_378,ACT_53|-|-
+--execution-date|opt|execution_date|None|-|Signing date (YYYY-MM-DD). Adds the stamping checklist.
+--role|opt|-|DATA_USER_CONTROLLER|DATA_USER_CONTROLLER,NCII_ENTITY,BNM_FINANCIAL_INSTITUTION,PUBLIC_SECTOR_AGENCY_ACT_864|-
+--regimes|opt|-|None|-|Comma-separated codes of the laws to check. Default: the laws that bind the role.
 --territory|opt|-|@t|-|-
---summary|opt|-|Incident & Closing Readiness Filing Pack|-|-
---value-myr|float|value_myr|@v|-|-
+--summary|opt|-||-|What happened, for the drafts.
+--organization|opt|-||-|Name of the organisation, for the drafts.
+--contact|opt|-||-|Contact person, for the drafts.
+--value-myr|float|value_myr|None|-|Transaction value. Adds the e-invoice checklist.
 --format|opt|output_format|json|json,docx,lexpack|-
 --output|path|-|None|-|-
 """
 _HZ_ARGS = """
 --start-date|opt|start_date|@s|-|Contract baseline date YYYY-MM-DD.
 --end-date|req|end_date|-|-|Horizon end / contract expiry date YYYY-MM-DD.
---regimes|opt|-|@e|-|-
+--regimes|opt|-|None|-|Comma-separated codes of the laws to check. Default: the laws that fit the contract.
 --territory|opt|-|@t|-|-
 --format|opt|output_format|json|json,text|-
 --output|path|-|None|-|-
@@ -154,14 +153,7 @@ def run_deal_room_cli(argv: list[str] | None = None) -> int:
         prog="lexgraph-lah deal-room",
         description="Verify Deal-Room coherence & compile Omnibus Addendum / .lexpack.zip offline.",
     )
-    add_args_dsl(
-        p,
-        _DR_ARGS,
-        {
-            "t": _d.TerritorialScope.ALL_MALAYSIA.value,
-            "r": ",".join(ALL_SUPPORTED_REGIMES),
-        },
-    )
+    add_args_dsl(p, _DR_ARGS, {"t": _d.TerritorialScope.ALL_MALAYSIA.value})
     a = p.parse_args(argv)
     rov, p0 = _parse_roles_json_arg(a.roles_json), Path(a.paths[0])
     if len(a.paths) == 1 and p0.is_file() and p0.suffix.lower() == ".zip":
@@ -185,12 +177,11 @@ def run_deal_room_cli(argv: list[str] | None = None) -> int:
         bd = Path.cwd()
         uris = {fp.stem: _to_sarif_uri(fp, bd) for fp in tfiles}
     eff_d, sc = date.fromisoformat(a.as_of), _d.TerritorialScope(a.territory)
-    regs = normalize_regimes([r.strip() for r in a.regimes.split(",") if r.strip()])
     req = DealRoomVerifyRequest(
         packet_id=a.packet_id,
         documents=docs,
         as_of_date=eff_d,
-        regimes=regs,
+        regimes=parse_regimes(a.regimes),
         territorial_scope=sc,
     )
     st = get_default_temporal_store()
@@ -247,7 +238,7 @@ def run_deal_room_cli(argv: list[str] | None = None) -> int:
                 findings=findings,
                 as_of_date=eff_d,
                 territorial_scope=sc,
-                regimes=regs,
+                regimes=rep.regimes_evaluated,
                 suppressed_count=supp,
             ),
             indent=2,
@@ -358,11 +349,9 @@ def run_diff_statute_cli(argv: list[str] | None = None) -> int:
 def run_regulatory_pack_cli(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="lexgraph-lah regulatory-pack",
-        description="Compile zero-token Malaysian Regulator Filing & Closing Dossier offline.",
+        description="Draft the notices an incident calls for, and the checklists for a signed agreement.",
     )
-    add_args_dsl(
-        p, _RP_ARGS, {"t": _d.TerritorialScope.ALL_MALAYSIA.value, "v": 25000.0}
-    )
+    add_args_dsl(p, _RP_ARGS, {"t": _d.TerritorialScope.ALL_MALAYSIA.value})
     a = p.parse_args(argv)
     req = _d.RegulatoryPackRequest(
         document_id=a.doc_id,
@@ -371,11 +360,11 @@ def run_regulatory_pack_cli(argv: list[str] | None = None) -> int:
         if a.execution_date
         else None,
         party_role=a.role,
-        triggered_regimes=normalize_regimes(
-            [r.strip() for r in a.regimes.split(",") if r.strip()]
-        ),
+        triggered_regimes=parse_regimes(a.regimes) or [],
         territorial_scope=_d.TerritorialScope(a.territory),
         incident_summary=a.summary,
+        organization_name=a.organization,
+        dpo_contact=a.contact,
         transaction_value_myr=a.value_myr,
         format=a.output_format,
     )
@@ -423,7 +412,6 @@ def run_horizon_cli(argv: list[str] | None = None) -> int:
         _HZ_ARGS,
         {
             "s": date.today().isoformat(),
-            "e": "",
             "t": _d.TerritorialScope.ALL_MALAYSIA.value,
         },
     )
@@ -440,7 +428,7 @@ def run_horizon_cli(argv: list[str] | None = None) -> int:
         filename=fn,
         start_date=date.fromisoformat(a.start_date),
         end_date=date.fromisoformat(a.end_date),
-        regimes=[r.strip() for r in a.regimes.split(",") if r.strip()] or None,
+        regimes=parse_regimes(a.regimes),
         territorial_scope=_d.TerritorialScope(a.territory),
     )
     out = (

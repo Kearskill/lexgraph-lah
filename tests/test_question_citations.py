@@ -58,7 +58,7 @@ def test_a_cited_section_is_the_whole_answer(
 @pytest.mark.parametrize(
     ("question", "on"),
     [
-        ("Section 40 Act 709", AFTER),  # not in the corpus
+        ("Section 41 Act 709", AFTER),  # not in the corpus
         ("Section 16 Act 712", AFTER),  # section 16 belongs to Act 713
         ("Section 12B PDPA", BEFORE),  # not yet in force
         ("Is there a DPO requirement under the PDPA?", BEFORE),

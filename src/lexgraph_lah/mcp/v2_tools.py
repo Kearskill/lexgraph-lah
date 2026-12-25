@@ -91,8 +91,9 @@ def dispatch_v2_mcp_tool(
             weekend_override=arguments.get("weekend_override") or "auto",
             as_of_date=eff_date,
             regimes=arguments.get("regimes"),
+            raw_text=str(arguments.get("raw_text") or ""),
             tenant_id=tenant,
-            include_all_12=bool(arguments.get("include_all_12", True)),
+            include_all_12=bool(arguments.get("include_all_12", False)),
         )
         default_obligation_store.save_ledger(rec)
         return rec.model_dump(mode="json")

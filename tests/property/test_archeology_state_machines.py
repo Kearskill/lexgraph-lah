@@ -594,7 +594,7 @@ class ObligationAutomatonStateMachine(RuleBasedStateMachine):
 
     @rule()
     def attest(self) -> None:
-        self._step("EVIDENCE_ATTESTED", target_obligation_ids=["INCIDENT_BNM_1H"])
+        self._step("EVIDENCE_ATTESTED", target_obligation_ids=["INCIDENT_BNM_2H"])
 
     @rule()
     def gazette(self) -> None:

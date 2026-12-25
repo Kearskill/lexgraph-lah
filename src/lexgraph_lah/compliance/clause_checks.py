@@ -15,6 +15,7 @@ from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 from lexgraph_lah.ingestion.clause_facts import mentions_personal_data
 from lexgraph_lah.ingestion.text_canonicalizer import is_malay
 from lexgraph_lah.schemas import domain as _d
+from lexgraph_lah.schemas.citation import provision_label, short_citation
 
 _HIGH, _MEDIUM, _CRITICAL = (
     _d.RiskSeverity.HIGH,
@@ -29,6 +30,26 @@ _WORTH_REVIEW_RE = re.compile(
 _NOT_THAT_RE = re.compile(r"\b(?:not|nothing|never|no|cannot|tidak|tiada)\b[^.;]*$")
 # What to do when no statutory deadline is in force: 72 hours is already slow.
 _SLOW_WITHOUT_LAW_HOURS = 72.0
+# Who must report an incident to whom. The deadline is the customer's, so its contract
+# must give the vendor less time than the law gives the customer.
+_WHO_REPORTS = {
+    "ACT_709": (
+        "a data controller must notify the Commissioner within {en}",
+        "pengawal data mesti memaklumkan Pesuruhjaya dalam tempoh {bm}",
+    ),
+    "ACT_854": (
+        "an entity that runs critical information infrastructure (NCII) must notify NACSA, with the first details within {en}",
+        "entiti infrastruktur maklumat kritikal negara (NCII) mesti memaklumkan NACSA, dengan butiran awal dalam tempoh {bm}",
+    ),
+    "BNM_RMIT": (
+        "a financial institution must notify Bank Negara Malaysia within {en} of confirming a cyber incident",
+        "institusi kewangan mesti memaklumkan Bank Negara Malaysia dalam tempoh {bm} selepas mengesahkan insiden siber",
+    ),
+}
+_SOMEONE_REPORTS = (
+    "the law gives {en} to report an incident",
+    "undang-undang memberi {bm} untuk melaporkan insiden",
+)
 
 
 class NoticeTarget(NamedTuple):
@@ -38,6 +59,7 @@ class NoticeTarget(NamedTuple):
     report_days: float | None
     node_id: str
     limit_hours: float | None  # None when no statutory limit is in force
+    regime: str = ""  # whose limit it is
 
 
 class ClauseIssue(NamedTuple):
@@ -65,31 +87,21 @@ class _Law(NamedTuple):
     bm: str
 
 
-_LABELS = {
-    "SEC": ("s.", "s."),
-    "REG": ("reg.", "peraturan"),
-    "PARA": ("para.", "perenggan"),
-}
-
-
 def _law(store: TemporalGraphStore, ids: list[str]) -> _Law:
     """Names provisions as "Act 709 s. 6 and s. 8 [PDPA-2010-SEC-6-V1, PDPA-2010-SEC-8-V1]"."""
-    parts: dict[str, list[tuple[str, str]]] = {}
+    codes: dict[str, list[str]] = {}
     for node_id in ids:
         node = store.nodes[node_id]
-        kind, _, number = node.section_code.partition("-")
-        labels = _LABELS.get(kind)
-        named = parts.setdefault(node.act_number, [])
-        if labels:
-            named.append((f"{labels[0]} {number}", f"{labels[1]} {number}"))
+        codes.setdefault(node.act_number, []).append(node.section_code)
     names = []
-    for lang, joint in enumerate((" and ", " dan ")):
-        acts = [
-            f"{act} {joint.join(p[lang] for p in named)}".strip()
-            for act, named in parts.items()
-        ]
+    for malay, joint in ((False, " and "), (True, " dan ")):
+        acts = []
+        for act, sections in codes.items():
+            labels = (provision_label(c, malay=malay) for c in sections)
+            named = joint.join(dict.fromkeys(label for label in labels if label))
+            acts.append(f"{short_citation(act, '', malay=malay)} {named}".strip())
         names.append(f"{joint.join(acts)} [{', '.join(ids)}]")
-    return _Law(ids, names[0], re.sub(r"\bAct (?=\d)", "Akta ", names[1]))
+    return _Law(ids, names[0], names[1])
 
 
 def hours_text(hours: float, *, malay: bool = False) -> str:
@@ -209,15 +221,17 @@ def notice_target(
     envelope: _d.CompositeDeonticEnvelope | None, active_ids: Collection[str]
 ) -> NoticeTarget:
     """Picks the incident-notice terms to recommend from the strictest limit in force."""
-    hours, report_days, limit = 24.0, None, None
+    hours, report_days, limit, regime = 24.0, None, None, ""
     node_id = _SEC_9[0] if _SEC_9[0] in active_ids else _SEC_9[1]
     bounds = envelope.resolved_bounds if envelope else {}
     if b := bounds.get("incident_notice_max_hours"):
         node_id, limit = b.dominating_node_id, float(b.strictest_value)
-        hours = 1.0 if limit <= 1.0 else (4.0 if limit <= 6.0 else min(24.0, limit))
+        regime = b.dominating_regime
+        # Leaves the customer time of its own before its deadline.
+        hours = 1.0 if limit <= 2.0 else (4.0 if limit <= 6.0 else min(24.0, limit))
     if rb := bounds.get("full_report_max_days"):
         report_days = float(rb.strictest_value)
-    return NoticeTarget(hours, report_days, node_id, limit)
+    return NoticeTarget(hours, report_days, node_id, limit, regime)
 
 
 def clause_issues(
@@ -255,9 +269,18 @@ def clause_issues(
         direct = sources(key) if key in bounds else []
         # The PDPA duty binds every data processor, so it leads the citations.
         direct.sort(key=lambda n: not n.startswith("PDPA"))
-        if direct or pdpa:
-            statutory = waived == "zero_statutory_liability_waiver"
-            issues.append(_liability_issue(law(direct), law(pdpa), statutory=statutory))
+        bank = [n for n in direct if n.startswith("BNM-")]
+        direct = [n for n in direct if n not in bank]
+        statutory = waived == "zero_statutory_liability_waiver"
+        issue = (
+            _liability_issue(law(direct), law(pdpa), statutory=statutory)
+            if direct or pdpa
+            else None
+        )
+        if bank:
+            issue = _bank_liability_issue(law(bank), issue)
+        if issue:
+            issues.append(issue)
 
     hours, limit = metrics.get("incident_notice_max_hours"), notice.limit_hours
     late = isinstance(hours, float) and hours > (limit or _SLOW_WITHOUT_LAW_HOURS)
@@ -438,6 +461,44 @@ def _liability_issue(direct: _Law, pdpa: _Law, *, statutory: bool) -> ClauseIssu
     )
 
 
+def _bank_liability_issue(bank: _Law, issue: ClauseIssue | None) -> ClauseIssue:
+    """Adds what Bank Negara Malaysia asks of a financial institution's agreement."""
+    texts = (
+        f"A financial institution's outsourcing agreement must make the provider compensate it for losses from a security breach that the provider caused: {bank.en}.",
+        "If the customer is a bank, its vendor must pay for the losses from a security breach that the vendor caused.",
+        f"Perjanjian penyumberan luar institusi kewangan mesti mewajibkan penyedia membayar pampasan bagi kerugian akibat pelanggaran keselamatan yang berpunca daripada penyedia: {bank.bm}.",
+        "Jika pelanggan ialah bank, vendornya mesti membayar kerugian akibat pelanggaran keselamatan yang berpunca daripada vendor itu.",
+    )
+    redlines = (
+        "The Service Provider shall compensate the Financial Institution for losses arising from a security breach attributable to the Service Provider.",
+        "Penyedia Perkhidmatan hendaklah membayar pampasan kepada Institusi Kewangan bagi kerugian akibat pelanggaran keselamatan yang berpunca daripada Penyedia Perkhidmatan.",
+    )
+    if issue is None:
+        return ClauseIssue(
+            "processor_direct_liability",
+            "Data Incident Liability Exclusion",
+            _HIGH,
+            bank.ids,
+            texts,
+            redlines,
+        )
+    en, en_plain, bm, bm_plain = issue.texts
+    return issue._replace(
+        severity=_CRITICAL if issue.severity == _CRITICAL else _HIGH,
+        node_ids=[*issue.node_ids, *bank.ids],
+        texts=(
+            f"{en} {texts[0]}",
+            f"{en_plain} {texts[1]}",
+            f"{bm} {texts[2]}",
+            f"{bm_plain} {texts[3]}",
+        ),
+        redlines=(
+            f"{issue.redlines[0]} {redlines[0]}",
+            f"{issue.redlines[1]} {redlines[1]}",
+        ),
+    )
+
+
 def _notice_issue(
     hours: float | None,
     laws: _Law,
@@ -472,19 +533,25 @@ def _notice_issue(
         )
     )
     texts: tuple[str, str, str, str]
-    if limit and hours is not None:
-        texts = (
-            f"Allows {hours_text(hours)}, but the strictest statutory notification limit in force is {hours_text(limit)}: {strictest.en}. A {target:g}-hour contractual limit is recommended.",
-            f"The law sets a {limit:g}-hour limit for reporting data leaks, so the vendor must raise the alarm within {hours_text(target)}, not {hours_text(hours)} later.",
-            f"Membenarkan {hours_text(hours, malay=True)}, tetapi had pemberitahuan berkanun paling ketat yang berkuat kuasa ialah {limit:g} jam: {strictest.bm}. Had kontrak {target:g} jam disyorkan.",
-            f"Undang-undang menetapkan had {limit:g} jam untuk melaporkan kebocoran data, jadi vendor mesti memaklumkannya dalam tempoh {target:g} jam, bukan {hours_text(hours, malay=True)}.",
+    if limit:
+        en, bm = hours_text(limit), hours_text(limit, malay=True)
+        duty_en, duty_bm = (
+            t.format(en=en, bm=bm)
+            for t in _WHO_REPORTS.get(notice.regime, _SOMEONE_REPORTS)
         )
-    elif limit:
+        if hours is not None:
+            says_en = f"Allows {hours_text(hours)}"
+            says_bm = f"Membenarkan {hours_text(hours, malay=True)}"
+            plain_en = f"The company you deal with may have only {en} to report a data leak, so its vendor should raise the alarm within {hours_text(target)}, not {hours_text(hours)} later."
+            plain_bm = f"Syarikat yang berurusan dengan anda mungkin hanya mempunyai {bm} untuk melaporkan kebocoran data, jadi vendornya perlu memaklumkannya dalam tempoh {target:g} jam, bukan {hours_text(hours, malay=True)}."
+        else:
+            plain_en = f"{could_en}, although the company it works for may have only {en} to report one."
+            plain_bm = f"{could_bm}, walaupun syarikat yang menggunakan khidmatnya mungkin hanya mempunyai {bm} untuk melaporkannya."
         texts = (
-            f"{says_en}, but the strictest statutory notification limit in force is {hours_text(limit)}: {strictest.en}. A {target:g}-hour contractual limit is recommended.",
-            f"{could_en}, although the law sets a {limit:g}-hour limit for reporting one.",
-            f"{says_bm}, tetapi had pemberitahuan berkanun paling ketat yang berkuat kuasa ialah {limit:g} jam: {strictest.bm}. Had kontrak {target:g} jam disyorkan.",
-            f"{could_bm}, walaupun undang-undang menetapkan had {limit:g} jam untuk melaporkannya.",
+            f"{says_en}, but {duty_en}: {strictest.en}. A {target:g}-hour limit for the vendor is recommended.",
+            plain_en,
+            f"{says_bm}, tetapi {duty_bm}: {strictest.bm}. Had {target:g} jam bagi vendor disyorkan.",
+            plain_bm,
         )
     else:
         delay_en, delay_bm = "staying silent", "tidak melaporkan insiden"

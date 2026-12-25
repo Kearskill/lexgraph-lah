@@ -273,7 +273,7 @@ def test_fintech_5doc_mus_witnesses_amendment_glossary_and_cross_sow_tables() ->
                 doc_role="DPA",
                 raw_text=(
                     "Section 2 Definitions: 'Personal Data' means all personal and sensitive "
-                    "biometric data under Act 709. Section 5 Notice: Notify within 24 hours. "
+                    "biometric data under Act 709. Section 5 Notice: Notify data breaches within 24 hours. "
                     "Jurisdiction: Sarawak (Cap. 76)."
                 ),
             ),

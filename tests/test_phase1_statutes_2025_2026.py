@@ -130,12 +130,12 @@ def test_pdpa_act_a1727_three_commencement_phases_and_multi_recipient_breach_dut
         "PDPD-DBN-2025-02",
     } <= p3_ids
 
-    # Multi-recipient breach envelope: BNM (1h) + NACSA (6h/14d) + PDPA Commissioner (72h) + Data Subject (7d)
+    # Multi-recipient breach envelope: BNM (2h) + NACSA (6h/14d) + PDPA Commissioner (72h) + Data Subject (7d)
     env = resolver.resolve(
         regimes=["ACT_709", "ACT_854", "BNM_RMIT"],
         as_of_date=date(2026, 3, 15),
     )
-    assert env.resolved_bounds["incident_notice_max_hours"].strictest_value == 1.0
+    assert env.resolved_bounds["incident_notice_max_hours"].strictest_value == 2.0
     assert (
         env.resolved_bounds["incident_notice_max_hours"].dominating_regime == "BNM_RMIT"
     )
@@ -164,7 +164,7 @@ def test_pdpa_act_a1727_three_commencement_phases_and_multi_recipient_breach_dut
     assert "BNM_SUPERVISOR:INITIAL_NOTICE" in env.recipient_obligations
     assert (
         env.recipient_obligations["BNM_SUPERVISOR:INITIAL_NOTICE"].threshold_value
-        == 1.0
+        == 2.0
     )
     assert "NACSA:INITIAL_NOTICE" in env.recipient_obligations
     assert env.recipient_obligations["NACSA:INITIAL_NOTICE"].threshold_value == 6.0

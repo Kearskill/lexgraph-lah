@@ -65,7 +65,7 @@ const QUICK_SAMPLE_PRESETS = {
   },
   oblique_sla_trap: {
     title: '2. Oblique Cross-Border & SLA Cascade Trap',
-    description: 'Euphemistic follow-the-sun regional telemetry replication (Act 709 s. 129), automated customer risk scoring without manual review (MOSTI AIGE), and 48h sub-processor breach SLA violating BNM RMiT 1h envelope.',
+    description: 'Euphemistic follow-the-sun regional telemetry replication (Act 709 s. 129), automated customer risk scoring without manual review (MOSTI AIGE), and a 48-hour breach notice from the sub-processor to a bank that must tell BNM within 2 hours.',
     document_id: 'DEMO-OBLIQUE-SLA-TRAP',
     reference_date: '2026-03-15',
     act_filter: '',
@@ -1140,7 +1140,7 @@ function renderAuditResponse(data) {
       openBilingualDrawer(s.node_id);
     };
     btn.className = 'btn btn-secondary btn-sm mono';
-    btn.innerHTML = `<span>${escapeHtml(s.node_id)}</span><span class="caption-text">(${escapeHtml(s.section_code)} v${s.version})</span>`;
+    btn.innerHTML = `<span>${escapeHtml(s.node_id)}</span><span class="caption-text">(${escapeHtml(s.citation)} v${s.version})</span>`;
     statContainer.appendChild(btn);
   });
 
@@ -1373,7 +1373,7 @@ function renderPdpaScanResponse(data) {
       openBilingualDrawer(nid);
     };
     btn.className = 'btn btn-secondary btn-sm mono';
-    btn.innerHTML = `<span>${escapeHtml(pair.act_number)} ${escapeHtml(pair.section_code)}</span> <span class="caption-text">[BM/EN]</span>`;
+    btn.innerHTML = `<span>${escapeHtml(pair.citation)}</span> <span class="caption-text">[BM/EN]</span>`;
     statContainer.appendChild(btn);
   });
 
@@ -2195,7 +2195,6 @@ async function exportRegulatoryPack() {
       document_id: docId,
       discovery_timestamp: discovery,
       party_role: role,
-      triggered_regimes: CURRENT_REGIMES.length ? CURRENT_REGIMES : ['ACT_709', 'ACT_854', 'BNM_RMIT', 'ACT_378', 'ACT_53'],
       territorial_scope: CURRENT_SCOPE,
       as_of_date: document.getElementById('refDateInput').value || '2026-03-15',
       contract_text: contractText,
@@ -2216,9 +2215,9 @@ async function exportRegulatoryPack() {
       if (receiptBox) {
         receiptBox.classList.remove('hidden');
         const manId = detVisualVal(data.attestation_manifest ? data.attestation_manifest.manifest_id : '-', 'ATT-DET-REG-0001');
-        receiptBox.innerHTML = `<span class="status-badge status-compliant">REGULATOR PACK READY</span> &middot; PDPD 02/2025: <strong>${(data.pdpd_pack || []).length}</strong> &middot; NACSA/BNM: <strong>${(data.nacsa_bnm_pack || []).length}</strong> &middot; Stamp/MyInvois: <strong>${(data.closing_tax_stamp_sheet || []).length}</strong> &middot; Cost: <strong>$0.00 (0 tok)</strong> &middot; Manifest: <strong>${escapeHtml(manId)}</strong>`;
+        receiptBox.innerHTML = `<span class="status-badge status-compliant">REGULATOR PACK READY</span> &middot; Personal data drafts: <strong>${(data.pdpd_pack || []).length}</strong> &middot; NACSA/BNM drafts: <strong>${(data.nacsa_bnm_pack || []).length}</strong> &middot; Cost: <strong>$0.00 (0 tok)</strong> &middot; Manifest: <strong>${escapeHtml(manId)}</strong>`;
       }
-      showWorkbenchToast('Compiled Regulator Filing Pack', `${data.pack_id} (PDPD + NACSA + BNM + SDSAS/MyInvois, 0 tokens).`, 'compliant');
+      showWorkbenchToast('Notice drafts ready', `${data.pack_id}: fill in the marked blanks before you send anything.`, 'compliant');
     } else {
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
@@ -2363,7 +2362,7 @@ async function openBilingualDrawer(nodeId) {
     return `
       <div style="display:flex;flex-direction:column;gap:var(--space-3);">
         <div>
-          <div style="font-size:var(--text-sm);font-weight:var(--weight-semibold);">${escapeHtml(pair.act_name)} (${escapeHtml(pair.act_number)}) &mdash; ${escapeHtml(pair.section_code)}</div>
+          <div style="font-size:var(--text-sm);font-weight:var(--weight-semibold);">${escapeHtml(pair.act_name)} (${escapeHtml(pair.citation)})</div>
           <div class="mono caption-text">AUTHORITATIVE_TEXT: ${escapeHtml(pair.authoritative_node_id)} ${pair.gazette_ref ? '&middot; ' + escapeHtml(pair.gazette_ref) : ''}</div>
         </div>
         ${divHtml}
@@ -2494,7 +2493,7 @@ async function loadRetrievalExplainability() {
             <span class="mono" style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">${escapeHtml(c.node_id)}</span>
             <span class="status-badge status-neutral">${escapeHtml(c.territorial_tier)} T${c.authority_tier}</span>
           </div>
-          <div class="caption-text">${escapeHtml(c.act_number)} ${escapeHtml(c.section_code)}</div>
+          <div class="caption-text">${escapeHtml(c.citation)}</div>
           <div class="retrieval-bar-row">
             <span class="retrieval-bar-label">BM25F Lexical</span>
             <div class="retrieval-bar-track"><div class="retrieval-bar-fill" style="width:${bmPct}%;"></div></div>
@@ -2633,7 +2632,7 @@ async function refreshAll(useDateFilter) {
     elements.push({
       data: {
         id: n.node_id,
-        label: `${n.node_id}\n${n.section_code || n.status}`,
+        label: `${n.node_id}\n${n.citation || n.status}`,
         status: n.status,
         kind: isWinner ? 'ENVELOPE_WINNER' : 'STATUTE'
       }
@@ -2876,7 +2875,7 @@ async function runTimeTravelDiff() {
     sumBox.innerHTML = `
       <div class="kv-row" style="flex-wrap:wrap;">
         <div>
-          <strong class="mono">${escapeHtmlDash(diff.act_number)} ${escapeHtmlDash(diff.section_code)}</strong>
+          <strong class="mono">${escapeHtmlDash(diff.citation)}</strong>
           <span class="status-badge status-warning" style="margin-left:var(--space-2);">${escapeHtmlDash(diff.change_status)}</span>
           <span class="mono caption-text" style="margin-left:var(--space-2);">${escapeHtmlDash(diff.from_node_id || 'NONE')} &rarr; ${escapeHtmlDash(diff.to_node_id || 'NONE')}</span>
         </div>
@@ -3155,7 +3154,7 @@ function renderPointInTimeResearch(data) {
     return `
       <div class="subpanel" style="display:flex;flex-direction:column;gap:var(--space-2);">
         <div class="kv-row" style="flex-wrap:wrap;">
-          <span style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">${escapeHtml(pair.act_name)} (${escapeHtml(pair.act_number)}) &mdash; ${escapeHtml(pair.section_code)}</span>
+          <span style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">${escapeHtml(pair.act_name)} (${escapeHtml(pair.citation)})</span>
           <div class="btn-toolbar">${divPill}<span class="mono caption-text">Auth: ${escapeHtml(pair.authoritative_node_id)}</span></div>
         </div>
         <div class="${showEn && showBm ? 'grid-2' : ''}">
@@ -3319,7 +3318,6 @@ async function runIncidentPlaybook() {
         document_id: docId,
         discovery_timestamp: discovery,
         party_role: role,
-        triggered_regimes: CURRENT_REGIMES.length ? CURRENT_REGIMES : ['ACT_709', 'ACT_854', 'BNM_RMIT', 'MOSTI_AIGE'],
         territorial_scope: CURRENT_SCOPE,
         as_of_date: document.getElementById('refDateInput').value || '2026-03-15',
         contract_text: contractText
@@ -3914,12 +3912,11 @@ async function compileObligationLedger() {
   const wk = (document.getElementById('oblWeekendSelect') || {}).value || 'auto';
   const payload = {
     document_id: (document.getElementById('docIdInput') || {}).value || 'OBL-WORKBENCH-01',
-    regimes: CURRENT_REGIMES.length ? [...CURRENT_REGIMES] : ['ACT_709', 'ACT_854', 'ACT_378', 'ACT_53'],
+    regimes: [...new Set([...CURRENT_REGIMES, 'ACT_378', 'ACT_53'])],
     territory,
     weekend_override: wk,
     as_of_date: (document.getElementById('refDateInput') || {}).value || '2026-09-15',
-    ledger_id: window.__LEXGRAPH_VISUAL_TEST__ ? 'DEMO-OBL-VISUAL' : null,
-    include_all_12: true
+    ledger_id: window.__LEXGRAPH_VISUAL_TEST__ ? 'DEMO-OBL-VISUAL' : null
   };
   try {
     const res = await apiFetch('/api/v1/runtime/obligations/compile', {

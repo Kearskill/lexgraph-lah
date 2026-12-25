@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import z3
 
+from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.exposure.fx import quantize_myr
 from lexgraph_lah.pareto.clause_renderer import (
     compile_pareto_docx_b64,
@@ -96,8 +97,11 @@ def _solve_profile(
 def synthesize_pareto_frontier(req: ParetoSynthesisRequest) -> ParetoFrontierReport:
     """Runs Z3 unsat-core check & synthesizes 3 Pareto-optimal compliant counter-offers."""
     t0 = time.perf_counter()
+    regimes = req.regimes or applicable_regimes(
+        req.raw_text, ("ACT_709", "ACT_854", "BNM_RMIT")
+    )
     floors = derive_statutory_floors(
-        regimes=req.regimes,
+        regimes=regimes,
         as_of_date=req.as_of_date,
         territorial_scope=req.territorial_scope,
         total_contract_value_myr=req.total_contract_value_myr,
@@ -142,7 +146,7 @@ def synthesize_pareto_frontier(req: ParetoSynthesisRequest) -> ParetoFrontierRep
         return ParetoFrontierReport(
             document_id=req.document_id,
             as_of_date=req.as_of_date,
-            regimes=req.regimes,
+            regimes=regimes,
             territorial_scope=req.territorial_scope,
             status="UNSAT_STATUTORY_CONFLICT",
             statutory_floors=floors.summary,
@@ -169,7 +173,7 @@ def synthesize_pareto_frontier(req: ParetoSynthesisRequest) -> ParetoFrontierRep
     return ParetoFrontierReport(
         document_id=req.document_id,
         as_of_date=req.as_of_date,
-        regimes=req.regimes,
+        regimes=regimes,
         territorial_scope=req.territorial_scope,
         status="FEASIBLE",
         statutory_floors=floors.summary,

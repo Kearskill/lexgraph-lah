@@ -566,7 +566,7 @@ _HARMED = r"""(?:hacked|stolen|leaked|breached|compromised|exposed|intercepted|m
     |diceroboh\w*|digodam|dicuri|bocor|terbocor|dibocorkan|terdedah|tersebar|disalahguna\w*
     |diakses\s+(?:secara\s+)?tanpa\s+kebenaran|diperolehi?\s+(?:oleh\s+)?pihak\s+ketiga)"""
 INCIDENT_RE = _rx(
-    rf"""\b(?:data|privacy|security|cyber(?:\s*-?\s*security)?|pii)\s+(?:security\s+)?
+    rf"""\b(?:data|privacy|security|cyber(?:\s*-?\s*security)?|pii)\s+(?:(?:or|and)\s+\w+\s+|security\s+)?
         (?:breach(?:es)?|leak(?:s|age|ages)?|incidents?|compromises?|intrusions?
         |attacks?|events?)\b
     |\b(?:breach(?:es)?|leak(?:s|age)?|loss|compromises?|theft|exposure|misuse

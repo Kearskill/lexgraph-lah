@@ -9,10 +9,9 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from lexgraph_lah.cli.audit_cli import _evaluate_exit_code, add_args_dsl
+from lexgraph_lah.cli.audit_cli import _evaluate_exit_code, add_args_dsl, parse_regimes
 from lexgraph_lah.cli.sarif import CLIAuditFinding
 from lexgraph_lah.cli.v2_exposure_cli import emit_cli_output, render_findings_report
-from lexgraph_lah.graph.deontic_solver import ALL_SUPPORTED_REGIMES, normalize_regimes
 from lexgraph_lah.myinvois import (
     MyInvoisReconciliationRequest,
     reconcile_myinvois_artifacts,
@@ -24,7 +23,7 @@ _PARETO_ARGS = """
 --file|path|-|None|-|-
 --as-of|opt|as_of|2026-09-15|-|-
 --tcv-myr|opt|tcv_myr|1000000.00|-|-
---regimes|opt|-|ACT_709,ACT_854,BNM_RMIT|-|-
+--regimes|opt|-|None|-|laws to respect, separated by commas (default: those that fit the contract)
 --territory|opt|-|All Malaysia|-|-
 --format|opt|fmt|json|table,json,markdown,docx|-
 --output|path|-|None|-|-
@@ -49,13 +48,12 @@ def run_pareto_cli(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     text = Path(args.file).read_text(encoding="utf-8") if args.file else ""
     doc_id = Path(args.file).stem if args.file else "CLI-PARETO"
-    regs = normalize_regimes([r.strip() for r in args.regimes.split(",") if r.strip()])
     rep = synthesize_pareto_frontier(
         ParetoSynthesisRequest(
             document_id=doc_id,
             raw_text=text,
             as_of_date=date.fromisoformat(args.as_of),
-            regimes=regs,
+            regimes=parse_regimes(args.regimes) or [],
             territorial_scope=TerritorialScope(args.territory),
             total_contract_value_myr=Decimal(args.tcv_myr),
             compile_docx=args.fmt == "docx",
@@ -139,7 +137,7 @@ def run_myinvois_audit_cli(argv: list[str] | None = None) -> int:
         findings=findings,
         suite_name="lexgraph-lah-myinvois",
         as_of_date=eff_d,
-        regimes=list(ALL_SUPPORTED_REGIMES[:1]) + ["ACT_53"],
+        regimes=["ACT_53"],
         table_text=(
             f"MyInvois {rep.document_id}: compliant={rep.is_compliant} "
             f"discrepancies={len(rep.discrepancies)} "

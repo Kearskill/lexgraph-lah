@@ -9,7 +9,8 @@ from pydantic import BaseModel, Field
 
 ObligationKind = Literal[
     "EXECUTION_STAMP_SDSAS_30D",
-    "INCIDENT_BNM_1H",
+    "INCIDENT_BNM_2H",
+    "INCIDENT_BNM_1H",  # only in ledgers written before the limit was corrected
     "INCIDENT_NACSA_6H",
     "INCIDENT_NACSA_14D_FULL",
     "INCIDENT_PDPA_72H",

@@ -35,6 +35,7 @@ from lexgraph_lah.negotiation.docx_redline_critic import (
     analyze_counterparty_docx_redlines,
 )
 from lexgraph_lah.schemas import domain as _d
+from lexgraph_lah.schemas.citation import short_citation
 from lexgraph_lah.security.attestation_ledger import (
     AttestationLedger,
     default_attestation_ledger,
@@ -88,12 +89,16 @@ def _resolve_remediation(
             cits.append(sid)
             continue
         cits.append(
-            f"{nd.act_number} {nd.section_code}"
-            + (f" [{nd.gazette_ref}]" if nd.gazette_ref else "")
+            nd.citation
+            + (
+                f" [{nd.gazette_ref}]"
+                if nd.gazette_ref and nd.gazette_ref not in nd.citation
+                else ""
+            )
         )
         if nd.translation_node_id and (bn := store.nodes.get(nd.translation_node_id)):
             in_malay.append(
-                f"{bn.act_number} {bn.section_code}: "
+                f"{short_citation(bn.act_number, bn.section_code, malay=True)}: "
                 + textwrap.shorten(bn.text, 300, placeholder=" …")
             )
     if not cits and delta.breached_bounds:

@@ -290,7 +290,8 @@ def read_incident_notice(text: str) -> Mapping[Metric, ClauseFact]:
 
     "Sub-processor notifies within 24 hours" counts; notice of termination does not.
     """
-    if facts := read_clause(text):
+    facts = read_clause(text)
+    if "incident_notice_max_hours" in facts or "incident_notice_refused" in facts:
         return facts
     canon = canonicalize_legal_text(text)
     low = plain_words(canon)
@@ -300,7 +301,9 @@ def read_incident_notice(text: str) -> Mapping[Metric, ClauseFact]:
         or _p.FORCE_MAJEURE_RE.search(low)
     ):
         return facts
-    return MappingProxyType(_ClauseReader(canon, about_incidents=True).read())
+    return MappingProxyType(
+        _ClauseReader(canon, about_incidents=True).read() | dict(facts)
+    )
 
 
 def find_period(text: str, hours: float) -> tuple[int, int] | None:

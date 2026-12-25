@@ -6,6 +6,7 @@ import uuid
 from datetime import date
 from typing import Any
 
+from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.deal_room.concession_margins import compute_concession_margins
 from lexgraph_lah.deal_room.round_diff_delta_helpers import scan_round_view
 from lexgraph_lah.deal_room.round_diff_deltas import build_clause_deltas
@@ -88,22 +89,17 @@ class DealRoomRoundDiffSolver:
             self._pii_store or default_pii_session_store,
             (tenant_playbook if tenant_playbook is not None else self._playbook),
         )
-        eff_d, eff_r = (
-            as_of_date or date.today(),
-            normalize_regimes(regimes or list(_DEFAULT_REGIMES)),
-        )
+        eff_d = as_of_date or date.today()
+        chosen = normalize_regimes(regimes) if regimes else None
         sess = audit_session_id or f"rdiff-{uuid.uuid4().hex[:10]}"
         with measure_latency_ms() as el:
-            env = DeonticEnvelopeResolver(gs).resolve(
-                regimes=eff_r, as_of_date=eff_d, territorial_scope=territory
-            )
             base_v, inc_v = (
                 load_round_input(
                     s,
                     packet_label=lbl,
                     as_of_date=eff_d,
                     territory=territory,
-                    regimes=eff_r,
+                    regimes=chosen,
                     tenant_id=tenant_id,
                     session_id=sess,
                     store=gs,
@@ -112,8 +108,17 @@ class DealRoomRoundDiffSolver:
                 )
                 for s, lbl in ((baseline, baseline_label), (incoming, incoming_label))
             )
-            b_br, _, _ = scan_round_view(base_v, env, eff_d, gs, eff_r)
-            i_br, inc_by_k, advs = scan_round_view(inc_v, env, eff_d, gs, eff_r)
+            eff_r = chosen or applicable_regimes(
+                "\n".join(
+                    s.scrubbed_text for v in (base_v, inc_v) for s in v.snapshots
+                ),
+                _DEFAULT_REGIMES,
+            )
+            env = DeonticEnvelopeResolver(gs).resolve(
+                regimes=eff_r, as_of_date=eff_d, territorial_scope=territory
+            )
+            b_br, _, _ = scan_round_view(base_v, env, eff_d, gs)
+            i_br, inc_by_k, advs = scan_round_view(inc_v, env, eff_d, gs)
             wits, w_dc = (
                 ([], {})
                 if ablate_precedence_dag

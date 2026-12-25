@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import argparse
 import re
+import shlex
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
+from lexgraph_lah.cli.commands import SUBCOMMAND_HANDLERS
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -94,3 +99,35 @@ def test_readme_corpus_counts_match_the_seeded_corpus() -> None:
 
 def test_redundant_documentation_dir_removed() -> None:
     assert not (_REPO_ROOT / "documentation").exists()
+
+
+class _Parsed(Exception):
+    """Raised once a command line was accepted, so that the command does not run."""
+
+
+def _readme_commands() -> list[list[str]]:
+    readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    lines = readme.replace("\\\n", " ").splitlines()
+    prefix = "uv run lexgraph-lah "
+    return [
+        shlex.split(line)[3:]
+        for line in lines
+        if line.startswith(prefix) and "--help" not in line
+    ]
+
+
+@pytest.mark.parametrize("argv", _readme_commands(), ids=lambda argv: argv[0])
+def test_readme_command_examples_are_valid(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parse = argparse.ArgumentParser.parse_args
+
+    def _stop_after_parsing(
+        self: argparse.ArgumentParser, args: list[str] | None = None
+    ) -> None:
+        parse(self, args)
+        raise _Parsed
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", _stop_after_parsing)
+    with pytest.raises(_Parsed):
+        SUBCOMMAND_HANDLERS[argv[0]](argv[1:])

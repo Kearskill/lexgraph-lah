@@ -45,6 +45,7 @@ from lexgraph_lah.compliance.deal_room_verifier import (
 )
 from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
 from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
+from lexgraph_lah.compliance.sectors import laws_to_check
 from lexgraph_lah.compliance.sla_cascade import compile_incident_playbook
 from lexgraph_lah.config import settings
 from lexgraph_lah.deal_room.concession_margins import compute_clause_concession_headroom
@@ -58,6 +59,7 @@ from lexgraph_lah.deal_room.round_diff_presets import (
 )
 from lexgraph_lah.deal_room.round_diff_snapshots import build_clause_snapshots
 from lexgraph_lah.deal_room.store import default_deal_room_store
+from lexgraph_lah.drafting.clause_library import find_clauses
 from lexgraph_lah.drafting.omnibus_addendum import (
     compile_deal_room_lexpack,
     compile_omnibus_addendum,
@@ -952,7 +954,7 @@ async def export_redline_docx(payload: ExportDocxRequest) -> Response:
 
 @router.get("/api/v1/deontic/envelope", response_model=_d.CompositeDeonticEnvelope)
 async def api_v1_deontic_envelope(
-    regimes: str = Query("ACT_709,ACT_854,BNM_RMIT"),
+    regimes: str = Query("ACT_709"),
     as_of_date: Annotated[date | None, Query()] = None,
     territorial_scope: str | None = Query(None),
 ) -> _d.CompositeDeonticEnvelope:
@@ -1981,16 +1983,17 @@ async def get_graph_nodes(
     ]
     cnodes, cedges, env = list[dict[str, Any]](), list[dict[str, Any]](), None
     if include_contract_ast:
+        contract = raw_text or _DEFAULT_DUAL_LAYER_CONTRACT
         env = DeonticEnvelopeResolver(_DEFAULT_TEMPORAL_STORE).resolve(
-            regimes=_tr.parse_regimes_field(
-                regimes, default=("ACT_709", "ACT_854", "BNM_RMIT")
+            regimes=laws_to_check(
+                contract, _tr.parse_regimes_field(regimes, default=())
             ),
             as_of_date=as_of_date or date.today(),
             territorial_scope=territorial_scope,
         )
         ag, _ = build_contract_ast(
             document_id=document_id,
-            raw_text=raw_text or _DEFAULT_DUAL_LAYER_CONTRACT,
+            raw_text=contract,
             token_style="vault",
         )
         tcids = {t.overriding_clause_id for t in ag.shadow_override_traps} | {
@@ -2132,77 +2135,15 @@ async def get_word_addin_simulator(visual_test: int = Query(default=0)) -> HTMLR
     return HTMLResponse(content=render_simulator_html(visual_test=bool(visual_test)))
 
 
-def _sh(
-    cid: str,
-    reg: str,
-    cit: str,
-    title: str,
-    en: str,
-    bm: str,
-    *,
-    rids: tuple[str, ...] | None = None,
-    floor: str | None = None,
-) -> dict[str, Any]:
-    d: dict[str, Any] = {"clause_id": cid, "regime_id": reg}
-    if rids is not None:
-        d["regime_ids"] = list(rids)
-    d.update({"citation": cit, "title": title})
-    if floor is not None:
-        d["concession_floor"] = {"label": floor}
-    d.update({"clause_en": en, "clause_bm": bm})
-    return d
-
-
-_SAFE_HARBOR_DSL = """
-SH-PDPA-S9-S12B||ACT_709||-||PDPA 2010 [Act 709 / Act A1727] s. 9 & s. 12B||PDPA Processor Direct Accountability & 72h / 7d Dual Breach Notice||-||The Data Processor shall implement Security Principle safeguards directly under PDPA Act 709 Section 9, appoint a DPO under Section 12A, escalate suspected breaches within 48 hours to preserve Data User's 72-hour Commissioner notice (7 days for affected data subjects), and retain the 2-year Data Breach Register.||Pemproses Data terikat secara langsung dengan Prinsip Keselamatan Seksyen 9 Akta 709, melaporkan insiden dalam 48 jam bagi mengekalkan had 72 jam kepada Pesuruhjaya dan 7 hari kepada subjek data, serta menyimpan Daftar Kebocoran Data selama 2 tahun.
-SH-CSA-ACT854-NCII||ACT_854||-||Cyber Security Act 2024 [Act 854] s. 23 & P.U. (A) 220/2024||NACSA 6-Hour NCII Incident Alert & 14-Day Forensic Report||-||Service Provider shall escalate any cyber security incident affecting NCII systems within 4.5 hours (preserving NCII Entity's 6-hour NACSA notice under P.U. (A) 220/2024) and deliver root-cause forensic evidence within 10 days to support the 14-day filing.||Penyedia Perkhidmatan hendaklah melaporkan insiden keselamatan siber NCII dalam 4.5 jam bagi memenuhi notis 6 jam NACSA di bawah P.U. (A) 220/2024 dan menyerahkan laporan forensik dalam 10 hari.
-SH-BNM-RMIT-BYOK||BNM_RMIT||-||BNM RMiT s. 10.32 & BNM Outsourcing Policy||BNM 1-Hour Critical Alert, BYOK Ownership & Audit Rights||-||Cloud Provider shall notify the Licensed Financial Institution within 45 minutes of any critical cyber outage (safeguarding BNM RMiT 1-hour reporting), maintain Customer-controlled BYOK encryption keys, and grant unrestricted BNM regulatory examination and exit support.||Penyedia Awan hendaklah memberi notis dalam 45 minit bagi gangguan kritikal (RMiT 1 jam), mengekalkan kawalan kunci penyulitan BYOK oleh Pelanggan, dan membenarkan akses audit BNM.
-SH-ACT877-CARVEOUT||ACT_877||-||Cross-Border Insolvency Act 2026 [Act 877] s. 3 & s. 21(3) / P.U. (A) 299/2026||BNM FI & Individual Carve-Out + RM200,000 Local Creditor Floor||-||No foreign COMI insolvency stay or moratorium shall apply to BNM-regulated financial institutions or natural-person individuals excluded under Act 877 Section 3, and any Malaysian asset entrustment shall uphold the RM200,000 local creditor protection floor.||Tiada penggantungan insolvensi asing terpakai kepada institusi kewangan BNM atau individu di bawah Seksyen 3 Akta 877, dengan pemeliharaan lantai perlindungan pemiutang tempatan RM200,000.
-SH-MACC-S17A-TRUST||ACT_694||-||MACC Act 2009 [Act 694] s. 17A & PMD T.R.U.S.T. Guidelines||MACC s. 17A Associated Persons, T.R.U.S.T. Audit, Flow-Down & Termination||-||Vendor warrants neither it nor any associated persons (directors, employees, agents, or sub-contractors) engaged in gratification under MACC Act 2009 s. 17A; Vendor maintains T.R.U.S.T. adequate procedures with annual compliance certification and audit access, flows down identical covenants to sub-contractors, and grants immediate termination on corruption breach.||Vendor menjamin tiada orang yang bersekutu (termasuk subkontraktor dan ejen) menawarkan suapan di bawah s. 17A Akta SPRM 2009, mengekalkan tatacara mencukupi T.R.U.S.T. berserta audit, aliran terma subkontraktor dan hak penamatan serta-merta.
-SH-COMP-ACT712||ACT_712||-||Competition Act 2010 [Act 712] s. 4 & s. 10(2)||Independent Resale Pricing & Anti-Cartel / Anti-Bid-Rigging Warranty||-||Reseller remains freely entitled to determine independent resale prices (any supplier tariff is non-binding recommendation only), and each Party independently warrants zero market sharing, no-poaching, unlawful bundling, or procurement tender bid-rigging contrary to Act 712.||Penjual semula bebas menetapkan harga sendiri secara berasingan dan pihak-pihak menjamin tiada pembahagian pasaran, pakatan tidak memancing pekerja/pelanggan, pengikatan paksa, atau tipuan bida.
-SH-FSA-S133-SCH14||ACT_758||-||Financial Services Act 2013 [Act 758] s. 133, s. 136 & Schedule 14||FSA s. 133 Banking Secrecy & Schedule 14 Written Undertaking||-||Vendor and sub-processors shall maintain strict banking secrecy under Act 758 s. 133 & s. 136, restricting customer account disclosure strictly to Schedule 14 permitted outsourcing with BNM approval and executed written statutory secrecy undertakings barring secondary/AI commercial reuse.||Vendor dan subpemproses terikat dengan kerahsiaan perbankan Akta 758 s. 133 dan hanya boleh mengakses rekod pelanggan di bawah Jadual 14 berserta kelulusan BNM serta aku janji bertulis.
-SH-CPA-PARTIIIA||ACT_599||-||Consumer Protection Act 1999 [Act 599] Part IIIA s. 24C & s. 24D||CPA Part IIIA 30-Day Variation Exit Right & Statutory Liability Floor||-||Any variation of standard-form fees or material terms requires at least 30 days prior written notice with a penalty-free right to terminate; nothing herein excludes liability for negligence or implied statutory consumer guarantees under CPA Act 599 Part IIIA.||Sebarang pindaan harga atau terma standard memerlukan notis bertulis sekurang-kurangnya 30 hari dengan hak penamatan tanpa penalti serta mengekalkan liabiliti kecuaian dan jaminan statutori Akta 599.
-SH-FISCAL-378-53||ACT_378||ACT_378,ACT_53||Stamp Act 1949 [Act 378] SDSAS & Income Tax Act 1967 [Act 53] s. 82C||30-Day SDSAS Stamp Duty Allocation & Individual MyInvois >RM10k Covenant||Floor: 30d SDSAS | RM10k MyInvois||Parties shall file LHDN SDSAS stamp returns within 30 days of execution per Act 378 s. 52 (Principal ad valorem vs Subsidiary RM10 under s. 4(3)) and issue individual validated MyInvois e-invoices bearing 72-hour UIN for any single or aggregated milestone exceeding RM10,000.||Pihak-pihak hendaklah menyempurnakan taksiran sendiri duti setem SDSAS dalam tempoh 30 hari dan mengeluarkan e-invois MyInvois individu ber-UIN bagi transaksi atau fasa melebihi RM10,000.
-SH-ACT777-BO-S60B-S60C||ACT_777_BO||ACT_777_BO,ACT_777||Companies Act 2016 [Act 777] Div. 8A ss. 60A-60D (Act A1701) & SSM PD 7/2021||Beneficial Ownership 14-Day SSM e-BOS, 20% Natural-Person Disclosure & 7y Floor||Floor: e-BOS <= 14d | BO >= 20% | Retain >= 7y||Company and Guarantor warrant complete natural-person Beneficial Owner identification (>= 20% shares/voting rights or effective control; no nominee shield) under Act 777 ss. 60A-60D, shall update the Register of Beneficial Owners and lodge changes on SSM e-BOS within 14 days (with s. 54 Act 388 holiday rollover), maintain BO records for at least 7 years, and comply with s. 60C notices.||Syarikat dan Penjamin menjamin pendedahan Pemunya Benefisial individu sebenar (>= 20% saham/undi atau kawalan berkesan; tiada perisai penama) di bawah Akta 777 ss. 60A-60D, mengemas kini Daftar Pemunya Benefisial dan menyerah simpan SSM e-BOS dalam 14 hari, serta menyimpan rekod 7 tahun.
-SH-CYBER2026-MYDIGITAL-CL61||CYBERCRIMES_BILL_2026||CYBERCRIMES_BILL_2026||Cybercrimes Bill 2026 Cl. 10-12, 18-19 & Cl. 61 (Transitional; Act 563 repeal)||MyDigital ID Non-Delegation & Clause 61 Transitional Cyber-Evidence Preservation||Advisory: 0 MyDigital ID sharing | Cl. 61 readiness||No Party shall delegate, share, or pool MyDigital ID credentials, biometrics, or signing certificates contrary to Cybercrimes Bill 2026 Clauses 18-19. Parties maintain unauthorized-access prevention and digital evidence preservation readiness across the Clause 61 Act 563 transition.||Tiada Pihak boleh mewakilkan atau berkongsi kelayakan, biometrik atau sijil tandatangan MyDigital ID yang bercanggah dengan Fasal 18-19 Rang Undang-Undang Jenayah Siber 2026 serta mengekalkan kesiapsiagaan pemeliharaan bukti digital merentas peralihan Fasal 61 pemansuhan Akta 563.
-"""
-_SAFE_HARBOR_CLAUSE_LIBRARY: list[dict[str, Any]] = [
-    _sh(
-        cid,
-        rid,
-        cit,
-        title,
-        en,
-        bm,
-        rids=None if rids == "-" else tuple(rids.split(",")),
-        floor=None if fl == "-" else fl,
-    )
-    for row in _SAFE_HARBOR_DSL.strip().splitlines()
-    for cid, rid, rids, cit, title, fl, en, bm in (row.split("||", 7),)
-]
-
-
 @router.get("/word-addin/safe-harbor-clauses")
 @router.get("/api/v1/word-addin/safe-harbor-clauses")
 async def get_word_addin_safe_harbor_clauses(
     regime: str | None = Query(default=None), q: str | None = Query(default=None)
 ) -> dict[str, Any]:
-    items = list(_SAFE_HARBOR_CLAUSE_LIBRARY)
-    if regime and regime.strip().upper() not in {"", "ALL"}:
-        rk = normalize_regime_key(regime)
-        items = [
-            c for c in items if c["regime_id"] == rk or rk in c.get("regime_ids", ())
-        ]
-    if q and q.strip():
-        nd = q.strip().lower()
-        items = [
-            c
-            for c in items
-            if any(
-                nd in c[f].lower()
-                for f in ("title", "citation", "clause_en", "clause_bm")
-            )
-        ]
+    named = (regime or "").strip()
+    items = find_clauses(
+        normalize_regime_key(named) if named.upper() not in {"", "ALL"} else None, q
+    )
     return {"count": len(items), "clauses": items}
 
 

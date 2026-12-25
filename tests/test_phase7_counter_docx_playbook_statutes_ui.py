@@ -491,7 +491,7 @@ async def test_precedent_playbook_backends_422_guard_admin_waiver_and_cache_bust
         assert r_mod.status_code == 200
         mod_review_id = r_mod.json()["review_id"]
 
-        # Record a REJECT_FALSE_POSITIVE review on a 14-day notice under BNM RMiT 1h
+        # Record a REJECT_FALSE_POSITIVE review on a 14-day notice under BNM's 2-hour rule
         r_rej = await client.post(
             "/api/v1/hitl/reviews",
             headers={"X-API-Key": auditor_a_key},
@@ -501,7 +501,7 @@ async def test_precedent_playbook_backends_422_guard_admin_waiver_and_cache_bust
                 "decision": "REJECT_FALSE_POSITIVE",
                 "original_clause_text": "SEC-1 Cyber incident notification within 14 days.",
                 "rationale": "Claimed false positive.",
-                "statutory_node_ids": ["BNM-RMIT-INCIDENT-V1"],
+                "statutory_node_ids": ["BNM-BCM-10-5-V1"],
                 "regimes": ["BNM_RMIT"],
                 "as_of_date": "2026-03-15",
             },
@@ -522,7 +522,7 @@ async def test_precedent_playbook_backends_422_guard_admin_waiver_and_cache_bust
         assert r_block_1.status_code == 422
         assert r_block_1.json()["detail"]["error_code"] == "STATUTORY_FLOOR_VIOLATION"
 
-        # Promoting weak REJECT_FALSE_POSITIVE as auditor under BNM RMiT 1h -> 422
+        # Promoting weak REJECT_FALSE_POSITIVE as auditor under BNM's 2-hour rule -> 422
         r_block_2 = await client.post(
             "/api/v1/hitl/playbook/promote",
             headers={"X-API-Key": auditor_a_key},
@@ -530,7 +530,7 @@ async def test_precedent_playbook_backends_422_guard_admin_waiver_and_cache_bust
         )
         assert r_block_2.status_code == 422
         assert r_block_2.json()["detail"]["error_code"] == "STATUTORY_FLOOR_VIOLATION"
-        assert r_block_2.json()["detail"]["statutory_floor_value"] == 1.0
+        assert r_block_2.json()["detail"]["statutory_floor_value"] == 2.0
 
         # Cross-tenant review promotion blocked with 404
         r_cross_rev = await client.post(

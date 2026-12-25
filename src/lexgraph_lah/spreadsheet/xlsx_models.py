@@ -32,6 +32,7 @@ class XlsxAuditReport(BaseModel):
 
     document_id: str
     as_of_date: date
+    regimes_evaluated: list[str]
     audit_session_id: str
     firewall_passed: bool
     security_findings: list[DocumentSecurityFinding] = Field(default_factory=list)

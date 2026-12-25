@@ -74,7 +74,6 @@ def extract_snapshot_breaches(
     envelope: _d.CompositeDeonticEnvelope,
     as_of_date: date,
     store: TemporalGraphStore,
-    regimes: list[str],
 ) -> tuple[dict[str, ClauseBreach], list[_d.ClauseAudit]]:
     """Extracts mandatory active breaches & non-blocking advisories for one clause."""
     breaches: dict[str, ClauseBreach] = {}
@@ -130,26 +129,19 @@ def extract_snapshot_breaches(
             ab.dominating_node_id,
             store,
             f"Restricts regulator audit ({ab.dominating_citation}).",
-            "Regulators retain unrestricted audit access under BNM RMiT.",
-            "Pengawal selia mengekalkan akses audit tanpa sekatan di bawah BNM RMiT.",
+            f"The regulator keeps its right of access and audit ({ab.dominating_citation}).",
+            f"Pengawal selia mengekalkan hak akses dan auditnya ({ab.dominating_citation}).",
             "PROHIBITION",
         )
-    if lb and (
-        m.get("processor_direct_liability") is not None
-        or (
-            "ACT_709" in regimes
-            and snap.liability_cap_myr is not None
-            and snap.liability_cap_myr < 1_000_000.0
-        )
-    ):
+    if lb and m.get("processor_direct_liability") is not None:
         breaches["PDPA:PROCESSOR_LIABILITY_WAIVER"] = _br(
             "PDPA:PROCESSOR_LIABILITY_WAIVER",
             _d.RiskSeverity.CRITICAL,
             lb.dominating_node_id,
             store,
-            f"Waives or caps Processor liability ({lb.dominating_citation}).",
-            "Data Processor bears direct statutory liability under PDPA s. 9.",
-            "Pemproses Data menanggung liabiliti berkanun langsung di bawah Akta 709 s. 9.",
+            f"Waives the processor's liability ({lb.dominating_citation}).",
+            "The data processor bears its own statutory liability under Act 709 s. 5(1A).",
+            "Pemproses data menanggung liabiliti berkanunnya sendiri di bawah Akta 709 s. 5(1A).",
             "PROHIBITION",
         )
 

@@ -13,6 +13,7 @@ from lexgraph_lah.compliance.clause_checks import (
     clause_issues,
     notice_target,
 )
+from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.ingestion.clause_facts import find_period, read_clause
@@ -34,13 +35,6 @@ _CODES = {
     "dpo_refused": "LEX-PDPA-DPO",
     "regulator_audit_access": "LEX-REGULATOR-AUDIT",
 }
-# Rules for one sector count only in a contract that mentions the sector.
-_SECTORS = {
-    "BNM_RMIT": r"\b(?:bnm|bank\s+negara|rmit|licensed\s+bank|financial\s+institution|bank\s+berlesen|institusi\s+kewangan)\b",
-    "ACT_758": r"\b(?:bnm|bank\s+negara|licensed\s+bank|financial\s+institution|act\s+758|bank\s+berlesen|institusi\s+kewangan|akta\s+758)\b",
-    "ACT_854": r"\b(?:nacsa|ncii|act\s+854|cyber\s+security\s+act|akta\s+854|akta\s+keselamatan\s+siber)\b",
-}
-_SECTOR_RES = {code: re.compile(p, re.IGNORECASE) for code, p in _SECTORS.items()}
 _HEADER_RE = re.compile(
     r"(?:(?:Clause|Section|Klausa|Seksyen)\s+\d+(?:\.\d+)*[^:\n]{0,60}:|\d+(?:\.\d+)*[.)]?)\s+",
     re.IGNORECASE,
@@ -60,7 +54,7 @@ class Finding(NamedTuple):
 
 def relevant_regimes(text: str) -> list[str]:
     """The PDPA, which binds everybody, and the rules of the sectors the text names."""
-    return ["ACT_709", *(c for c, rx in _SECTOR_RES.items() if rx.search(text))]
+    return applicable_regimes(text, ("ACT_709", "BNM_RMIT", "ACT_758", "ACT_854"))
 
 
 def _envelope(

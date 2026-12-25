@@ -242,7 +242,7 @@ def get_v20_expansion_scenarios() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             case_id="BENCH-131-RUNTIME-EXACT-HOUR-CLOCKS",
-            title="Exact Wall-Clock 1h BNM RMiT, 6h NACSA & 72h PDPA Clocks Never Rolled",
+            title="Exact Wall-Clock 2h BNM, 6h NACSA & 72h PDPA Clocks Never Rolled",
             reference_date=d_sep,
             regimes=["BNM_RMIT", "ACT_854", "ACT_709"],
             check_kind="v2_obligation_runtime",

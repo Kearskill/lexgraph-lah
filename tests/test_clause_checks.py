@@ -112,7 +112,7 @@ def _compliance_check(text: str) -> list[str]:
 def _audit_command(text: str, tmp_path: Path) -> list[str]:
     contract = tmp_path / "clause.txt"
     contract.write_text(text, encoding="utf-8")
-    findings, _ = _scan_single_file(
+    findings, *_ = _scan_single_file(
         contract,
         artifact_uri="clause.txt",
         as_of_date=AS_OF,

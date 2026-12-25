@@ -18,7 +18,6 @@ from lexgraph_lah.exposure import (
     QuantitativeExposureReport,
     solve_quantitative_exposure,
 )
-from lexgraph_lah.graph.deontic_solver import ALL_SUPPORTED_REGIMES, normalize_regimes
 from lexgraph_lah.runtime import (
     MYT_TZ,
     ConcurrencyConflictError,
@@ -46,12 +45,13 @@ v2_router.include_router(v2_xlsx_router)
 class CompileObligationsRequest(BaseModel):
     document_id: str = "OBL-CONTRACT-001"
     raw_text: str = ""
-    regimes: list[str] = Field(default_factory=lambda: list(ALL_SUPPORTED_REGIMES))
+    # Empty means the laws that fit the text; the rules of a sector count if it is mentioned.
+    regimes: list[str] = Field(default_factory=list)
     territory: str = "W.P. Kuala Lumpur"
     weekend_override: Literal["auto", "fri_sat", "sat_sun"] = "auto"
     as_of_date: date = Field(default_factory=lambda: date(2026, 9, 15))
     ledger_id: str | None = None
-    include_all_12: bool = True
+    include_all_12: bool = False
 
 
 class ObligationEventApplyRequest(BaseModel):
@@ -95,12 +95,13 @@ async def api_v1_exposure_calculate(
 async def api_v1_compile_obligations(
     payload: CompileObligationsRequest, request: Request
 ) -> ObligationLedgerRecord:
-    """Compiles 12 statutory obligations into a tenant-isolated Mealy state ledger."""
+    """Lists the duties of the laws that apply, ready to be started by events."""
     tenant_id = get_request_tenant_id(request)
     with measure_latency_ms() as elapsed:
         rec = compile_obligations(
             document_id=payload.document_id,
-            regimes=normalize_regimes(payload.regimes),
+            regimes=payload.regimes,
+            raw_text=payload.raw_text,
             territory=payload.territory,
             weekend_override=payload.weekend_override,
             as_of_date=payload.as_of_date,

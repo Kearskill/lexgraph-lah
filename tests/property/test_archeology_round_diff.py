@@ -37,7 +37,8 @@ def test_concession_margins_and_signoff_gate_boundaries() -> None:
         assert hr_out is not None and hr_out["status"] == exp_status
     assert compute_clause_concession_headroom(metrics={}, envelope=env) is None
 
-    # Full compute_concession_margins across max_cap, min_floor, liability_cap_myr, pct==25.0, hr==0
+    # Full compute_concession_margins across max_cap, min_floor, pct==25.0, hr==0. No law sets a
+    # smallest liability cap, so caps have no margin.
     base_view = RoundPacketView(
         packet_id="PKT-BASE",
         analyzed_docs=[],
@@ -103,13 +104,9 @@ def test_concession_margins_and_signoff_gate_boundaries() -> None:
     assert by_key[("MSA", "ebos_lodgement_max_days")].status == "AT_FLOOR"
     assert by_key[("MSA", "bo_retention_min_years")].status == "WITHIN_PREFERRED"
     assert by_key[("MSA", "bo_retention_min_years")].preferred_value == 7.0
-    assert by_key[("MSA", "liability_cap_myr")].status == "AT_FLOOR"
-    assert by_key[("MSA", "liability_cap_myr")].preferred_value == 1_000_000.0
-    assert by_key[("MSA", "liability_cap_myr")].baseline_value == 800_000.0
     assert by_key[("DPA", "incident_notice_max_hours")].status == "WITHIN_FALLBACK"
     assert by_key[("DPA", "bo_retention_min_years")].status == "BREACHED_FLOOR"
-    assert by_key[("DPA", "liability_cap_myr")].status == "BREACHED_FLOOR"
-    assert ("SOW", "liability_cap_myr") not in by_key
+    assert not any(metric == "liability_cap_myr" for _, metric in by_key)
 
     # SignOffMatrixResolver full branch coverage
     deltas = [
@@ -186,9 +183,9 @@ def test_concession_margins_and_signoff_gate_boundaries() -> None:
             clause_id="C2",
             unit="hours",
             direction="max_cap",
-            current_value=0.75,
-            statutory_floor=1.0,
-            concession_headroom=0.25,
+            current_value=1.5,
+            statutory_floor=2.0,
+            concession_headroom=0.5,
             headroom_pct=25.0,
             status="WITHIN_PREFERRED",
         ),
@@ -294,7 +291,7 @@ def test_concession_margins_and_signoff_gate_boundaries() -> None:
         ),
         (
             margins_so[1],
-            margins_so[1].model_copy(update={"concession_headroom": 0.26}),
+            margins_so[1].model_copy(update={"headroom_pct": 50.0}),
             "BNM_RMIT_RISK",
         ),
         (

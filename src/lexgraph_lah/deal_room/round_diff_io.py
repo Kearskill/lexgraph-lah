@@ -94,7 +94,7 @@ def load_round_input(
     packet_label: str,
     as_of_date: date,
     territory: TerritorialScope,
-    regimes: list[str],
+    regimes: list[str] | None,
     tenant_id: str,
     session_id: str,
     store: TemporalGraphStore,
@@ -167,7 +167,12 @@ def load_round_input(
             pii_summary=rep.pii_scrub_summary,
         )
 
-    shim = cast(DealRoomVerifyRequest, SimpleNamespace(packet_id=pid, documents=docs))
+    shim = cast(
+        DealRoomVerifyRequest,
+        SimpleNamespace(
+            packet_id=pid, documents=docs, as_of_date=as_of_date, regimes=regimes
+        ),
+    )
     analyzed_one, sec_findings, pii_sum = ingest_deal_room_packet(
         shim, tenant_id=tenant_id, session_id=session_id, pii_store=pii_store
     )

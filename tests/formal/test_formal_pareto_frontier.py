@@ -63,8 +63,8 @@ def test_pareto_packages_satisfy_active_statutory_bounds_and_z3_proof() -> None:
         territorial_scope=req.territorial_scope,
         total_contract_value_myr=req.total_contract_value_myr,
     )
-    # BNM RMiT 1h = 60m; 25% slack => max vendor notice = 45 min
-    assert floors.max_notice_minutes == 45
+    # BNM's 2h = 120m; 25% slack => max vendor notice = 90 min
+    assert floors.max_notice_minutes == 90
 
     by_prof = {p.profile: p for p in rep.packages}
     for pkg in rep.packages:

@@ -89,12 +89,12 @@ def _make_simple_pdf_bytes(text: str) -> bytes:
 def test_deontic_envelope_bitemporal_transitions_act709_act854_bnm_rmit():
     """
     Verifies zero-token Strictest Composite Statutory Envelope resolution across:
-      - Pre-2024-08-26 (2024-06-15): Act 854 NOT active yet, Act 709 V1 has no 72h mandate;
-        with BNM RMiT active (since 2020-06-19) resolving 1h.
+      - Pre-2024-08-26 (2024-06-15): Act 854 NOT active yet, Act 709 V1 has no 72h mandate.
       - Late-2024 (2024-10-15): Act 854 & P.U. (A) 220/2024 (eff. 2024-08-26) active -> 6h / 14d;
         Act 709 72h mandate NOT yet active.
       - Post-2025 (2026-03-15): Act 709 V2 (72h) + Act 854 (6h) -> 6h strictest winner;
-        + BNM RMiT -> 1h strictest winner with explicit InterRegimeConflictDelta provenance.
+        + BNM's Business Continuity Management policy (2h) -> strictest winner, with the
+        source of every limit it displaces.
     """
     resolver = DeonticEnvelopeResolver()
 
@@ -139,15 +139,15 @@ def test_deontic_envelope_bitemporal_transitions_act709_act854_bnm_rmit():
         for c in env_dual_2026.inter_regime_conflicts
     )
 
-    # 4. Tri-regime (Act 709 + Act 854 + BNM RMiT): BNM RMiT 1h dominates 6h and 72h
+    # 4. Tri-regime (Act 709 + Act 854 + BNM): BNM's 2h dominates 6h and 72h
     env_tri_2026 = resolver.resolve(
         regimes=["ACT_709", "ACT_854", "BNM_RMIT"],
         as_of_date=date(2026, 3, 15),
     )
     b_tri = env_tri_2026.resolved_bounds["incident_notice_max_hours"]
-    assert b_tri.strictest_value == 1.0
+    assert b_tri.strictest_value == 2.0
     assert b_tri.dominating_regime == "BNM_RMIT"
-    assert b_tri.dominating_node_id == "BNM-RMIT-SEC-10-32-V1"
+    assert b_tri.dominating_node_id == "BNM-BCM-10-5-V1"
     assert (
         env_tri_2026.resolved_bounds["regulator_audit_access"].strictest_value is True
     )
@@ -424,7 +424,7 @@ async def test_sse_stream_multipart_upload_docx_export_dual_layer_and_mcp():
             up_json["deontic_envelope"]["resolved_bounds"]["incident_notice_max_hours"][
                 "strictest_value"
             ]
-            == 1.0
+            == 2.0
         )
         assert len(up_json["contract_ast"]["shadow_override_traps"]) >= 1
         assert up_json["attestation_manifest"]["manifest_sha256"]
@@ -468,7 +468,7 @@ async def test_sse_stream_multipart_upload_docx_export_dual_layer_and_mcp():
             dual_data["deontic_envelope"]["resolved_bounds"][
                 "incident_notice_max_hours"
             ]["strictest_value"]
-            == 1.0
+            == 2.0
         )
 
         # 5. New MCP tools via /api/v1/mcp/call
@@ -487,7 +487,7 @@ async def test_sse_stream_multipart_upload_docx_export_dual_layer_and_mcp():
             mcp_env.json()["result"]["resolved_bounds"]["incident_notice_max_hours"][
                 "strictest_value"
             ]
-            == 1.0
+            == 2.0
         )
 
         mcp_ast = await client.post(

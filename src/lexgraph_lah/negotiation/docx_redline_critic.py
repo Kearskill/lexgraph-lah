@@ -14,6 +14,7 @@ from xml.etree import ElementTree as ET
 
 from lexgraph_lah.compliance.clause_checks import clause_issues
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
+from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.core.rules import (
     compute_envelope_state_hash,
@@ -94,6 +95,7 @@ _ACCEPT_KWS = (
     "act 854",
     "24 hours",
     "6 hours",
+    "2 hours",
     "1 hour",
     "72 hours",
 )
@@ -595,7 +597,6 @@ def analyze_counterparty_docx_redlines(
         pii_store or default_pii_session_store,
     )
     eff_d = as_of_date or date.today()
-    eff_r = normalize_regimes(regimes) if regimes else ["ACT_709", "ACT_854"]
     scope = (
         territorial_scope
         if isinstance(territorial_scope, _d.TerritorialScope)
@@ -724,6 +725,13 @@ def analyze_counterparty_docx_redlines(
             document_id=f"{document_id}-PROPOSED",
             raw_text=p_full or "[EMPTY_PROPOSED]",
             token_style="vault",
+        )
+        eff_r = (
+            normalize_regimes(regimes)
+            if regimes
+            else applicable_regimes(
+                f"{b_full}\n{p_full}", ("ACT_709", "ACT_854", "BNM_RMIT")
+            )
         )
         env = DeonticEnvelopeResolver(gs).resolve(
             regimes=eff_r, as_of_date=eff_d, territorial_scope=scope

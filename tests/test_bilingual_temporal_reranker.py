@@ -38,9 +38,9 @@ def test_structural_hierarchy_and_strict_source_span_provenance():
     assert span.act_number == "Act 709"
     assert span.section_id == "SEC-5(1A)"
     assert span.language == "en"
-    assert span.pdf_page == 6
-    assert span.char_offset_start == 375
-    assert span.char_offset_end == 562
+    assert span.pdf_page == 18 and span.verbatim
+    assert "shall comply with the Security Principle" in span.text
+    assert span.char_offset_end - span.char_offset_start == len(span.text)
     assert len(span.sha256_hash) == 64
 
     edge_types = {e.edge_type for e in store.edges}

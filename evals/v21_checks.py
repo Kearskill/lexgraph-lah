@@ -57,12 +57,12 @@ def eval_automaton(sub: str) -> tuple[bool, str]:
             return False, "AUTO|MONO_FAIL"
         except NonMonotonicClockError:
             return True, "AUTO|MONO_OK"
-    ts = datetime(2026, 9, 1, 11, 10, tzinfo=MYT_TZ)
+    ts = datetime(2026, 9, 1, 12, 10, tzinfo=MYT_TZ)
     ev = ObligationEvent(
         event_id="EL",
         event_type="EVIDENCE_ATTESTED",
         occurred_at=ts,
-        target_obligation_ids=["INCIDENT_BNM_1H"],
+        target_obligation_ids=["INCIDENT_BNM_2H"],
     )
     r1, _ = apply_obligation_event(inc, ev)
     if sub == "det_updated":
@@ -79,9 +79,9 @@ def eval_automaton(sub: str) -> tuple[bool, str]:
                 target_regimes=["BNM_RMIT"],
             ),
         )
-        st = next(o for o in g.obligations if o.kind == "INCIDENT_BNM_1H").state
+        st = next(o for o in g.obligations if o.kind == "INCIDENT_BNM_2H").state
         return st == "BREACHED_LATE_ATTESTED", "AUTO|GAZ"
-    st = next(o for o in r1.obligations if o.kind == "INCIDENT_BNM_1H").state
+    st = next(o for o in r1.obligations if o.kind == "INCIDENT_BNM_2H").state
     return st == "BREACHED_LATE_ATTESTED", "AUTO|LATE"
 
 

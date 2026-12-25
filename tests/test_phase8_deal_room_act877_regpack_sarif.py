@@ -214,7 +214,7 @@ async def test_deal_room_rest_json_multipart_and_mcp_tool_16(
         )
         dpa_txt = (
             b"Malaysian DPA: Act 709 sensitive biometric data, Act 864 s. 17(1) accountability, "
-            b"1h BNM RMiT notice, and Act 709 s. 129 CBPDT Guideline No. 03/2025."
+            b"and Provider shall notify Client of a cyber incident within 1 hour, as BNM requires."
         )
         r_multi = await client.post(
             "/api/v1/deal-room/verify",
@@ -485,9 +485,13 @@ async def test_regulatory_pack_json_docx_lexpack_and_tenant_pii_isolation(
         )
         with zipfile.ZipFile(io.BytesIO(r_docx.content)) as zf:
             doc_xml = zf.read("word/document.xml").decode("utf-8")
-            assert "PDPD Guideline No. 02/2025" in doc_xml
-            assert "6-Hour NACSA NCII" in doc_xml
-            assert "MyInvois" in doc_xml
+            for wording in (
+                "Commissioner's Circular No. 2/2025",
+                "P.U. (A) 220/2024 reg. 2",
+                "BNM/RH/PD 028-126",
+                "MyInvois",
+            ):
+                assert wording in doc_xml.replace("&apos;", "'")
             assert "890909-14-1234" not in doc_xml
 
         # 4. format=lexpack returns Ed25519-signed bundle verified offline

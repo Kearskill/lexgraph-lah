@@ -49,7 +49,7 @@ def test_commercial_corpus_scale_bilingual_crosswalks_and_sourcespans() -> None:
     assert ("ACT-877-ACT", "PUA-299-2026-REG-2", "CITES") in edge_pairs
     assert ("PUB-247-2020-COMMENCEMENT", "ACT-694-SEC-17A-1-V1", "CITES") in edge_pairs
     assert ("ACT-712-SEC-4-2-V1", "ACT-882-ACT", "CITES") in edge_pairs
-    assert ("ACT-758-SCH-14-V1", "BNM-RMIT-SEC-10-32-V1", "CITES") in edge_pairs
+    assert ("ACT-758-SEC-133-1-V1", "ACT-758-SEC-134-V1", "CITES") in edge_pairs
     assert ("PUB-32-2011-COMMENCEMENT", "ACT-599-SEC-24D-V1", "CITES") in edge_pairs
 
 
@@ -195,8 +195,8 @@ def test_deterministic_scanners_violations_and_compliant_safeharbors() -> None:
         "every sub-contractor, and permits immediate termination upon corruption breach.\n"
         "Clause 2 Independent Resale Pricing: Price schedules are non-binding recommended retail prices "
         "only and reseller is free to set its own prices independently.\n"
-        "Clause 3 Banking Secrecy (Act 758 Schedule 14): Vendor may disclose customer account records "
-        "solely under Act 758 Schedule 14 with written approval of Bank Negara Malaysia and a binding "
+        "Clause 3 Banking Secrecy (Act 758 Schedule 11): Vendor may disclose customer account records "
+        "solely under Act 758 Schedule 11 with written approval of Bank Negara Malaysia and a binding "
         "written statutory secrecy undertaking.\n"
         "Clause 4 Consumer Terms (Act 599 Part IIIA): Provider may amend fees upon 30 days notice and "
         "Customer has a right to terminate without penalty; liability for negligence is not excluded.\n"
@@ -261,7 +261,7 @@ def test_inmemory_and_neo4j_cypher_parity_on_expanded_corpus() -> None:
         for rid in (
             "ACT-694-SEC-17A-1-V1",
             "ACT-712-SEC-4-2-V1",
-            "ACT-758-SCH-14-V1",
+            "ACT-758-SCH-11-V1",
             "ACT-599-SEC-24D-V1",
             "ACT-877-SEC-3-INDIVIDUAL-V1",
         )

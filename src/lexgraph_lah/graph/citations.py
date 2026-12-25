@@ -72,11 +72,15 @@ def cited_sections(text: str, of_amending_act: bool = False) -> frozenset[str]:
     )
 
 
-def topic_of(question: str) -> str:
-    """What is left of a question without the Acts and sections it cites."""
+def topic_of(question: str, other_acts: frozenset[str] = frozenset()) -> str:
+    """What is left of a question without the Acts and sections it cites.
+
+    The subjects of other_acts, such as "stamp duty", are left out as well.
+    """
     t = _SECTIONS_RE.sub(" ", _normalise(question))
     t = _ACT_NUMBER_RE.sub(" ", t)
-    for names in ACT_NAMES.values():
+    subjects = [ACT_TOPICS.get(act, ()) for act in other_acts]
+    for names in [*ACT_NAMES.values(), *subjects]:
         for name in names:
             t = phrase_re(name).sub(" ", t)
     t = _YEAR_RE.sub(" ", t)
@@ -121,6 +125,10 @@ class QuestionCitation(NamedTuple):
         if amending := cited_sections(question, of_amending_act=True):
             return cls(acts, topic_acts, amending, True)
         return cls(acts, topic_acts, cited_sections(question), False)
+
+    def act_of(self, node: _d.StatutoryNode) -> str:
+        """Which of the Acts the question concerns a provision belongs to, "" if none."""
+        return min(_acts_of(node) & (self.acts | self.topic_acts), default="")
 
     def is_exactly(self, node: _d.StatutoryNode) -> bool:
         """Whether the provision is the very section of the Act that is cited."""

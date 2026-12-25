@@ -363,6 +363,9 @@ def get_oblique_stress_dataset() -> list[CalibrationSample]:
                 "PDPA-2010-SEC-9-V2",
                 "PDPA-2010-SEC-9-V2-BM",
                 "PDPA-2010-SEC-9-V2-SUB-1A",
+                # Section 5(2): the processor's own offence and its penalty.
+                "PDPA-2010-SEC-9-P2-PROC",
+                "PDPA-2010-SEC-9-P2-PROC-BM",
             },
             forbidden_node_ids={"PDPA-2010-SEC-9-V1"},
         ),
@@ -376,7 +379,7 @@ def get_oblique_stress_dataset() -> list[CalibrationSample]:
             expected_node_ids={
                 "BNM-OUTSOURCING-2019-V1",
                 "BNM-OUTSOURCING-2019-V1-BM",
-                "BNM-RMIT-SEC-10-32-V1",
+                "BNM-RMIT-KEYS-V1",
             },
         ),
         # --- Oblique BM & Manglish Code-Switched ---
@@ -484,7 +487,6 @@ def get_oblique_stress_dataset() -> list[CalibrationSample]:
             expected_node_ids={
                 "PDPA-2010-SEC-129-V2",
                 "PDPA-2010-SEC-129-V2-BM",
-                "PDPA-2010-SEC-BIO-V1",
             },
         ),
         CalibrationSample(

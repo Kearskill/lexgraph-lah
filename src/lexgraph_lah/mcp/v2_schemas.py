@@ -66,7 +66,11 @@ V2_MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "weekend_override": {"type": "string", "default": "auto"},
                 "as_of_date": {"type": "string", "format": "date"},
                 "regimes": {"type": "array", "items": {"type": "string"}},
-                "include_all_12": {"type": "boolean", "default": True},
+                "raw_text": {
+                    "type": "string",
+                    "description": "Contract text; used to pick the laws when none are named.",
+                },
+                "include_all_12": {"type": "boolean", "default": False},
                 "tenant_id": {"type": "string", "default": "default-tenant"},
             },
             "required": ["document_id"],

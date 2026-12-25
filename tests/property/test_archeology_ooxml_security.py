@@ -317,7 +317,7 @@ def test_hist06_bilingual_remediation_clamp_and_prefix(
     wording, provisions, in_malay = _resolve_remediation(delta, default_store)
     # The contract gets the wording alone; the Act's text belongs in the comment.
     assert wording == f"{cid}: Notify within 1 hour."
-    assert provisions and in_malay and in_malay.startswith("Act 709 SEC-9:")
+    assert provisions and in_malay and in_malay.startswith("Akta 709 s. 9:")
 
 
 # --- HIST-07 / HIST-08 / HIST-09: ECMA-376 nested revisions, row context, clause hints ---

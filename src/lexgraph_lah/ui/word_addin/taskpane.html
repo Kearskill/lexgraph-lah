@@ -107,28 +107,28 @@
 
       <div class="tp-mode-tabs" role="tablist" aria-label="Taskpane Mode Tabs">
         <button id="tpTabFindingsBtn" type="button" class="tp-mode-tab is-active" role="tab" aria-selected="true" onclick="tpSwitchTab('findings')">Audit Findings</button>
-        <button id="tpTabSafeHarborBtn" type="button" class="tp-mode-tab" role="tab" aria-selected="false" onclick="tpSwitchTab('safeharbor')">Safe-Harbor Studio</button>
+        <button id="tpTabSafeHarborBtn" type="button" class="tp-mode-tab" role="tab" aria-selected="false" onclick="tpSwitchTab('safeharbor')">Clause Library</button>
       </div>
     </section>
 
     <main id="tpFindingsList" class="tp-findings" aria-live="polite">
       <div class="tp-empty-state">
         <div class="tp-empty-title">Select a clause and run audit</div>
-        <div class="tp-empty-sub">Audits execute point-in-time Malaysian statutes, Act 388 s. 63 BM/EN crosswalks, and AES-256-GCM PII scrubbing.</div>
+        <div class="tp-empty-sub">The clause is checked against the law in force on the date above. Personal data is masked first.</div>
       </div>
     </main>
 
-    <section id="tpSafeHarborPanel" class="tp-findings hidden" aria-label="Malaysian Statutory Safe-Harbor Studio">
+    <section id="tpSafeHarborPanel" class="tp-findings hidden" aria-label="Clause library">
       <div class="tp-sh-filter-row">
         <label class="tp-label" for="tpSafeHarborRegimeFilter">Regime</label>
         <select id="tpSafeHarborRegimeFilter" class="tp-select" onchange="tpRenderSafeHarborClauses()">
-          <option value="ALL">All Malaysian Regimes</option>
-          <option value="ACT_709">PDPA Act 709 / s. 129</option>
+          <option value="ALL">All laws</option>
+          <option value="ACT_709">PDPA Act 709</option>
           <option value="ACT_854">CSA Act 854 / NACSA</option>
           <option value="BNM_RMIT">BNM RMiT / Outsourcing</option>
           <option value="ACT_877">Insolvency Act 877</option>
           <option value="ACT_777_BO">Companies Act 777 Div. 8A (BO)</option>
-          <option value="CYBERCRIMES_BILL_2026">Cybercrimes Bill 2026 (Pre)</option>
+          <option value="CYBERCRIMES_BILL_2026">Cybercrimes Act 889 (not yet in force)</option>
           <option value="ACT_694">MACC Act 694 s. 17A</option>
           <option value="ACT_712">Competition Act 712</option>
           <option value="ACT_758">FSA Act 758 s. 133</option>
@@ -138,7 +138,7 @@
         </select>
       </div>
       <div id="tpSafeHarborList" class="tp-sh-list">
-        <div class="tp-empty-state"><div class="tp-empty-sub">Loading safe-harbor clauses...</div></div>
+        <div class="tp-empty-state"><div class="tp-empty-sub">Loading clauses...</div></div>
       </div>
     </section>
 

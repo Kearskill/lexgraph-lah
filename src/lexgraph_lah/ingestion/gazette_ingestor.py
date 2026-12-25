@@ -20,6 +20,7 @@ from lexgraph_lah.graph.temporal_store import (
     get_default_temporal_store,
 )
 from lexgraph_lah.schemas import domain as _d
+from lexgraph_lah.schemas.citation import short_citation
 
 _GAZETTE_REF_RE = re.compile(
     r"^(?:P\.U\.\s*\([AB]\)\s*\d+/\d{4}|Act\s+A?\d+|Akta\s+A?\d+)(?:\s.*)?$",
@@ -232,7 +233,9 @@ def ingest_gazette_instrument(
                     or f"https://lom.agc.gov.my/ilims/{sp.node_id.lower()}",
                     act_number=payload.act_number,
                     section_id=sp.section_code,
-                    canonical_citation=f"{payload.gazette_ref} {sp.section_code}".strip(),
+                    canonical_citation=short_citation(
+                        payload.gazette_ref, sp.section_code
+                    ),
                     language=sp.language,
                     pdf_page=sp.pdf_page,
                     start_char=0,

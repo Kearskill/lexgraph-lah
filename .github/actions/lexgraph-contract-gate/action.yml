@@ -27,7 +27,7 @@ inputs:
     required: false
     default: "All Malaysia"
   regimes:
-    description: "Comma-separated statutory regime codes (empty uses all supported regimes)"
+    description: "Comma-separated codes of the laws to check (empty checks every supported law that fits the contract)"
     required: false
     default: ""
   fail-on:

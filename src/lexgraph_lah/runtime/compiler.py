@@ -8,7 +8,9 @@ import uuid
 from datetime import date
 from typing import Literal
 
-from lexgraph_lah.graph.deontic_solver import ALL_SUPPORTED_REGIMES, normalize_regimes
+from lexgraph_lah.compliance.sectors import laws_to_check
+from lexgraph_lah.core.rules import span_ids_for
+from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.runtime.catalog import OBLIGATION_CATALOG
 from lexgraph_lah.runtime.holidays_data import normalize_territory
 from lexgraph_lah.runtime.models import (
@@ -35,6 +37,7 @@ def compile_obligations(
     *,
     document_id: str,
     regimes: list[str] | None = None,
+    raw_text: str = "",
     territory: str = "W.P. Kuala Lumpur",
     weekend_override: Literal["auto", "fri_sat", "sat_sun"] = "auto",
     as_of_date: date | None = None,
@@ -43,7 +46,7 @@ def compile_obligations(
     include_all_12: bool = False,
 ) -> ObligationLedgerRecord:
     """Compiles a tenant-scoped ObligationLedgerRecord with deterministic DORMANT nodes."""
-    eff_reg = set(normalize_regimes(regimes or list(ALL_SUPPORTED_REGIMES)))
+    eff_reg = set(laws_to_check(raw_text, regimes))
     lid = ledger_id or f"OBL-{uuid.uuid4().hex[:10].upper()}"
     nodes: list[ExecutableObligation] = []
     for sp in OBLIGATION_CATALOG:
@@ -62,7 +65,7 @@ def compile_obligations(
                 duration_unit=sp["unit"],
                 state="DORMANT",
                 statutory_citation=str(sp["citation"]),
-                span_ids=list(sp["spans"]),
+                span_ids=span_ids_for(get_default_temporal_store(), sp["nodes"]),
             )
         )
     return ObligationLedgerRecord(

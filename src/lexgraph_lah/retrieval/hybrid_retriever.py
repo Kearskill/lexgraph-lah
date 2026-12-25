@@ -149,10 +149,10 @@ _CONCEPT_CLUSTERS = tuple(
 CONCEPT_CROSS_BORDER_TRANSFER|PDPA-2010-SEC-129,PDPD-CBPDT|follow-the-sun;follow the sun;telemetry replication;global telemetry;regional support hub;regional support hubs;overseas hub;overseas support;offshore mirror;mirroring customer;mirroring logs;cross-border;outside malaysia;luar malaysia;hab sokongan serantau;salinan data luar negara;pemindahan rentas sempadan;replikasi telemetri;singapore hub;foreign data center;foreign cloud|crossborder transfer outside malaysia section 129 cbpdt adequacy telemetry replication overseas hub
 CONCEPT_AI_GOVERNANCE_HITL|MOSTI-AIGE|automated customer risk scoring;automated risk scoring;without manual review;no manual review;without human;human-in-the-loop;human on the loop;human-on-the-loop;algorithmic decision;autonomous scoring;black-box scoring;auto-scoring;tanpa semakan manusia;penilaian risiko automatik;tadbir urus ai;prinsip ai bertanggungjawab;aige;keputusan automatik|aige mosti ai governance ethics human-in-the-loop automated customer risk scoring manual review audit trail
 CONCEPT_BNPL_DEFERRED_CREDIT|ACT-873|discretionary deferred fee splitting;deferred fee splitting;fee splitting;split-pay;split payment;pay in 4;pay later;bnpl;buy now pay later;deferred installment;installment plan;flat-rate interest;flat rate charge;rule-of-78;rule of 78;peraturan 78;bayaran tangguh;ansuran tertangguh;caj rata;beli sekarang bayar kemudian;kredit pengguna;skp;non-bank credit;automated customer risk scoring;debt collection|consumer credit act 873 bnpl deferred fee splitting rule-of-78 flat-rate interest skp licensing
-CONCEPT_DATA_BREACH_SLA|PDPA-2010-SEC-12B,PDPD-DBN,ACT-854-PUA220,CSA-2024-SEC-23,BNM-RMIT|breach notification;data breach;cyber security incident;security incident;unauthorized access;data exposure;exfiltration;kebocoran data;insiden siber;pencerobohan data;pemberitahuan insiden;72 hours;72 jam;6 hours;6 jam;1 hour;1 jam;14 days;14 hari;notis insiden;notify affected|breach notification incident reporting 72 hours 7 days 6 hours 1 hour pdpa section 12b act 854 bnm rmit
+CONCEPT_DATA_BREACH_SLA|PDPA-2010-SEC-12B,PDPD-DBN,PUA-220,CSA-2024-SEC-23,BNM-BCM|breach notification;data breach;cyber security incident;security incident;unauthorized access;data exposure;exfiltration;kebocoran data;insiden siber;pencerobohan data;pemberitahuan insiden;72 hours;72 jam;6 hours;6 jam;2 hours;2 jam;14 days;14 hari;notis insiden;notify affected|breach notification incident reporting 72 hours 7 days 6 hours 2 hours pdpa section 12b act 854 bnm business continuity management
 CONCEPT_PROCESSOR_SECURITY_DUTY|PDPA-2010-SEC-9|bear zero statutory liability;waives statutory liability;disclaims all security responsibility;processor exclusion;tiada liabiliti berkanun;pengecualian liabiliti pemproses;technical and organizational safeguards;encryption safeguards;pemproses data;kawalan keselamatan|data processor direct statutory security obligation section 9 pdpa act 709 liability safeguards
-CONCEPT_DPO_APPOINTMENT|PDPA-2010-SEC-12A,PDPD-DPO|data protection officer;dpo;pegawai perlindungan data;ppd;privacy lead;pelantikan pegawai perlindungan|data protection officer dpo section 12a pdpa act 709
-CONCEPT_BNM_OUTSOURCING_BYOK|BNM-OUTSOURCING,BNM-RMIT|cryptographic key ownership;encryption key custody;byok;vendor holds all keys;sub-contractor without prior approval;sub-processor appointment without consent;waives regulator inspection;right to audit;regulator audit access;penyumberan luar;kunci penyulitan;hak audit pengawal selia|bnm outsourcing rmit cryptographic key ownership byok sub-contractor prior approval regulator audit rights
+CONCEPT_DPO_APPOINTMENT|PDPA-2010-SEC-12A,JPDP-CIRC-01,PDPD-DPO|data protection officer;dpo;pegawai perlindungan data;ppd;privacy lead;pelantikan pegawai perlindungan|data protection officer dpo section 12a pdpa act 709
+CONCEPT_BNM_OUTSOURCING_BYOK|BNM-OUTSOURCING,BNM-RMIT|cryptographic key ownership;encryption key custody;byok;vendor holds all keys;sub-contractor without prior approval;sub-processor appointment without consent;waives regulator inspection;right to audit;regulator audit access;penyumberan luar;kunci penyulitan;hak audit pengawal selia|bnm outsourcing rmit cryptographic key ownership byok sub-contractor prior notice regulator audit rights
 CONCEPT_STAMP_DUTY_SDSAS|ACT-378|stamp duty;duti setem;unstamped agreement;tidak bersetem;admissibility in court;self-assessment stamp;sdsas;30 days stamping;rm3,000 monthly salary;rm300 employment threshold;taksir sendiri setem|stamp act 1949 act 378 sdsas self-assessment 30 days section 52 inadmissibility employment rm3000
 CONCEPT_MYINVOIS_EINVOICE|ACT-53-MYINVOIS-10K,ACT-53-SEC-82C|consolidated e-invoice;monthly consolidated;lump sum monthly;lump sum receipt;bundling single invoices;bundle single transactions;exceeding rm10,000;over rm10,000;lebih rm10,000;rm10,000;rm 10,000;rm10000;gabung invois;gabung semua invois;invois bulanan;e-invois disatukan;bil bulanan;self-billed import;myinvois;lhdn;72-hour cancellation|income tax act 53 section 82c myinvois lhdn consolidated e-invoice over rm10000 72 hours invois bulanan
 CONCEPT_PUBLIC_VENDOR_DATA_SHARING|ACT-864|public sector vendor;government agency dataset;ministry portal contractor;data sharing act;akta perkongsian data;vendor agensi awam|data sharing act 2025 act 864 section 17 public sector contractor vendor
@@ -1177,6 +1177,15 @@ class HybridStatutoryRetriever:
         # Every provision of a cited Act matches its name, so only the topic tells them apart.
         topic = topic_of(clean_query) if citation.acts else ""
         covered = idx.coverage(topic) if citation.acts else {}
+        if citation.topic_acts and covered:
+            # "PDPA and stamp duty on data processing agreements" asks the PDPA about data
+            # processing agreements, not about stamp duty.
+            own_topic = idx.coverage(topic_of(clean_query, citation.topic_acts))
+            covered |= {
+                n.node_id: own_topic[n.node_id]
+                for n in valid
+                if citation.act_of(n) not in citation.topic_acts
+            }
         if content_tokens(topic) and (cited_ids or len(citation.acts) > 1):
             # After the cited section, offer the Acts' other sections on the same topic.
             citation = citation._replace(sections=frozenset())
@@ -1280,7 +1289,7 @@ class HybridStatutoryRetriever:
                     source_span_ids=[sp.span_id for sp in n.source_spans],
                 )
             )
-        top = sorted(
+        ranked = sorted(
             cands,
             key=lambda c: (
                 c.node_id not in cited_ids,
@@ -1290,7 +1299,17 @@ class HybridStatutoryRetriever:
                 c.authority_tier,
                 c.node_id,
             ),
-        )[: max(1, top_k)]
+        )
+        if len(citation.acts | citation.topic_acts) > 1:
+            # A question about two Acts gets the best of each before the second best of one.
+            seen = Counter[str]()
+            place: dict[str, int] = {}
+            for c in ranked:
+                act = citation.act_of(nlook[c.node_id])
+                place[c.node_id] = seen[act]
+                seen[act] += 1
+            ranked.sort(key=lambda c: place[c.node_id])
+        top = ranked[: max(1, top_k)]
         msc = max((c.calibrated_score for c in top), default=0.0)
         ab = not top or msc < thr
         if citation.acts and not cands:

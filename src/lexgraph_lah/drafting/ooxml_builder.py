@@ -255,7 +255,6 @@ class OOXMLDocumentBuilder:
                 ["Signature (Base64)", signature_b64],
                 ["Packet / Corpus SHA-256", payload_sha256],
                 ["As-Of Date / Regimes", f"{as_of_date} | {', '.join(regimes)}"],
-                ["LLM Token Telemetry", "0 tokens ($0.00 USD / RM 0.0000)"],
             ],
             col_widths_dxa=[2800, 6560],
             mono_columns={1},

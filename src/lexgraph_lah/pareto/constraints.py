@@ -101,7 +101,7 @@ def derive_statutory_floors(
             citations.append(notice_bound.dominating_citation)
 
     max_vendor_min = max(1, (stat_minutes * 3) // 4)
-    tight_audit = any(r in {"BNM_RMIT", "ACT_694", "ACT_854"} for r in eff_regimes)
+    tight_audit = any(r in {"BNM_RMIT", "ACT_854"} for r in eff_regimes)
     max_audit_d = 14 if tight_audit else 30
     max_ret_d = 90 if "ACT_709" in eff_regimes else 180
 

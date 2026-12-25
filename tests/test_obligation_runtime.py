@@ -97,7 +97,7 @@ def test_16_territories_fri_sat_vs_sat_sun_and_exact_hour_clocks() -> None:
     assert sab_dl.effective_due_at.date() == date(2026, 6, 2)
     assert sab_dl.rollover_days == 3
 
-    # Exact wall-clock hour clocks (1h BNM, 6h NACSA, 72h PDPA) MUST NOT roll over on holidays!
+    # Exact wall-clock hour clocks (2h BNM, 6h NACSA, 72h PDPA) MUST NOT roll over on holidays!
     hol_trig = datetime(2026, 8, 30, 23, 30, tzinfo=MYT_TZ)
     hr_1 = compute_statutory_deadline(hol_trig, amount=1, unit="hours", territory="KL")
     hr_6 = compute_statutory_deadline(
@@ -165,14 +165,14 @@ def test_automaton_12_obligations_7_states_6_events_and_ics_export() -> None:
             occurred_at=datetime(2026, 8, 10, 12, 0, tzinfo=MYT_TZ),
         ),
     )
-    # 4. EVIDENCE_ATTESTED on BNM 1H before tick
+    # 4. EVIDENCE_ATTESTED on the BNM notice before tick
     rec, _ = apply_obligation_event(
         rec,
         ObligationEvent(
             event_id="EV-ATT",
             event_type="EVIDENCE_ATTESTED",
             occurred_at=datetime(2026, 8, 10, 10, 40, tzinfo=MYT_TZ),
-            target_obligation_ids=["INCIDENT_BNM_1H"],
+            target_obligation_ids=["INCIDENT_BNM_2H"],
         ),
     )
     # 5. CLOCK_TICK at +5h (NACSA 6H has 1h left = 16.6% <= 25% -> DUE_SOON; later tick at +8h -> BREACHED_OVERDUE)
@@ -208,7 +208,7 @@ def test_automaton_12_obligations_7_states_6_events_and_ics_export() -> None:
         ),
     )
     by_k = {o.kind: o for o in rec.obligations}
-    assert by_k["INCIDENT_BNM_1H"].state == "SATISFIED"
+    assert by_k["INCIDENT_BNM_2H"].state == "SATISFIED"
     assert by_k["HORIZON_CUTOVER_REVIEW"].state == "SUPERSEDED"
     assert verify_obligation_receipt_chain(rec) is True
 
@@ -321,7 +321,7 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
         ),
     )
     assert (
-        next(o for o in t_early.obligations if o.kind == "INCIDENT_BNM_1H").state
+        next(o for o in t_early.obligations if o.kind == "INCIDENT_BNM_2H").state
         == "ARMED"
     )
 
@@ -330,12 +330,12 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
         ObligationEvent(
             event_id="EV-Q",
             event_type="CLOCK_TICK",
-            occurred_at=datetime(2026, 8, 24, 10, 45, tzinfo=MYT_TZ),
+            occurred_at=datetime(2026, 8, 24, 11, 30, tzinfo=MYT_TZ),
         ),
     )
     assert (
         next(
-            o for o in t_exact_quarter.obligations if o.kind == "INCIDENT_BNM_1H"
+            o for o in t_exact_quarter.obligations if o.kind == "INCIDENT_BNM_2H"
         ).state
         == "DUE_SOON"
     )
@@ -345,11 +345,11 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
         ObligationEvent(
             event_id="EV-EXACT",
             event_type="CLOCK_TICK",
-            occurred_at=datetime(2026, 8, 24, 11, 0, tzinfo=MYT_TZ),
+            occurred_at=datetime(2026, 8, 24, 12, 0, tzinfo=MYT_TZ),
         ),
     )
     assert (
-        next(o for o in t_exact_due.obligations if o.kind == "INCIDENT_BNM_1H").state
+        next(o for o in t_exact_due.obligations if o.kind == "INCIDENT_BNM_2H").state
         == "DUE_SOON"
     )
 
@@ -359,13 +359,13 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
         ObligationEvent(
             event_id="EV-EVD",
             event_type="EVIDENCE_ATTESTED",
-            occurred_at=datetime(2026, 8, 24, 11, 0, tzinfo=MYT_TZ),
-            target_obligation_ids=["INCIDENT_BNM_1H"],
+            occurred_at=datetime(2026, 8, 24, 12, 0, tzinfo=MYT_TZ),
+            target_obligation_ids=["INCIDENT_BNM_2H"],
             evidence_sha256="custom-digest-99",
         ),
     )
     assert len(r_sat.deltas) == 1
-    bnm = next(o for o in sat.obligations if o.kind == "INCIDENT_BNM_1H")
+    bnm = next(o for o in sat.obligations if o.kind == "INCIDENT_BNM_2H")
     assert bnm.state == "SATISFIED" and bnm.evidence_sha256 == "custom-digest-99"
     assert bnm.late_by_seconds == 0
 
@@ -375,12 +375,12 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
         ObligationEvent(
             event_id="EV-EVD-LATE",
             event_type="EVIDENCE_ATTESTED",
-            occurred_at=datetime(2026, 8, 24, 11, 5, tzinfo=MYT_TZ),
-            target_obligation_ids=["INCIDENT_BNM_1H"],
+            occurred_at=datetime(2026, 8, 24, 12, 5, tzinfo=MYT_TZ),
+            target_obligation_ids=["INCIDENT_BNM_2H"],
             evidence_sha256="late-digest-100",
         ),
     )
-    bnm_late = next(o for o in late.obligations if o.kind == "INCIDENT_BNM_1H")
+    bnm_late = next(o for o in late.obligations if o.kind == "INCIDENT_BNM_2H")
     assert bnm_late.state == "BREACHED_LATE_ATTESTED"
     assert bnm_late.late_by_seconds == 300
     assert bnm_late.evidence_sha256 == "late-digest-100"
@@ -409,7 +409,7 @@ def test_mutation_killing_automaton_delta_and_boundary_transitions() -> None:
         ),
     )
     assert (
-        next(o for o in gaz.obligations if o.kind == "INCIDENT_BNM_1H").state
+        next(o for o in gaz.obligations if o.kind == "INCIDENT_BNM_2H").state
         == "SATISFIED"
     )
     assert (

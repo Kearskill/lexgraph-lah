@@ -23,7 +23,40 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function lawOf(data, nodeId) {
+    const pair = (data.bilingual_provisions || []).find(p =>
+      [p.en_node, p.bm_node].some(n => n && n.node_id === nodeId)
+    );
+    const node = (data.active_statutes || []).find(n => n.node_id === nodeId);
+    return { citation: (pair || node || {}).citation || nodeId, pair: pair || null };
+  }
+
+  function lawsOf(data, finding) {
+    return (finding.violated_statute_ids || []).map(id => lawOf(data, id));
+  }
+
+  function citationsOf(laws) {
+    return [...new Set(laws.map(law => law.citation))].join(', ');
+  }
+
+  function lawTextHtml(pair) {
+    if (!pair) return '';
+    const line = (label, node) =>
+      node
+        ? `<div class="tp-crosswalk-lang"><strong>${label}${node.node_id === pair.authoritative_node_id ? ' (authoritative)' : ''}:</strong> ${esc(node.text)}</div>`
+        : '';
+    return `
+            <details class="tp-crosswalk">
+              <summary>Law text: ${esc(pair.citation)}</summary>
+              <div class="tp-crosswalk-body">
+                ${line('EN', pair.en_node)}
+                ${line('BM', pair.bm_node)}
+              </div>
+            </details>`;
   }
 
   function showToast(msg) {
@@ -160,7 +193,6 @@
     if (finEl) finEl.textContent = `RM ${costMyr.toFixed(4)}`;
     if (sigEl) sigEl.textContent = shortHash;
 
-    const pairs = data.bilingual_provisions || [];
     const findings = data.findings || [];
 
     if (findings.length === 0) {
@@ -179,22 +211,8 @@
     container.innerHTML = findings
       .map((f, idx) => {
         const st = classifyFindingStatus(f);
-        const citeList = (f.violated_statute_ids || []).join(', ') || 'Act 709 / Act 388 s. 63';
-        const deonticBound =
-          f.proposed_notice_hours != null
-            ? `Mandatory initial notice <= ${f.proposed_notice_hours}h`
-            : 'Strictest Statutory Floor';
-        const matchingPair =
-          pairs.find(p => (f.violated_statute_ids || []).includes(p.node_id)) ||
-          pairs.find(p => {
-            const cites = (f.violated_statute_ids || []).join(' ');
-            const actPrefix = cites.split('-')[0];
-            return actPrefix && String(p.node_id || '').startsWith(actPrefix);
-          }) ||
-          pairs[0];
-
-        const enText = matchingPair ? matchingPair.english_text : 'PDPA 2010 [Act 709] Section 9 requires practical security steps. Section 12B requires personal data breaches to be reported to the Commissioner, within 72 hours under PDPD Guideline No. 02/2025.';
-        const bmText = matchingPair ? matchingPair.bm_text : 'Seksyen 9 Akta 709 menghendaki langkah keselamatan praktikal. Seksyen 12B menghendaki pelanggaran data peribadi dilaporkan kepada Pesuruhjaya, dalam tempoh 72 jam menurut Garis Panduan PDPD No. 02/2025.';
+        const laws = lawsOf(data, f);
+        const lawWithText = laws.find(law => law.pair);
         const rationaleText =
           currentPersona === 'RAKYAT' && data.rakyat_summary
             ? (currentLang === 'bm' ? data.rakyat_summary.plain_summary_bm : data.rakyat_summary.plain_summary_en)
@@ -205,23 +223,17 @@
             <div class="tp-card-head">
               <div>
                 <div class="tp-card-clause">${esc(f.clause_id)} &middot; ${esc(f.category)}</div>
-                <div class="tp-caption mono">${esc(citeList)}</div>
+                <div class="tp-caption mono">${esc(citationsOf(laws))}</div>
               </div>
               <span class="tp-badge ${st.css} mono">${st.label}</span>
             </div>
             ${f.concession_headroom && f.concession_headroom.label ? `<span class="tp-headroom-badge ${f.concession_headroom.status === 'BREACHED' ? 'is-breach' : ''} mono">${esc(f.concession_headroom.label)}</span>` : ''}
             <div class="tp-card-rationale">${esc(rationaleText)}</div>
             <div class="tp-redline-box">
-              <div class="tp-redline-label">Deterministic Statutory Remediation</div>
+              <div class="tp-redline-label">Suggested wording</div>
               <div>${esc(f.recommended_redline)}</div>
             </div>
-            <details class="tp-crosswalk">
-              <summary>Act 388 s. 63 BM/EN Crosswalk (${esc(matchingPair ? matchingPair.section_code : 'SEC-9')})</summary>
-              <div class="tp-crosswalk-body">
-                <div class="tp-crosswalk-lang"><strong>EN:</strong> ${esc(enText)}</div>
-                <div class="tp-crosswalk-lang"><strong>BM (Authoritative):</strong> ${esc(bmText)}</div>
-              </div>
-            </details>
+            ${lawTextHtml(lawWithText && lawWithText.pair)}
             <div class="tp-card-actions">
               <button type="button" class="tp-btn tp-btn-primary tp-btn-sm" data-action="apply-redline" data-finding-idx="${idx}">
                 Apply Tracked Redline
@@ -241,7 +253,7 @@
         const action = btn.getAttribute('data-action');
         const finding = findings[idx];
         if (!finding) return;
-        const cite = (finding.violated_statute_ids || []).join(', ') || 'Act 709 PDPA s. 9';
+        const cite = citationsOf(lawsOf(data, finding));
         const targetClauseId = activeClauseId && activeClauseId !== 'Word-Selection' ? activeClauseId : finding.clause_id;
 
         if (action === 'apply-redline') {
@@ -252,14 +264,13 @@
             author: 'LexGraph Counsel',
             statutoryCite: cite
           });
-          showToast(res && res.applied ? `Tracked redline applied to ${targetClauseId}` : 'Redline queued');
+          showToast(res && res.applied ? `Tracked change made in ${targetClauseId}` : `The change could not be made in ${targetClauseId}`);
         } else if (action === 'insert-comment') {
-          const boundLabel =
-            data.deontic_envelope &&
-            data.deontic_envelope.resolved_bounds &&
-            data.deontic_envelope.resolved_bounds.incident_notice_max_hours
-              ? `<= ${data.deontic_envelope.resolved_bounds.incident_notice_max_hours.strictest_value}h (${data.deontic_envelope.resolved_bounds.incident_notice_max_hours.dominating_citation})`
-              : 'Strictest Malaysian Statutory Floor';
+          const bounds = (data.deontic_envelope && data.deontic_envelope.resolved_bounds) || {};
+          const notice = finding.proposed_notice_hours != null && bounds.incident_notice_max_hours;
+          const boundLabel = notice
+            ? `Notice within ${notice.strictest_value} hours (${notice.dominating_citation})`
+            : '';
           const res = await window.LexGraphWordBridge.insertStatutoryMarginComment({
             clauseId: targetClauseId,
             citation: cite,
@@ -267,7 +278,7 @@
             authoritySummary: finding.rationale,
             attestationShortHash: shortHash
           });
-          showToast(res && res.inserted ? `Statutory comment inserted (${cite})` : 'Comment inserted');
+          showToast(res && res.inserted ? `Comment added to ${targetClauseId}` : `The comment could not be added to ${targetClauseId}`);
         }
       });
     });
@@ -459,7 +470,7 @@
         window.tpRenderSafeHarborClauses();
       }
     } catch (err) {
-      showToast(`Safe-Harbor load failed: ${err.message || err}`);
+      showToast(`The clause library could not be loaded: ${err.message || err}`);
     }
   }
 
@@ -481,9 +492,6 @@
     listEl.innerHTML = visible
       .map(c => {
         const clauseBody = currentLang === 'bm' ? c.clause_bm : c.clause_en;
-        const floorBadge = c.concession_floor && c.concession_floor.label
-          ? `<span class="tp-headroom-badge mono">${esc(c.concession_floor.label)}</span>`
-          : '';
         return `
           <article class="tp-sh-card" data-sh-id="${esc(c.clause_id)}">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;">
@@ -491,8 +499,8 @@
               <span class="tp-caption mono">${esc(c.citation)}</span>
             </div>
             <div class="tp-sh-title">${esc(c.title)}</div>
-            ${floorBadge}
             <div class="tp-sh-text">${esc(clauseBody)}</div>
+            <div class="tp-caption">${esc(c.note)}</div>
             <button type="button" class="tp-btn tp-btn-primary tp-insert-sh-btn" data-sh-id="${esc(c.clause_id)}" onclick="tpInsertSafeHarbor('${esc(c.clause_id)}')">
               <span>Insert Tracked Clause</span>
             </button>
@@ -505,7 +513,7 @@
   window.tpInsertSafeHarbor = async function tpInsertSafeHarbor(clauseId) {
     const item = safeHarborClauses.find(c => c.clause_id === clauseId);
     if (!item) return;
-    const textToInsert = currentLang === 'bm' ? item.clause_bm : `${item.clause_en}\n[BM]: ${item.clause_bm}`;
+    const textToInsert = currentLang === 'bm' ? item.clause_bm : item.clause_en;
     const res = await window.LexGraphWordBridge.insertSafeHarborClause({
       clauseId: item.clause_id,
       title: item.title,
@@ -513,8 +521,10 @@
       statutoryCite: item.citation
     });
     if (res && res.inserted) {
-      showToast(`Inserted ${item.clause_id} with Tracked Changes.`);
+      showToast(`Clause added: ${item.title}`);
       window.__LEXGRAPH_TP_SH_INSERTED__ = item.clause_id;
+    } else {
+      showToast('The clause could not be added.');
     }
   };
 

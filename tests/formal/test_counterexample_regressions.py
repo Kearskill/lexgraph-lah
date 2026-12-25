@@ -486,7 +486,7 @@ def test_cx10_signoff_voluntary_precedence_empty_sat_core_and_margins() -> None:
                 clause_id="C1",
                 scrubbed_text="t",
                 ast_fingerprint="f",
-                extracted_metrics={"incident_notice_max_hours": 1.004},
+                extracted_metrics={"incident_notice_max_hours": 2.004},
             )
         ],
     )
@@ -744,14 +744,14 @@ def test_cx18_automaton_late_attestation_and_z3_proof() -> None:
             occurred_at=datetime(2026, 9, 1, 10, 0, tzinfo=MYT_TZ),
         ),
     )
-    late_ts = datetime(2026, 9, 1, 11, 10, tzinfo=MYT_TZ)
+    late_ts = datetime(2026, 9, 1, 12, 10, tzinfo=MYT_TZ)
     r1, _ = apply_obligation_event(
         inc,
         ObligationEvent(
             event_id="CX18-LATE",
             event_type="EVIDENCE_ATTESTED",
             occurred_at=late_ts,
-            target_obligation_ids=["INCIDENT_BNM_1H"],
+            target_obligation_ids=["INCIDENT_BNM_2H"],
         ),
     )
     r2, _ = apply_obligation_event(
@@ -760,10 +760,10 @@ def test_cx18_automaton_late_attestation_and_z3_proof() -> None:
             event_id="CX18-LATE",
             event_type="EVIDENCE_ATTESTED",
             occurred_at=late_ts,
-            target_obligation_ids=["INCIDENT_BNM_1H"],
+            target_obligation_ids=["INCIDENT_BNM_2H"],
         ),
     )
-    bnm = next(o for o in r1.obligations if o.kind == "INCIDENT_BNM_1H")
+    bnm = next(o for o in r1.obligations if o.kind == "INCIDENT_BNM_2H")
     assert bnm.state == "BREACHED_LATE_ATTESTED"
     assert bnm.late_by_seconds == 600
     assert r1.updated_at == r2.updated_at
@@ -778,7 +778,7 @@ def test_cx18_automaton_late_attestation_and_z3_proof() -> None:
             gazette_ref="BNM-2026-UPD",
         ),
     )
-    assert next(o for o in gaz.obligations if o.kind == "INCIDENT_BNM_1H").state == (
+    assert next(o for o in gaz.obligations if o.kind == "INCIDENT_BNM_2H").state == (
         "BREACHED_LATE_ATTESTED"
     )
 

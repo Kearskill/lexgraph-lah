@@ -81,7 +81,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "assets located in Malaysia."
             ),
             expected_overall_risk=RiskSeverity.CRITICAL,
-            expected_active_statute_ids={"ACT-877-SEC-3-V1", "BNM-RMIT-SEC-10-32-V1"},
+            expected_active_statute_ids={"ACT-877-SEC-3-V1", "BNM-BCM-10-5-V1"},
             forbidden_statute_ids={"ACT-882-SEC-28-V1"},
             expected_clause_ids={"Clause 5.1"},
             metadata={
@@ -482,14 +482,14 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "customer financial records to offshore third party sub-processors for analytics."
             ),
             expected_overall_risk=RiskSeverity.CRITICAL,
-            expected_active_statute_ids={"ACT-758-SEC-133-1-V1", "ACT-758-SCH-14-V1"},
+            expected_active_statute_ids={"ACT-758-SEC-133-1-V1", "ACT-758-SCH-11-V1"},
             forbidden_statute_ids={"ACT-882-SEC-28-V1"},
             expected_clause_ids={"Clause 16.1"},
             metadata={"expected_category_substrs": ["Banking Secrecy Breach"]},
         ),
         BenchmarkCase(
             case_id="BENCH-65-ACT758-MISSING-BNM-CONSENT",
-            title="Act 758 s. 133 Customer Record Access Without Schedule 14 or BNM Approval",
+            title="Act 758 s. 133 Customer Record Access Without Schedule 11 or BNM Approval",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_758"],
@@ -497,7 +497,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             check_kind="commercial_statute_ast",
             contract_text=(
                 "Clause 16.2 AI Telemetry: Vendor may disclose customer financial records and "
-                "customer account data to third parties for commercial analytics without Schedule 14."
+                "customer account data to third parties for commercial analytics without Schedule 11."
             ),
             expected_overall_risk=RiskSeverity.CRITICAL,
             expected_active_statute_ids={"ACT-758-SEC-133-1-V1"},
@@ -506,20 +506,20 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             metadata={"expected_category_substrs": ["Banking Secrecy Breach"]},
         ),
         BenchmarkCase(
-            case_id="BENCH-66-ACT758-SCH14-COMPLIANT",
-            title="Act 758 Schedule 14 Permitted Disclosure + Written BNM Consent Compliant",
+            case_id="BENCH-66-ACT758-SCH11-COMPLIANT",
+            title="Act 758 Schedule 11 Permitted Disclosure + Written BNM Consent Compliant",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_758"],
             territorial_scope="All Malaysia",
             check_kind="commercial_statute_ast",
             contract_text=(
-                "Clause 16.3 Banking Secrecy (Schedule 14): Vendor may access customer account "
-                "records strictly within Financial Services Act 2013 Schedule 14 with prior written "
+                "Clause 16.3 Banking Secrecy (Schedule 11): Vendor may access customer account "
+                "records strictly within Financial Services Act 2013 Schedule 11 with prior written "
                 "approval of Bank Negara Malaysia and a binding written statutory secrecy undertaking."
             ),
             expected_overall_risk=RiskSeverity.LOW,
-            expected_active_statute_ids={"ACT-758-SCH-14-V1", "ACT-758-SEC-133-1-V1"},
+            expected_active_statute_ids={"ACT-758-SCH-11-V1", "ACT-758-SEC-133-1-V1"},
             forbidden_statute_ids={"ACT-882-SEC-28-V1"},
             expected_clause_ids={"Clause 16.3"},
             metadata={"expect_zero_findings": True},
@@ -540,14 +540,14 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             expected_overall_risk=RiskSeverity.CRITICAL,
             expected_active_statute_ids={
                 "ACT-758-SEC-133-1-V1",
-                "BNM-RMIT-SEC-10-32-V1",
+                "BNM-RMIT-KEYS-V2",
             },
             forbidden_statute_ids={"ACT-882-SEC-28-V1"},
             expected_clause_ids={"Clause 16.4"},
             metadata={
                 "expected_category_substrs": [
                     "Banking Secrecy Breach",
-                    "Cryptographic Key Ownership Breach",
+                    "Encryption Key Control",
                 ],
             },
         ),
@@ -562,7 +562,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             contract_text=(
                 "Klausa 16.5 Kerahsiaan Perbankan: Pembekal mengetepikan kerahsiaan perbankan dan "
                 "boleh mendedahkan dokumen pelanggan bank serta rekod akaun pelanggan kepada pihak ketiga "
-                "tanpa Jadual 14 Akta 758."
+                "tanpa Jadual 11 Akta 758."
             ),
             expected_overall_risk=RiskSeverity.CRITICAL,
             expected_active_statute_ids={
@@ -581,18 +581,18 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             regimes=["ACT_758", "BNM_RMIT"],
             territorial_scope="All Malaysia",
             check_kind="deontic_lattice_case",
-            contract_text="FSA s. 133 criminal liability RM10M fine and BNM RMiT 1h notice resolution.",
+            contract_text="FSA s. 133 criminal liability RM10M fine and BNM 2h notice resolution.",
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={
                 "ACT-758-SEC-133-1-V1",
-                "BNM-RMIT-SEC-10-32-V1",
+                "BNM-BCM-10-5-V1",
             },
             forbidden_statute_ids={"ACT-882-SEC-28-V1"},
             expected_clause_ids=set(),
             metadata={
                 "expected_bounds": {
                     "fsa_s133_max_fine_myr": 10_000_000.0,
-                    "incident_notice_max_hours": 1.0,
+                    "incident_notice_max_hours": 2.0,
                 }
             },
         ),
@@ -747,15 +747,15 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             case_id="BENCH-77-DR-FLOWDOWN-GAP",
-            title="Deal-Room CROSS_CONTRACT_FLOWDOWN_GAP (BNM 1h & NACSA 6h Broken Downstream)",
+            title="Deal-Room CROSS_CONTRACT_FLOWDOWN_GAP (BNM 2h & NACSA 6h Broken Downstream)",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_709", "ACT_854", "BNM_RMIT"],
             territorial_scope="All Malaysia",
             check_kind="deal_room_scenario",
-            contract_text="Upstream bank DPA requires 1h BNM notice; downstream subprocessor has 48h window.",
+            contract_text="Upstream bank DPA requires 1h notice for BNM's 2h rule; downstream subprocessor has 48h window.",
             expected_overall_risk=RiskSeverity.CRITICAL,
-            expected_active_statute_ids={"BNM-RMIT-SEC-10-32-V1", "PUA-220-2024-REG-4"},
+            expected_active_statute_ids={"BNM-BCM-10-5-V1", "PUA-220-2024-REG-4"},
             forbidden_statute_ids={"ACT-882-SEC-28-V1"},
             metadata={
                 "expected_conflict_classes": ["CROSS_CONTRACT_FLOWDOWN_GAP"],
@@ -916,7 +916,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             check_kind="deal_room_scenario",
             contract_text="5-doc Malaysian FinTech Deal Packet verifying all multi-hop conflict witnesses.",
             expected_overall_risk=RiskSeverity.CRITICAL,
-            expected_active_statute_ids={"BNM-RMIT-SEC-10-32-V1", "PDPA-2010-SEC-9-V2"},
+            expected_active_statute_ids={"BNM-BCM-10-5-V1", "PDPA-2010-SEC-9-V2"},
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
             metadata={
                 "use_fintech_5doc": True,
@@ -935,9 +935,9 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             regimes=["ACT_709", "ACT_854", "BNM_RMIT", "ACT_53", "ACT_378"],
             territorial_scope="All Malaysia",
             check_kind="deal_room_scenario",
-            contract_text="Harmonized MSA + DPA + SOW satisfying BNM 1h/BYOK, PDPA s.129, Act 53, Act 378.",
+            contract_text="Harmonized MSA + DPA + SOW satisfying BNM 2h/BYOK, PDPA s.129, Act 53, Act 378.",
             expected_overall_risk=RiskSeverity.LOW,
-            expected_active_statute_ids={"PDPA-2010-SEC-9-V2", "BNM-RMIT-SEC-10-32-V1"},
+            expected_active_statute_ids={"PDPA-2010-SEC-9-V2", "BNM-BCM-10-5-V1"},
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
             metadata={
                 "expect_coherent": True,
@@ -959,7 +959,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                         "doc_role": "DPA",
                         "raw_text": (
                             'Clause 1 Definitions: "Personal Data" includes sensitive biometric data per Act A1727.\n'
-                            "Clause 2 SLA & Flow-Down: Vendor notifies Customer within 30 minutes (supporting BNM RMiT 1h, "
+                            "Clause 2 SLA & Flow-Down: Vendor notifies Customer within 30 minutes (supporting BNM 2h, "
                             "NACSA Act 854 6h, PDPA 72h), preserves Customer BYOK encryption keys and BNM audit access, "
                             "and enforces PDPA s. 129 adequacy safeguards. Billing above RM 10,000 issues individual "
                             "LHDN MyInvois e-invoices within 72 hours under Act 53 s. 82C."
@@ -1211,7 +1211,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             case_id="BENCH-96-DEONTIC-LATTICE-COMPOSITE-OVERLAP",
-            title="Deontic Lattice Composite Overlap: BNM 1h + NACSA 6h + PDPA 72h + Distinct Recipients",
+            title="Deontic Lattice Composite Overlap: BNM 2h + NACSA 6h + PDPA 72h + Distinct Recipients",
             reference_date=date(2026, 9, 15),
             act_filter=None,
             regimes=["ACT_709", "ACT_854", "BNM_RMIT", "ACT_694", "ACT_758"],
@@ -1220,7 +1220,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             contract_text="Composite multi-regime notice and penalty lattice across 5 Malaysian regimes.",
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={
-                "BNM-RMIT-SEC-10-32-V1",
+                "BNM-BCM-10-5-V1",
                 "PUA-220-2024-REG-4",
                 "PDPA-2010-SEC-12B-V1",
                 "ACT-694-SEC-17A-1-V1",
@@ -1229,7 +1229,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
             metadata={
                 "expected_bounds": {
-                    "incident_notice_max_hours": 1.0,
+                    "incident_notice_max_hours": 2.0,
                     "macc_s17a_min_fine_myr": 1_000_000.0,
                     "fsa_s133_max_fine_myr": 10_000_000.0,
                 },

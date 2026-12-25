@@ -741,8 +741,8 @@ def evaluate_contract_delta_impact(
                 "data_subject_breach_notice_max_days",
                 "DELTA-ACT709-P3-SUBJECT-7D",
                 _d.RiskSeverity.HIGH,
-                "Affected data-subject breach notification exceeds or omits the 7-day mandate effective 2025-06-01 (PDPD Guideline No. 02/2025).",
-                "Affected individuals must also be notified within 7 days of significant harm data breaches.",
+                "The notice to affected data subjects is refused or later than the 7 days allowed since 1 June 2025 (Commissioner's Circular No. 2/2025, para. 5(2)).",
+                "People must also be told within 7 days after the Commissioner if the breach could seriously harm them.",
             )
         rm_m = re.search(
             r"(?:breach\s+register|daftar\s+pelanggaran)[^.;\n]{0,60}?(\d+)\s*(?:months?|bulan)",

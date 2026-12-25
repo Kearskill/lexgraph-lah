@@ -176,7 +176,7 @@ def get_golden_legal_scenarios() -> list[GoldenLegalScenario]:
                     severity=RiskSeverity.HIGH,
                     rationale=(
                         "Exceeds the 72-hour Commissioner notification limit set under Section 12B "
-                        "(PDPA-2010-SEC-12B-V1) by PDPD Guideline No. 02/2025."
+                        "(PDPA-2010-SEC-12B-V1) by Commissioner's Circular No. 2/2025."
                     ),
                     recommended_redline=(
                         "Notification of a personal data breach shall be provided within 24 hours "

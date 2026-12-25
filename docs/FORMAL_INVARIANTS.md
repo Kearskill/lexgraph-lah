@@ -8,7 +8,7 @@ This document catalogs every implicit subsystem invariant extracted across `lexg
 | :--- | :--- | :--- | :--- |
 | Bi-Temporal Partitioning & Zero Leakage | [test_formal_temporal_territorial.py](../tests/formal/test_formal_temporal_territorial.py) | Negated active/pending disjointness & post-repeal/valid_to leakage `UNSAT` | `PROVED (UNSAT)` |
 | 5-Tier Territorial Bitmask Containment | [test_formal_temporal_territorial.py](../tests/formal/test_formal_temporal_territorial.py) | `ALL_MALAYSIA` (`0b11111`) dominance & pairwise East/West/Offshore non-interference `UNSAT` | `PROVED (UNSAT)` |
-| Deontic Meet-Semilattice (`1h`/`6h`/`72h`/`7d`/`14d`) | [test_formal_deontic_lattice.py](../tests/formal/test_formal_deontic_lattice.py) | Idempotence, commutativity, associativity, and strictest-bound monotonicity `UNSAT` | `PROVED (UNSAT)` |
+| Deontic Meet-Semilattice (`2h`/`6h`/`72h`/`7d`/`14d`) | [test_formal_deontic_lattice.py](../tests/formal/test_formal_deontic_lattice.py) | Idempotence, commutativity, associativity, and strictest-bound monotonicity `UNSAT` | `PROVED (UNSAT)` |
 | Modality Separation (`VOLUNTARY` / `PRE_COMMENCEMENT`) | [test_formal_deontic_lattice.py](../tests/formal/test_formal_deontic_lattice.py) | Zero escalation to `HARD_BLOCK_STATUTORY_FLOOR` or active fines `UNSAT` | `PROVED (UNSAT)` |
 | Exact Monetary Arithmetic vs IEEE-754 Float Drift | [test_formal_monetary_formula.py](../tests/formal/test_formal_monetary_formula.py) | Fixed-point integer *sen* conservation `UNSAT` (while `FPSort(11, 53)` witnesses drift `SAT`) | `PROVED (UNSAT)` |
 | Act 378 s. 52 Stamp Duty Positive-Domain Monotonicity | [test_formal_monetary_formula.py](../tests/formal/test_formal_monetary_formula.py) | `0 < p1 <= p2 => duty(p1) <= duty(p2)` `UNSAT` (nominal RM 10.00 preserved at `p == 0`) | `PROVED (UNSAT)` |
@@ -29,7 +29,7 @@ This document catalogs every implicit subsystem invariant extracted across `lexg
    - `test_territorial_and_temporal_correspondence_on_default_store`: Checks all 16/6 `TerritorialScope` queries on `get_default_temporal_store()` across historical cutover dates (`2010-01-01` through `2027-03-01`).
 
 2. **Deontic Meet-Semilattice & Modality Separation ([test_formal_deontic_lattice.py](../tests/formal/test_formal_deontic_lattice.py)):**
-   - `test_z3_unsat_deontic_lattice_laws_and_strictest_bound`: Encodes lexicographic rank-and-bound order `(modality_rank, threshold)` with `OBLIGATION`/`PROHIBITION` = `0`, `PERMISSION` = `1`, `VOLUNTARY_GUIDELINE` = `2`, `PRE_COMMENCEMENT_ADVISORY` = `3`, proving idempotence, commutativity, associativity, and monotonic tightening across `(1h, 6h, 72h, 168h, 336h)` (`UNSAT`).
+   - `test_z3_unsat_deontic_lattice_laws_and_strictest_bound`: Encodes lexicographic rank-and-bound order `(modality_rank, threshold)` with `OBLIGATION`/`PROHIBITION` = `0`, `PERMISSION` = `1`, `VOLUNTARY_GUIDELINE` = `2`, `PRE_COMMENCEMENT_ADVISORY` = `3`, proving idempotence, commutativity, associativity, and monotonic tightening across `(2h, 6h, 72h, 168h, 336h)` (`UNSAT`).
    - `test_z3_unsat_modality_separation_no_conflation`: Proves modalities `2` and `3` never set `hard_block` or emit non-zero `active_fine_ceiling_myr`, corroborated on `DeonticEnvelopeResolver` and `evaluate_penalty_lattice` (`test_real_deontic_and_penalty_modality_correspondence`).
 
 3. **Monetary, Act 378 & Formula Algebra ([test_formal_monetary_formula.py](../tests/formal/test_formal_monetary_formula.py)):**

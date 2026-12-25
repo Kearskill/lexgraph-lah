@@ -227,7 +227,7 @@ def test_workbench_deal_room_omnibus_escape_regpack_and_word_safeharbor_e2e(
             inserted_text = sim_page.locator(
                 '.sim-tracked-ins[data-safe-harbor-id="SH-MACC-S17A-TRUST"]'
             ).inner_text()
-            assert "MACC Act 2009 s. 17A" in inserted_text
+            assert "adequate procedures to prevent corruption" in inserted_text
             sim_ctx.close()
         finally:
             browser.close()

@@ -4,7 +4,9 @@ from datetime import date, timedelta
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+
+from lexgraph_lah.schemas.citation import full_citation, short_citation
 
 DEFAULT_LEGAL_DISCLAIMER = (
     "LEGAL INFORMATION NOTICE (NOT LEGAL ADVICE): lexgraph-lah provides automated statutory "
@@ -248,6 +250,12 @@ class _ActRef(BaseModel):
     act_number: str
     section_code: str
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def citation(self) -> str:
+        """ "Act 709 s. 12B", for people; `section_code` is the corpus's own key."""
+        return short_citation(self.act_number, self.section_code)
+
 
 class _ProvRef(_ActRef):
     provision_id: str
@@ -293,7 +301,7 @@ class _DRPacketBase(BaseModel):
 
 
 class SourceSpan(BaseModel):
-    """Immutable verbatim provenance span mapped to an original gazetted statute or judgment."""
+    """Where a statement comes from: a statute, a judgment, a guideline or a contract clause."""
 
     model_config = ConfigDict(frozen=True)
     span_id: str
@@ -311,6 +319,8 @@ class SourceSpan(BaseModel):
     content_sha256: str = ""
     sha256_hash: str = ""
     text: str = ""
+    # `text` quotes the source word for word at `pdf_page`; otherwise it is a summary.
+    verbatim: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -323,9 +333,8 @@ class SourceSpan(BaseModel):
         d["section_id"] = sec_id = (
             d.get("section_id") or d.get("canonical_citation") or "SEC-1"
         )
-        d.setdefault("canonical_citation", f"{act_no} {sec_id}".strip())
         if not d.get("canonical_citation"):
-            d["canonical_citation"] = f"{act_no} {sec_id}".strip()
+            d["canonical_citation"] = short_citation(act_no, sec_id)
         if not d.get("source_uri"):
             slug = (
                 re.sub(r"[^a-z0-9]+", "-", str(doc_id).lower()).strip("-") or "statute"
@@ -489,7 +498,12 @@ class StatutoryNode(_ActRef):
                     act_number=self.act_number,
                     section_id=self.section_code,
                     canonical_citation=self.case_citation
-                    or f"{self.act_number} {self.section_code}".strip(),
+                    or full_citation(
+                        self.act_name,
+                        self.act_number,
+                        self.section_code,
+                        malay=self.normalized_language == "ms",
+                    ),
                     language=self.language,
                     end_char=ln,
                     char_offset_end=ln,
@@ -1444,9 +1458,8 @@ class IncidentPlaybookRequest(_Scope, _AsOfOpt):
     document_id: str = Field(default="INCIDENT-PLAYBOOK-001", min_length=1)
     discovery_timestamp: str = Field(..., min_length=10)
     party_role: PartyRole = "DATA_USER_CONTROLLER"
-    triggered_regimes: list[str] = Field(
-        default_factory=lambda: ["ACT_709", "ACT_854", "BNM_RMIT"]
-    )
+    # Empty means the laws that bind the party's role.
+    triggered_regimes: list[str] = Field(default_factory=list)
     contract_text: str | None = None
     clauses: list[str] | None = None
 
@@ -1845,15 +1858,15 @@ class RegulatoryPackRequest(_Scope, _AsOfOpt, _SessOpt):
     document_id: str = Field(default="REG-PACK-MY-001", min_length=1)
     discovery_timestamp: str = Field(..., min_length=1)
     execution_date: date | None = None
-    party_role: PartyRole = "BNM_FINANCIAL_INSTITUTION"
-    triggered_regimes: list[str] = Field(
-        default_factory=lambda: ["ACT_709", "ACT_854", "BNM_RMIT", "ACT_378", "ACT_53"]
-    )
+    party_role: PartyRole = "DATA_USER_CONTROLLER"
+    # Empty means the laws that bind the party's role.
+    triggered_regimes: list[str] = Field(default_factory=list)
+    # What is not given stays a marked blank in the drafts.
     incident_summary: str = ""
     contract_text: str | None = None
-    organization_name: str = "Regulated Malaysian Entity Sdn Bhd"
-    dpo_contact: str = "dpo@entity.example.my"
-    transaction_value_myr: float = 25000.0
+    organization_name: str = ""
+    dpo_contact: str = ""
+    transaction_value_myr: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     rehydrate_pii: bool = False
     format: Literal["json", "docx", "lexpack"] = "json"
 
@@ -1867,8 +1880,12 @@ class RegulatoryArtifactSection(BaseModel):
     act_388_s54_metadata: dict[str, Any] | None = None
     title_en: str
     title_bm: str
+    applies_en: str = ""  # when the item is needed, and from when its deadline runs
+    applies_bm: str = ""
     body_en: str
     body_bm: str
+    missing_en: str = ""  # what the organisation still has to add
+    missing_bm: str = ""
     structured_fields: dict[str, Any] = Field(default_factory=dict)
 
 

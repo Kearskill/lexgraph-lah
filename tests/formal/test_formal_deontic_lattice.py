@@ -51,7 +51,7 @@ def test_z3_unsat_deontic_lattice_laws_and_strictest_bound() -> None:
     _prove_unsat(s, "deontic meet idempotence")
     s.pop()
 
-    # 2. Value commutativity & associativity of meet across (1h, 6h, 72h, 168h, 336h)
+    # 2. Value commutativity & associativity of meet across (2h, 6h, 72h, 168h, 336h)
     r_ab, v_ab = _meet(r_a, v_a, r_b, v_b)
     r_ba, v_ba = _meet(r_b, v_b, r_a, v_a)
     s.push()
@@ -67,11 +67,11 @@ def test_z3_unsat_deontic_lattice_laws_and_strictest_bound() -> None:
     _prove_unsat(s, "deontic meet associativity")
     s.pop()
 
-    # 3. Monotonicity across 1h / 6h / 72h / 7d(168h) / 14d(336h):
-    # Adding BNM (1h) / NACSA (6h) / PDPA (72h) can NEVER widen threshold -> UNSAT
+    # 3. Monotonicity across 2h / 6h / 72h / 7d(168h) / 14d(336h):
+    # Adding BNM (2h) / NACSA (6h) / PDPA (72h) can NEVER widen threshold -> UNSAT
     s.push()
-    s.add(z3.Or(v_a == 1, v_a == 6, v_a == 72, v_a == 168, v_a == 336))
-    s.add(z3.Or(v_b == 1, v_b == 6, v_b == 72, v_b == 168, v_b == 336))
+    s.add(z3.Or(v_a == 2, v_a == 6, v_a == 72, v_a == 168, v_a == 336))
+    s.add(z3.Or(v_b == 2, v_b == 6, v_b == 72, v_b == 168, v_b == 336))
     s.add(r_a == 0, r_b == 0)
     s.add(v_ab > v_a)
     _prove_unsat(s, "multi-regime monotonic tightening")
@@ -108,7 +108,7 @@ def test_real_deontic_and_penalty_modality_correspondence() -> None:
     )
     assert (
         float(env_all.resolved_bounds["incident_notice_max_hours"].strictest_value)
-        == 1.0
+        == 2.0
     )
     assert {
         "BNM_SUPERVISOR:INITIAL_NOTICE",

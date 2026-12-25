@@ -72,9 +72,9 @@ def test_omnibus_addendum_ooxml_structure_bilingual_schedules_and_firewall() -> 
         assert "OMNIBUS STATUTORY VARIATION &amp; FLOW-DOWN ADDENDUM" in doc_xml_text
         assert "SCHEDULE 1" in doc_xml_text
         assert "SCHEDULE 2" in doc_xml_text
-        assert "BNM RMiT s. 10.32" in doc_xml_text
+        assert "BNM/RH/PD 028-126" in doc_xml_text
         assert "Act 53" in doc_xml_text and "Act 378" in doc_xml_text
-        assert "Act A1727" in doc_xml_text
+        assert "[Act 709]" in doc_xml_text
         assert meta["attestation_manifest_id"] in doc_xml_text
         # Styles & numbering & headers/footers well-formed XML
         for part in (
@@ -121,9 +121,9 @@ def test_regulatory_dossier_docx_and_lexpack_structural_and_firewall_integrity()
     with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as zf:
         assert set(REQUIRED_OOXML_PARTS) <= set(zf.namelist())
         doc_txt = zf.read("word/document.xml").decode("utf-8")
-        assert "MANDATORY 2-YEAR DATA BREACH REGISTER" in doc_txt
-        assert "NACSA P.U. (A) 220/2024" in doc_txt
-        assert "ACT 378 SDSAS" in doc_txt
+        assert "Entry in the data breach register (keep at least 2 years)" in doc_txt
+        assert "P.U. (A) 220/2024 reg. 2" in doc_txt
+        assert "Stamping of the signed agreement (30 days)" in doc_txt
 
     # Lexpack verification
     req_lp = req_docx.model_copy(update={"format": "lexpack"})

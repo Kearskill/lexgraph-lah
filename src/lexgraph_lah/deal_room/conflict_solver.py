@@ -10,6 +10,7 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.core import rules as _rl
 from lexgraph_lah.deal_room.ingestor import ingest_deal_room_packet
 from lexgraph_lah.deal_room.models import AnalyzedDealDoc
@@ -66,8 +67,8 @@ _REMED_MAP = {
     r[0]: (r[1], r[2])
     for r in _rl.parse_dsl_rows(
         """
-prec|Order of Precedence Amendment: Notwithstanding anything in the MSA or any side letter, the Malaysian DPA and mandatory Malaysian statutory obligations (including Act 709 PDPA RM1,000,000 exposure and non-waivable breach SLAs) shall prevail over any inconsistent MSA liability cap, foreign governing-law clause, or notice delay.|Pindaan Keutamaan Dokumen: Walau apa pun yang terkandung dalam MSA atau surat sampingan, Perjanjian Pemprosesan Data (DPA) Malaysia dan obligasi berkanun mandatori Malaysia (termasuk pendedahan RM1,000,000 Akta 709) hendaklah mengatasi sebarang had liabiliti atau undang-undang asing.
-flow|Sub-Processor Flow-Down Mandate: {sub} must enforce {notice_en}PDPA s. 129 / CBPDT No. 03/2025 cross-border adequacy safeguards, BNM right-of-audit & Client BYOK key ownership, and Act 864 s. 17(1) contractor obligations.|Mandat Aliran Turun Sub-Pemproses: {sub} wajib menetapkan {notice_bm}pematuhan pemindahan rentas sempadan APDP s. 129 / CBPDT 03/2025, hak audit BNM & pemilikan kunci BYOK, serta obligasi Akta 864 s. 17(1).
+prec|On personal data and incident notices, the data processing agreement and the SLA schedule shall prevail over the MSA and any side letter. A choice of foreign law does not displace the duties that Malaysian statutes impose.|Bagi data peribadi dan pemberitahuan insiden, perjanjian pemprosesan data dan jadual SLA hendaklah mengatasi MSA dan sebarang surat sampingan. Pilihan undang-undang asing tidak mengetepikan kewajipan yang dikenakan oleh statut Malaysia.
+flow|Add to {sub}: the sub-processor shall {needs_en}.|Tambah dalam {sub}: subpemproses hendaklah {needs_bm}.
 term|Harmonized Statutory Definitions: Align '{term}' across all deal-room instruments with Act 709 / Act A1727 (explicitly including biometric data as Sensitive Personal Data and banning silent incident/confidentiality carve-outs).|Penyelarasan Tafsiran Berkanun: Selaraskan takrifan '{term}' merentasi semua dokumen mengikut Akta 709 / Akta A1727 (termasuk data biometrik serta tanpa pengecualian insiden).
 bio|Harmonized Statutory Definitions: Align 'Personal Data' across all deal-room instruments with Act 709 / Act A1727 (explicitly including biometric data as Sensitive Personal Data).|Penyelarasan Tafsiran Berkanun: Selaraskan takrifan 'Data Peribadi' merentasi semua dokumen mengikut Akta 709 / Akta A1727 (termasuk data biometrik).
 fisc|Fiscal Compliance Schedule: Supplier shall issue individual validated LHDN MyInvois e-invoices with full buyer TIN for any single or split commercial consideration exceeding RM 10,000 (Act 53 s. 82C) and file SDSAS stamp duty returns/payments for both principal and subsidiary instruments within 30 days of execution (Act 378 s. 52).|Jadual Pematuhan Fiskal: Pembekal hendaklah mengeluarkan e-Invois MyInvois LHDN individu bagi sebarang transaksi atau nilai kontrak melebihi RM 10,000 (Akta 53 s. 82C) serta menyerahkan duti setem SDSAS bagi instrumen prinsipal dan subsidiari dalam tempoh 30 hari (Akta 378).
@@ -76,15 +77,29 @@ terr|Territorial & Governing Law Harmonization: Designate Malaysian Federal Law 
         3,
     )
 }
+# What a sub-processor's contract lacks -> what to add to it.
+_FLOW_NEEDS = {
+    r[0]: (r[1], r[2])
+    for r in _rl.parse_dsl_rows(
+        """
+notice|report incidents within {hours:g} hours, so that {law} can be met|melaporkan insiden dalam tempoh {hours:g} jam supaya {law} dapat dipatuhi
+abroad|send personal data abroad only as Act 709 s. 129 allows|memindahkan data peribadi ke luar negara hanya seperti yang dibenarkan oleh Akta 709 s. 129
+audit|allow audits by the financial institution and Bank Negara Malaysia|membenarkan audit oleh institusi kewangan dan Bank Negara Malaysia
+keys|leave the encryption keys under the financial institution's control|mengekalkan kunci penyulitan di bawah kawalan institusi kewangan
+shared|protect public-sector data shared under Act 864 as s. 17(2) requires|melindungi data sektor awam yang dikongsi di bawah Akta 864 seperti yang dikehendaki oleh s. 17(2)
+""",
+        3,
+    )
+}
 # PACKET_ID|DOC_ID|TITLE|ROLE|ROWS(row~row,cell^cell)|TEXT
 _PACKETS_DSL = """
 MY-CLOUD-DEAL-2026-04|DOC-1-MSA|Master Cloud Services Agreement (Principal MSA)|MSA||Clause 1.2 Order of Precedence: In the event of conflict, the terms of this MSA shall prevail over and take precedence over the DPA, SLA Schedule, and any Statutory Compliance Addendum. Clause 3.1 Definitions: 'Personal Data' excludes biometric facial templates processed for fraud analytics. Clause 9.1 Incident Notice: Provider notifies Client within 14 days of confirmation. Clause 12.4 Liability Cap: Provider's maximum aggregate liability shall not exceed RM 250,000. Clause 18 Governing Law: This MSA is governed by the laws of Delaware excluding Malaysian statutory remedies.
-MY-CLOUD-DEAL-2026-04|DOC-2-DPA|Malaysian Data Processing & Regulatory Addendum (DPA)|DPA||Section 2 Scope & Definitions: 'Personal Data' under PDPA 2010 [Act 709 / Act A1727] includes sensitive biometric data processed for BNM financial institution operations and public-sector data shared under Act 864 s. 17(1). Section 5 Breach SLA & Audits: Provider (DPO Ali Bin Abu, NRIC 900101-14-5678, dpo@cloud-my.example) shall maintain Client BYOK cryptographic key ownership, BNM regulator audit rights, Act 709 s. 129 CBPDT Guideline No. 03/2025 cross-border adequacy safeguards, and report NCII / RMiT incidents strictly within 30 minutes. Territorial Coverage: Peninsular Malaysia.
+MY-CLOUD-DEAL-2026-04|DOC-2-DPA|Malaysian Data Processing & Regulatory Addendum (DPA)|DPA||Section 2 Scope & Definitions: 'Personal Data' under PDPA 2010 [Act 709 / Act A1727] includes sensitive biometric data processed for BNM financial institution operations and public-sector data shared under Act 864 s. 17(1). Section 5 Breach SLA & Audits: Provider (DPO Ali Bin Abu, NRIC 900101-14-5678, dpo@cloud-my.example) shall maintain Client BYOK cryptographic key ownership, BNM regulator audit rights, Act 709 s. 129 (CBPDT Guideline) cross-border adequacy safeguards, and report NCII / RMiT incidents strictly within 30 minutes. Territorial Coverage: Peninsular Malaysia.
 MY-CLOUD-DEAL-2026-04|DOC-3-SUBPROC|Downstream Sub-Processor Telemetry Flow-Down Schedule|SUBPROCESSOR_FLOWDOWN||Clause 4 Incident Reporting: Downstream Sub-Processor shall notify Prime Vendor of any security or cyber incident within 72 hours of root-cause confirmation. Clause 6 Offshore Telemetry: Telemetry replicates freely to regional nodes without adequacy transfer checks and without customer audit access or encryption key escrow. Jurisdiction: Sabah (Cap. 67).
 MY-CLOUD-DEAL-2026-04|DOC-4-SOW|SOW-01 & Split Commercial Milestone Table (MyInvois / SDSAS)|SOW_PRICING|Milestone Item^Settlement Method^Amount (MYR)~Tranche A - Core Setup^Monthly Consolidated e-Invoice^RM 6,000~Tranche B - Go-Live Turnkey^Monthly Consolidated e-Invoice^RM 6,500|Schedule 1 Fee Milestones: Single platform onboarding project billed via split monthly consolidated e-invoice tranches under LHDN MyInvois rather than individual invoices (Milestone A: RM 6,000; Milestone B: RM 6,500; aggregate single contract consideration RM 12,500). Payment Terms: Net 30 days.
 MY-FINTECH-CLOUD-2026-05|FIN-1-MSA|Enterprise FinTech Cloud Master Services Agreement (MSA)|MSA||Clause 1.2 Order of Precedence: In the event of conflict, this MSA shall prevail over the DPA, SLA Schedule, and SOW Pricing. Clause 2.1 Definitions: 'Personal Data' excludes biometric KYC templates processed for e-KYC analytics. Clause 9.1 Notice: Vendor notifies Financial Institution within 14 days of confirmation. Clause 12.2 Liability Cap: Maximum aggregate liability RM 250,000. Clause 18 Governing Law: Governed by the laws of Delaware excluding Malaysian statutory protections. Entity SSM 202001012345 (1358123-K), TIN C25845632000.
-MY-FINTECH-CLOUD-2026-05|FIN-2-DPA|Malaysian Banking Data Processing Addendum (DPA)|DPA||Section 2 Definitions: 'Personal Data' means any personal data under Act 709 / Act A1727 including sensitive biometric data processed for BNM-licensed operations and public-sector records shared under Act 864 s. 17(1). Section 5 Cross-Border & Keys: Vendor (DPO Farah Binti Ahmad, NRIC 910202-14-5678, dpo@fintech-my.example, SSM 202001012345 (1358123-K)) shall preserve Client BYOK key ownership, BNM regulator audit rights, and Act 709 s. 129 CBPDT Guideline No. 03/2025 transfer adequacy. Jurisdiction: Peninsular Malaysia.
-MY-FINTECH-CLOUD-2026-05|FIN-3-SLA|Tier-0 Core Banking SLA Schedule (BNM RMiT & NACSA NCII)|SLA_SCHEDULE||Schedule 2 Incident SLA: Critical core-banking and NCII cyber incidents shall be escalated within 30 minutes to satisfy BNM RMiT s. 10.32 (1 hour) and NACSA P.U. (A) 220/2024 (6 hours), with downstream sub-processors bound within 45 minutes.
+MY-FINTECH-CLOUD-2026-05|FIN-2-DPA|Malaysian Banking Data Processing Addendum (DPA)|DPA||Section 2 Definitions: 'Personal Data' means any personal data under Act 709 / Act A1727 including sensitive biometric data processed for BNM-licensed operations and public-sector records shared under Act 864 s. 17(1). Section 5 Cross-Border & Keys: Vendor (DPO Farah Binti Ahmad, NRIC 910202-14-5678, dpo@fintech-my.example, SSM 202001012345 (1358123-K)) shall preserve Client BYOK key ownership, BNM regulator audit rights, and Act 709 s. 129 (CBPDT Guideline) transfer adequacy. Jurisdiction: Peninsular Malaysia.
+MY-FINTECH-CLOUD-2026-05|FIN-3-SLA|Tier-0 Core Banking SLA Schedule (BNM RMiT & NACSA NCII)|SLA_SCHEDULE||Schedule 2 Incident SLA: Critical core-banking and NCII cyber incidents shall be escalated within 30 minutes, ahead of the notice due to BNM within 2 hours (Business Continuity Management para. 10.5) and to NACSA within 6 hours (P.U. (A) 220/2024), with downstream sub-processors bound within 1 hour.
 MY-FINTECH-CLOUD-2026-05|FIN-4-SUBPROC|Downstream Cloud Telemetry Sub-Processor Flow-Down|SUBPROCESSOR_FLOWDOWN||Clause 4 Telemetry Incident Notice: Downstream Sub-Processor notifies Prime Vendor within 72 hours after internal root-cause confirmation. Clause 6 Offshore Sharding: Logs replicate freely across regional zones without CBPDT adequacy agreements, without customer audit access, and without BYOK encryption escrow. Seat: Sabah (Cap. 67).
 MY-FINTECH-CLOUD-2026-05|FIN-5-SOW|SOW-01 Core Onboarding Commercial Schedule (MyInvois / SDSAS)|SOW_PRICING|Tranche Item^Billing Mode^Consideration (MYR)~Tranche 1 - Core Gateway^Monthly Consolidated e-Invoice^RM 6,200~Tranche 2 - Biometric e-KYC^Monthly Consolidated e-Invoice^RM 6,800|Schedule 1 Fee Tranches: Single turnkey banking onboarding split across monthly consolidated e-invoice billing under LHDN MyInvois (TIN C25845632000). Payment Terms: Net 30 days.
 """
@@ -169,7 +184,7 @@ def _strictest_notice_obligation(
         for c in bound.provenance_chain
         if c.constraint.threshold_value == bound.strictest_value
     ]
-    cites = " & ".join(f"{c.act_number} {c.section_code}" for c in sources)
+    cites = " & ".join(c.citation for c in sources)
     hours = float(bound.strictest_value)
     return hours, [c.node_id for c in sources], f"{cites} ({hours:g}h limit)"
 
@@ -218,17 +233,23 @@ def verify_deal_room_coherence(
     """Zero-token cross-document Deal-Room coherence verification across 2..15 instruments."""
     graph_store = store or get_default_temporal_store()
     eff_date = req.as_of_date or date.today()
-    eff_regimes = normalize_regimes(req.regimes or _DEFAULT_REGIMES)
     session_id = req.audit_session_id or f"deal-{uuid.uuid4().hex[:10]}"
 
     with measure_latency_ms() as elapsed_holder:
+        analyzed, all_sec, merged_pii = ingest_deal_room_packet(
+            req, tenant_id=tenant_id, session_id=session_id, pii_store=pii_store
+        )
+        eff_regimes = (
+            normalize_regimes(req.regimes)
+            if req.regimes
+            else applicable_regimes(
+                "\n".join(d.scrubbed_text for d in analyzed), _DEFAULT_REGIMES
+            )
+        )
         envelope = DeonticEnvelopeResolver(graph_store).resolve(
             regimes=eff_regimes,
             as_of_date=eff_date,
             territorial_scope=req.territorial_scope,
-        )
-        analyzed, all_sec, merged_pii = ingest_deal_room_packet(
-            req, tenant_id=tenant_id, session_id=session_id, pii_store=pii_store
         )
         if out_analyzed is not None:
             out_analyzed.extend(analyzed)
@@ -356,9 +377,6 @@ def verify_deal_room_coherence(
                 )
                 or src.doc_id in dag.explicit_precedence_sources
             )
-            low_cap = (
-                es.liability_cap_myr is not None and es.liability_cap_myr < 1_000_000.0
-            )
             for tgt in dpas or [d for d in analyzed if d.doc_id != src.doc_id]:
                 et = dag.effective_terms[tgt.doc_id]
                 weaker = (
@@ -367,7 +385,7 @@ def verify_deal_room_coherence(
                     and es.notice_hours > et.notice_hours
                 )
                 if (src.doc_id, tgt.doc_id) in seen_prec or not (
-                    claims and (weaker or low_cap or es.foreign_seats)
+                    claims and (weaker or es.foreign_seats)
                 ):
                     continue
                 seen_prec.add((src.doc_id, tgt.doc_id))
@@ -380,13 +398,6 @@ def verify_deal_room_coherence(
                         if weaker
                         and es.notice_hours is not None
                         and et.notice_hours is not None
-                        else []
-                    ),
-                    *(
-                        [
-                            f"liability cap RM {es.liability_cap_myr:,.0f} below Act 709 s. 9 RM 1,000,000 statutory exposure"
-                        ]
-                        if low_cap and es.liability_cap_myr is not None
                         else []
                     ),
                     *(
@@ -405,10 +416,6 @@ def verify_deal_room_coherence(
                 req_amd = bool(
                     es.amended_by_doc_ids
                     and not src.foreign_seats
-                    and not (
-                        src.liability_cap_myr is not None
-                        and src.liability_cap_myr < 1_000_000.0
-                    )
                     and not (
                         src.notice_hours is not None
                         and tgt.notice_hours is not None
@@ -456,15 +463,17 @@ def verify_deal_room_coherence(
 
         def _eval_flow(
             sub: AnalyzedDealDoc, ups: list[AnalyzedDealDoc]
-        ) -> tuple[list[str], list[str]]:
+        ) -> tuple[list[str], list[str], list[str]]:
+            """What is missing, the provisions behind it, and the keys of the remedies."""
             up_blob = "\n".join(d.scrubbed_text for d in ups).lower()
             cur = "\n".join(a.scrubbed_text for a in _curative_for(sub.doc_id)).lower()
             sl = canonicalize_legal_text(sub.scrubbed_text).lower()
             ev = f"{sl}\n{cur}" if cur else sl
             sh = dag.effective_terms[sub.doc_id].notice_hours
-            gaps, nodes = list[str](), list[str]()
+            gaps, nodes, needs = list[str](), list[str](), list[str]()
             if strictest and max_sub_h and (sh is None or sh > max_sub_h):
                 nodes.extend(strictest[1])
+                needs.append("notice")
                 gaps.append(
                     f"downstream notice window ({f'{sh:g}h' if sh is not None else 'unspecified SLA'}) violates upstream {strictest[2]} 25% triage buffer (must be <= {max_sub_h:g}h)"
                 )
@@ -491,9 +500,10 @@ def verify_deal_room_coherence(
                 ),
             ):
                 gaps.append(
-                    "missing PDPA s. 129 / CBPDT Guideline No. 03/2025 cross-border adequacy flow-down"
+                    "no term on sending personal data outside Malaysia (Act 709 s. 129)"
                 )
                 nodes.extend(["PDPA-2010-SEC-129-V2", "PDPD-CBPDT-2025-03"])
+                needs.append("abroad")
             if "BNM_RMIT" in eff_regimes:
                 ok_a = _rl.has_any(
                     ev,
@@ -516,9 +526,12 @@ def verify_deal_room_coherence(
                 ) and (bool(cur) or not _RE_MAP["neg_byok"].search(sl))
                 if not ok_a or not ok_k:
                     gaps.append(
-                        "missing BNM RMiT / Outsourcing regulator right-of-audit or Client BYOK cryptographic key flow-down"
+                        "no BNM right of audit, or no control of the encryption keys by the financial institution, in the sub-processor's terms"
                     )
-                    nodes.append("BNM-OUTSOURCING-2019-V1")
+                    nodes += [] if ok_a else ["BNM-OUTSOURCING-2019-V1"]
+                    nodes += [] if ok_k else ["BNM-RMIT-KEYS-V2"]
+                    needs += [] if ok_a else ["audit"]
+                    needs += [] if ok_k else ["keys"]
             if (
                 "ACT_864" in eff_regimes
                 or bool(re.search(r"\b(?:act|akta)[\s_-]*864\b", up_blob))
@@ -532,16 +545,18 @@ def verify_deal_room_coherence(
                 ),
             ):
                 gaps.append(
-                    "missing Data Sharing Act 2025 [Act 864] s. 17(1) public-sector third-party vendor duty flow-down"
+                    "nothing on the duty of third parties to protect public-sector data shared under Act 864 (s. 17(2))"
                 )
                 nodes.append("ACT-864-SEC-17-V1")
-            return gaps, list(dict.fromkeys(nodes))
+                needs.append("shared")
+            return gaps, list(dict.fromkeys(nodes)), needs
 
         up_ids = [d.doc_id for d in up_docs]
         for sub in subprocs:
-            gaps, gnodes = _eval_flow(sub, up_docs)
+            gaps, gnodes, needs = _eval_flow(sub, up_docs)
             if not gaps:
                 continue
+            limits = {"hours": max_sub_h or 0, "law": strictest[2] if strictest else ""}
             dag.mark_edge_conflict(up_anchor.doc_id, sub.doc_id)
 
             def _flow_ok(ss: set[str], sd: AnalyzedDealDoc = sub) -> bool:
@@ -553,7 +568,7 @@ def verify_deal_room_coherence(
                 "DR-FLOW",
                 "CROSS_CONTRACT_FLOWDOWN_GAP",
                 _d.RiskSeverity.CRITICAL,
-                f"Downstream {sub.doc_id} fails mandatory upstream {f'SLA (<= {max_sub_h:g}h) / ' if max_sub_h else ''}CBPDT / BNM / Act 864 flow-down",
+                f"{sub.doc_id} lacks terms that {up_anchor.doc_id} needs from its sub-processor",
                 gnodes,
                 msas[0].doc_id if msas else up_anchor.doc_id,
                 sub.doc_id,
@@ -564,12 +579,8 @@ def verify_deal_room_coherence(
                 "flow",
                 c_src=up_anchor.doc_id,
                 sub=sub.doc_id,
-                notice_en=f"incident notification within <= {max_sub_h:g}h (preserving >= 25% triage buffer ahead of {strictest[2]}), "
-                if strictest
-                else "",
-                notice_bm=f"notis insiden <= {max_sub_h:g} jam (penampan triaj >= 25%), "
-                if strictest
-                else "",
+                needs_en="; ".join(_FLOW_NEEDS[n][0].format(**limits) for n in needs),
+                needs_bm="; ".join(_FLOW_NEEDS[n][1].format(**limits) for n in needs),
             )
 
         # 3. DEFINED_TERM_DRIFT
@@ -679,7 +690,11 @@ def verify_deal_room_coherence(
             for d in analyzed
             for c in d.ast_graph.clauses
         )
-        b_docs = [d for d in analyzed if d.role in _BILLING_ROLES]
+        b_docs = [
+            d
+            for d in analyzed
+            if d.role in _BILLING_ROLES and not is_statutory_remediation_addendum(d)
+        ]
         tranches = [
             (d, v) for d in b_docs for v in _extract_commercial_tranche_amounts(d)
         ]
@@ -734,11 +749,7 @@ def verify_deal_room_coherence(
                 f_nodes.extend(["ACT-378-SDSAS-2026-V1", "ACT-378-SEC-52-V1"])
 
             def _fisc_unsat(ss: set[str]) -> bool:
-                sdocs = [
-                    docs_by_id[i]
-                    for i in ss
-                    if i in docs_by_id and docs_by_id[i].role in _BILLING_ROLES
-                ]
+                sdocs = [d for d in b_docs if d.doc_id in ss]
                 if not sdocs:
                     return False
                 sv = [
@@ -797,8 +808,8 @@ def verify_deal_room_coherence(
             and _rl.has_any(
                 d.scrubbed_text.lower(),
                 (
-                    "harmonized malaysian statutory partition",
-                    "pembahagian wilayah berkanun yang diselaraskan",
+                    "the laws of malaysia govern",
+                    "undang-undang malaysia mentadbir",
                 ),
             )
             for d in analyzed
@@ -831,8 +842,8 @@ def verify_deal_room_coherence(
                 )
                 t_nodes = (
                     ["EA-1955-SEC-60A-V1", "SABAH-CAP67-SEC-104-V1"]
-                    + (["SARAWAK-CAP76-SEC-104-V1"] if "Sarawak" in all_seats else [])
-                    + (["LABUAN-FSA-SEC-4-V1"] if "Labuan" in all_seats else [])
+                    + (["SARAWAK-CAP76-SEC-105-V1"] if "Sarawak" in all_seats else [])
+                    + (["LABUAN-FSA-SEC-10-V1"] if "Labuan" in all_seats else [])
                 )
                 _add(
                     "DR-TERR",

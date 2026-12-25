@@ -165,7 +165,7 @@ gig_unilateral_algorithmic_deactivation_prohibited|gig_unilateral_algo_deactivat
 gig_perkeso_deduction_remittance_required|gig_perkeso_omitted|Clause omits mandatory PERKESO social security remittance under Act 872 s. 38.
 gig_mandatory_service_agreement_schedule|gig_service_schedule_omitted|Clause omits mandatory written service agreement schedule under Act 872 s. 4.
 bnm_crypto_key_ownership_fi_retained|bnm_crypto_key_owned_by_vendor|Clause vests cryptographic key ownership with vendor contrary to BNM RMiT / Outsourcing.
-bnm_subcontractor_prior_approval_required|bnm_subcontractor_unrestricted|Clause permits unrestricted sub-contracting without prior approval contrary to BNM Outsourcing.
+bnm_subcontractor_prior_notice_required|bnm_subcontractor_unrestricted|Clause lets the provider sub-contract without notice to the financial institution contrary to BNM Outsourcing.
 """
 _BOOL_FLOOR_CHECKS = parse_dsl_rows(_BOOL_FLOOR_DSL, 3)
 _FLOOR_TMPL_DSL = """
@@ -173,7 +173,7 @@ incident_notice_max_hours|Mandatory initial breach notification <= {v} {u} ({c} 
 max_weekly_work_hours|Maximum statutory weekly working hours <= {v} {u} ({c})
 gig_mandatory_service_agreement_schedule|Mandatory written service agreement schedule, algorithmic notice/review, Gig Workers Tribunal non-waiver & PERKESO remittance (Act 872)
 myinvois_consolidated_over_10k_prohibited|Individual LHDN MyInvois validated e-invoice required for transactions exceeding RM 10,000 (Act 53 s. 82C)
-bnm_crypto_key_ownership_fi_retained|Exclusive FI cryptographic key ownership, prior sub-contractor approval, and BNM right-of-audit (BNM Outsourcing & RMiT)
+bnm_crypto_key_ownership_fi_retained|Encryption keys owned and controlled by the financial institution, prior notice of sub-contractors and audit access for BNM (BNM Outsourcing & RMiT)
 """
 _FLOOR_TEMPLATES = parse_dsl_rows(_FLOOR_TMPL_DSL, 2)
 
@@ -330,9 +330,7 @@ def _data_protection_violation(
             proposed_value=value if _is_num(value) else "NON_COMPLIANT_CLAUSE",
             statutory_floor_value=bound.strictest_value if bound else None,
             dominating_regime=bound.dominating_regime if bound else node.regime_code,
-            dominating_citation=bound.dominating_citation
-            if bound
-            else f"{node.act_number} {node.section_code}",
+            dominating_citation=bound.dominating_citation if bound else node.citation,
             dominating_node_id=bound.dominating_node_id if bound else node.node_id,
         )
     return None
@@ -400,7 +398,7 @@ def validate_against_statutory_floor(
         or metrics.get("bnm_audit_right_excluded")
     ):
         return False, _viol(
-            f"Clause excludes mandatory BNM/regulator right-of-audit. ({ab.dominating_citation} / {ab.dominating_regime})",
+            f"Clause excludes the regulator's right of audit. ({ab.dominating_citation} / {ab.dominating_regime})",
             "regulator_audit_access",
             "NON_COMPLIANT_CLAUSE",
             ab.strictest_value,
