@@ -54,6 +54,7 @@ from lexgraph_lah.schemas.state import AgentState
 from lexgraph_lah.security.doc_firewall import scan_document_security
 from lexgraph_lah.telemetry.cost_tracker import (
     compute_telemetry_summary,
+    model_on_record,
     resolve_provider_model_id,
     select_model_tier,
 )
@@ -439,8 +440,8 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
         "executive_summary": _build_executive_summary(
             clauses, env, ast_g, persona, language
         ),
-        "prompt_tokens": max(420, len(safe_text) // 3 + 380),
-        "completion_tokens": max(140, len(clauses) * 95 + 45),
+        "prompt_tokens": 0,  # no model was asked
+        "completion_tokens": 0,
     }
 
 
@@ -467,7 +468,10 @@ def get_llm(model_name: str | None = None) -> ChatGoogleGenerativeAI:
             clients = {}
     if (model, key) not in clients:
         clients[model, key] = ChatGoogleGenerativeAI(
-            model=model, google_api_key=key, temperature=0.0
+            model=model,
+            google_api_key=key,
+            # Gemini 3 and later choose their own and want none sent.
+            temperature=0.0 if model.startswith("gemini-2") else None,
         )
     return clients[model, key]
 
@@ -689,11 +693,9 @@ async def cross_clause_risk_assessor_node(state: AgentState) -> dict[str, Any]:
         security_finding_count=len(state.get("security_findings") or []),
     )
 
-    def _off(m: str, r: str, zero: bool) -> dict[str, Any]:
+    def _off(m: str, r: str) -> dict[str, Any]:
         o = _offline_deterministic_assess(state, safe_text=st)
         o.update({"pii_scrub": pdict, "selected_model": m, "model_routing_reason": r})
-        if zero:
-            o.update({"prompt_tokens": 0, "completion_tokens": 0})
         return o
 
     if state.get("force_deterministic_fallback"):
@@ -703,15 +705,13 @@ async def cross_clause_risk_assessor_node(state: AgentState) -> dict[str, Any]:
                 "lexgraph.model_routing_reason": "tenant_monthly_budget_exceeded_fallback",
             }
         )
-        return _off(
-            "deterministic_fallback", "tenant_monthly_budget_exceeded_fallback", True
-        )
+        return _off("deterministic_fallback", "tenant_monthly_budget_exceeded_fallback")
     llm = get_llm(mdl)
     if (
         isinstance(llm, ChatGoogleGenerativeAI)
         and settings.gemini_api_key.strip() in _OFFLINE_KEYS
     ):
-        return _off(mdl, rsn, False)
+        return _off(mdl, rsn)
     persona, language = (
         str(state.get("persona") or "PRACTITIONER"),
         str(state.get("language") or "bilingual"),
@@ -772,7 +772,7 @@ async def cross_clause_risk_assessor_node(state: AgentState) -> dict[str, Any]:
             language,
         ),
         "pii_scrub": pdict,
-        "selected_model": mdl,
+        "selected_model": resolve_provider_model_id(mdl),
         "model_routing_reason": rsn,
         "prompt_tokens": usage.get("input_tokens", 0),
         "completion_tokens": usage.get("output_tokens", 0),
@@ -991,7 +991,7 @@ async def redline_manifest_node(state: AgentState) -> dict[str, Any]:
         estimated_cost_usd=tel.estimated_cost_usd,
         estimated_cost_myr=tel.estimated_cost_myr,
         total_tokens=tel.total_tokens,
-        model_used=mdl,
+        model_used=model_on_record(mdl, tel.total_tokens),
         trace_id=tid,
         citation_span_ids=cids,
         manifest_sha256=msha,

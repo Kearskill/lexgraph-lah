@@ -8,15 +8,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     app_env: str = "development"
     gemini_api_key: str = "mock-key-for-ci"
-    model_name: str = "gemini-2.5-flash"
+    model_name: str = "gemini-3.5-flash-lite"
     fast_model_name: str = "gemini-4-hydrogen"
     complex_model_name: str = "gemini-4-neon"
     usd_to_myr_rate: float = 4.40
     phoenix_collector_endpoint: str = "http://localhost:6006/v1/traces"
 
-    input_cost_per_1m_usd: float = 0.15
-    output_cost_per_1m_usd: float = 0.60
-    cached_input_cost_per_1m_usd: float = 0.0375
+    # Prices for a model that telemetry/cost_tracker.py doesn't list
+    input_cost_per_1m_usd: float = 0.30
+    output_cost_per_1m_usd: float = 2.50
+    cached_input_cost_per_1m_usd: float = 0.03
 
     abstention_threshold: float = 0.78
     pii_scrub_enabled: bool = True
@@ -59,8 +60,8 @@ class Settings(BaseSettings):
     attestation_ed25519_key_id: str = "lexgraph-ed25519-v1"
 
     # Phase 4: Production Gemini tier aliasing, LLM retry/backoff & live BNM FX adapter
-    lexgraph_model_fast: str = "gemini-2.5-flash"
-    lexgraph_model_reasoning: str = "gemini-2.5-pro"
+    lexgraph_model_fast: str = "gemini-3.5-flash-lite"
+    lexgraph_model_reasoning: str = "gemini-3.8-flash"
     llm_max_retries: int = 3
     llm_backoff_base_seconds: float = 0.5
     bnm_fx_enabled: bool = False

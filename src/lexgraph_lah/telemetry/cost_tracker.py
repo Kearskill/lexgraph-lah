@@ -6,7 +6,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 import httpx
@@ -38,13 +38,24 @@ class ModelPricing:
 MODEL_PRICING_CATALOG: dict[str, ModelPricing] = {
     n: ModelPricing(n, i, o, c)
     for n, i, o, c in (
-        ("gemini-2.5-flash", 0.15, 0.60, 0.0375),
-        ("gemini-2.5-flash-lite", 0.10, 0.40, 0.025),
-        ("gemini-2.0-flash", 0.10, 0.40, 0.025),
-        ("gemini-2.5-pro", 1.25, 10.00, 0.3125),
+        ("gemini-3.5-flash-lite", 0.30, 2.50, 0.03),
+        ("gemini-3.8-flash", 1.50, 7.50, 0.15),
+        ("gemini-2.5-flash-lite", 0.10, 0.40, 0.01),
         ("gemini-4-hydrogen", 0.50, 2.50, 0.05),
         ("gemini-4-neon", 3.00, 15.00, 0.15),
     )
+}
+# A price that holds up to and including a day, before the one in the catalog
+_PRICES_UNTIL = {
+    "gemini-3.8-flash": (
+        date(2026, 12, 31),
+        ModelPricing("gemini-3.8-flash", 0.75, 3.75, 0.075),
+    )
+}
+# Google retired these on 1 December 2026 and lets the other model answer their calls.
+_ANSWERED_BY = {
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+    "gemini-2.5-pro": "gemini-3.8-flash",
 }
 
 
@@ -65,17 +76,16 @@ def resolve_logical_tier(model_or_tier: str | None) -> LogicalModelTier:
     )
 
 
+def _has_live_key() -> bool:
+    return settings.gemini_api_key.strip() not in _OFFLINE_GEMINI_KEYS
+
+
 def resolve_provider_model_id(
     selected_model: str | None, *, mode: Literal["mock", "live"] | None = None
 ) -> str:
     """Resolves a logical tier or legacy alias to the active Gemini provider model ID."""
     raw = (selected_model or settings.model_name).strip()
-    is_live = (
-        mode == "live"
-        if mode is not None
-        else settings.gemini_api_key.strip() not in _OFFLINE_GEMINI_KEYS
-    )
-    if not is_live:
+    if not (_has_live_key() if mode is None else mode == "live"):
         return {
             "fast_tier": settings.fast_model_name,
             "reasoning_tier": settings.complex_model_name,
@@ -87,9 +97,20 @@ def resolve_provider_model_id(
     return raw
 
 
+def model_on_record(selected: str | None, tokens: int) -> str | None:
+    """What a signed record names as the model: without a key, none was asked."""
+    return selected if tokens or _has_live_key() else "deterministic-rules-zero-token"
+
+
 def get_model_pricing(model_name: str | None) -> ModelPricing:
-    """Returns catalog pricing for a model name, falling back to configured Settings."""
-    return MODEL_PRICING_CATALOG.get(model_name or "") or ModelPricing(
+    """The price of the model that a name or tier stands for, else the one in the settings."""
+    used = resolve_provider_model_id(model_name) if model_name else ""
+    used = _ANSWERED_BY.get(used, used)
+    if used in _PRICES_UNTIL:
+        last_day, price = _PRICES_UNTIL[used]
+        if datetime.now(UTC).date() <= last_day:
+            return price
+    return MODEL_PRICING_CATALOG.get(used) or ModelPricing(
         model_name or settings.model_name,
         settings.input_cost_per_1m_usd,
         settings.output_cost_per_1m_usd,

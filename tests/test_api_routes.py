@@ -186,9 +186,9 @@ def test_demo_ui_health_and_malaysian_fixtures_endpoints():
         audit_data = audit_res.json()
         assert audit_data["overall_risk"] == expected_risk
         assert audit_data["telemetry"]["is_verified_grounded"] is True
-        assert audit_data["telemetry"]["total_tokens"] > 0
-        assert audit_data["telemetry"]["estimated_cost_usd"] > 0.0
-        assert audit_data["telemetry"]["estimated_cost_myr"] > 0.0
+        assert audit_data["telemetry"]["total_tokens"] == 0  # no model was asked
+        assert audit_data["telemetry"]["estimated_cost_usd"] == 0
+        assert audit_data["telemetry"]["estimated_cost_myr"] == 0
 
     missing_res = client.get("/fixtures/non_existent_fixture")
     assert missing_res.status_code == 404

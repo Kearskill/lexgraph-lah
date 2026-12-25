@@ -124,6 +124,7 @@ from lexgraph_lah.telemetry.cost_tracker import (
     compute_telemetry_summary,
     default_bnm_fx_provider,
     default_tenant_budget_tracker,
+    model_on_record,
 )
 from lexgraph_lah.telemetry.tracer import (
     ComplianceSpanRecord,
@@ -530,7 +531,7 @@ def _finalize_audit_response(
                 "estimated_cost_usd": tel.estimated_cost_usd,
                 "estimated_cost_myr": tel.estimated_cost_myr,
                 "total_tokens": tel.total_tokens,
-                "model_used": mdl,
+                "model_used": model_on_record(mdl, tel.total_tokens),
                 "trace_id": sid,
             }
         )
