@@ -46,8 +46,8 @@
         },
         "lexgraphLah.tcvMyr": {
           "type": "string",
-          "default": "500000.00",
-          "description": "Default Total Contract Value (MYR) for cap & stamp-duty analysis."
+          "default": "",
+          "description": "Total contract value (MYR) for liability caps and stamp duty. Empty: not known."
         }
       }
     }

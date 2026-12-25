@@ -13,7 +13,7 @@ function readConfig() {
     initializationOptions: {
       asOfDate: cfg.get("asOfDate", ""),
       territory: cfg.get("territory", "All Malaysia"),
-      tcvMyr: cfg.get("tcvMyr", "500000.00"),
+      tcvMyr: cfg.get("tcvMyr", ""),
     },
   };
 }
