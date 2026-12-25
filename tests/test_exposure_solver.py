@@ -20,10 +20,16 @@ from lexgraph_lah.exposure import (
     evaluate_penalty_lattice,
     solve_quantitative_exposure,
 )
+from lexgraph_lah.exposure.stamp_duty import (
+    _is_waived,
+    _late_penalty,
+    _months_after,
+)
 from lexgraph_lah.exposure.witnesses import (
     assess_lad_risk,
     build_cap_illusion_witnesses,
 )
+from lexgraph_lah.schemas.domain import TerritorialScope
 from lexgraph_lah.security.attestation_ledger import AttestationLedger
 from lexgraph_lah.telemetry.cost_tracker import default_bnm_fx_provider
 
@@ -579,3 +585,68 @@ def test_fines_count_only_for_laws_that_fit_the_contract(
 ) -> None:
     report = solve_quantitative_exposure(ExposureCalculationRequest(raw_text=text))
     assert {p.regime_code for p in report.regime_penalties} == laws
+
+
+@pytest.mark.parametrize(
+    ("start", "months", "end"),
+    [
+        (date(2025, 1, 31), 1, date(2025, 2, 28)),
+        (date(2025, 10, 15), 3, date(2026, 1, 15)),
+        (date(2025, 8, 31), 3, date(2025, 11, 30)),
+        (date(2025, 9, 30), 3, date(2025, 12, 30)),
+    ],
+)
+def test_months_follow_the_calendar(start: date, months: int, end: date) -> None:
+    assert _months_after(start, months) == end
+
+
+@pytest.mark.parametrize(
+    ("days", "stamped", "due", "penalty", "bracket"),
+    [
+        (92, date(2025, 1, 1), date(2024, 10, 1), "1000.00", "UP_TO_3_MONTHS"),
+        (93, date(2025, 1, 2), date(2024, 10, 1), "2000.00", "OVER_3_MONTHS"),
+        (90, date(2025, 6, 1), None, "1000.00", "UP_TO_3_MONTHS"),
+        (91, date(2025, 6, 1), None, "2000.00", "OVER_3_MONTHS"),
+        (90, date(2024, 12, 31), None, "500.00", "UP_TO_3_MONTHS"),
+        (180, date(2024, 12, 31), None, "1000.00", "OVER_3_MONTHS"),
+        (181, date(2024, 12, 31), None, "2000.00", "OVER_3_MONTHS"),
+    ],
+)
+def test_the_late_penalty_changes_on_the_exact_day(
+    days: int, stamped: date, due: date | None, penalty: str, bracket: str
+) -> None:
+    found = _late_penalty(Decimal("10000.00"), days, stamped=stamped, due=due)
+    assert found == (Decimal(penalty), bracket)
+
+
+def test_the_waiver_covers_its_first_and_last_days() -> None:
+    first, last = date(2026, 1, 1), date(2026, 12, 31)
+    assert _is_waived(date(2023, 1, 1), first)
+    assert _is_waived(date(2025, 12, 31), last)
+    assert not _is_waived(date(2022, 12, 31), first)
+    assert not _is_waived(date(2026, 1, 1), first)
+    assert not _is_waived(date(2025, 12, 31), date(2025, 12, 31))
+    assert not _is_waived(date(2025, 12, 31), date(2027, 1, 1))
+    assert not _is_waived(None, first)
+
+
+def test_an_assessment_cites_only_what_applies_to_it() -> None:
+    def assess(day: date, scope: TerritorialScope, paid: str) -> str:
+        found = calculate_stamp_duty(
+            instrument_type="service_agreement",
+            principal_value_myr=Decimal("100000.00"),
+            as_of_date=day,
+            execution_date=day,
+            duty_paid_myr=Decimal(paid),
+            territorial_scope=scope,
+        )
+        return " ".join((*found.statutory_citations, *found.notes))
+
+    everywhere, labuan = TerritorialScope.ALL_MALAYSIA, TerritorialScope.LABUAN
+    before = assess(date(2025, 12, 31), everywhere, "0")
+    assert "35A" not in before
+    assert "Labuan" not in before
+    assert "s. 52" in before
+    assert "35A" in assess(date(2026, 1, 1), everywhere, "0")
+    assert "Labuan" in assess(date(2026, 1, 1), labuan, "0")
+    assert "s. 52" not in assess(date(2026, 1, 1), everywhere, "100.00")
