@@ -9,6 +9,8 @@ import pytest
 from lexgraph_lah.compliance.clause_scan import scan_clauses
 from lexgraph_lah.ingestion.clause_split import clause_name, split_clauses
 from lexgraph_lah.ingestion.contract_ast import build_contract_ast
+from lexgraph_lah.lsp import analyze_document
+from lexgraph_lah.lsp.codelens import build_code_lenses
 from lexgraph_lah.schemas.domain import TerritorialScope
 
 _PAY = "The Customer shall pay the fees within 30 days after it receives a correct invoice."
@@ -188,6 +190,32 @@ def test_a_sub_clause_knows_its_heading() -> None:
     assert context["SEC-3.1"] == ""  # clause 3 is a sentence, not a heading
 
 
+def test_a_title_counts_when_a_sentence_follows_it() -> None:
+    text = (
+        f"1. FEES\n{_PAY}\n1.1 {_KEEP}\n1.2 {_PAY}\n2. Data breach. {_KEEP}\n2.1 {_TERM}\n"
+        f"2.2 {_LAW}"
+    )
+    context = {c.clause_id: c.context for c in split_clauses(text)}
+    assert context["SEC-1.1"] == "FEES"
+    assert context["SEC-2.2"] == "Data breach"
+
+
+def test_a_long_clause_is_cut_between_sentences_and_keeps_its_heading() -> None:
+    items = "\n".join(f"({c}) {_KEEP.lower()[:-1]};" for c in "abcdefghijklmnopqrst")
+    text = (
+        f"1. FEES\n{_PAY}\n2. SERVICES\n"
+        + f"{_KEEP * 12}\n" * 2
+        + f"The Supplier shall:\n{items}\n"
+        + f"{_KEEP * 12}\n" * 4
+        + f"3. LAW\n{_LAW}"
+    )
+    clauses = [c for c in split_clauses(text) if c.clause_id.startswith("SEC-2")]
+    assert [c.clause_id for c in clauses][:2] == ["SEC-2", "SEC-2-p2"]
+    assert clauses[0].context == ""
+    assert {c.context for c in clauses[1:]} == {"SERVICES"}
+    assert not any(text[c.start] == "(" for c in clauses)
+
+
 def test_a_finding_quotes_only_its_sub_clause_and_uses_the_heading() -> None:
     text = (
         f"1. FEES\n1.1 {_PAY}\n1.2 {_KEEP}\n2. DATA BREACH\n2.1 {_KEEP}\n"
@@ -222,7 +250,54 @@ def test_a_finding_quotes_only_its_sub_clause_and_uses_the_heading() -> None:
         ("SEC-4", "Article IV Fees", "Article IV"),
         ("SEC-4-2", "4. Fees", "Clause 4"),
         ("SCHEDULE-2", "Schedule 2\nFees", "Schedule 2"),
+        ("SEC-2.0", "Schedule 2: Fees", "Schedule 2"),
+        ("SEC-5.1", "Section 5 Fees\n5.1 The Customer pays.", "Clause 5.1"),
+        ("SEC-4.01", "ARTICLE IV\nFees\n4.01 The Customer pays.", "Clause 4.01"),
     ],
 )
 def test_the_name_of_a_clause(clause_id: str, text: str, name: str) -> None:
     assert clause_name(clause_id, text) == name
+
+
+@pytest.mark.parametrize(
+    ("words", "is_trap"),
+    [
+        (
+            "neither party is liable for any indirect, special or consequential loss.",
+            False,
+        ),
+        ("the Customer is not required to pay a disputed invoice.", False),
+        ("the Processor is not liable for any personal data breach.", True),
+        ("the Processor has no obligations whatsoever under this agreement.", True),
+    ],
+)
+def test_a_general_override_counts_only_for_what_it_is_about(
+    words: str, is_trap: bool
+) -> None:
+    text = (
+        "1. DATA BREACH\n1.1 The Processor shall notify the Controller of a personal data breach "
+        f"within 24 hours.\n1.2 {_KEEP}\n2. AUDIT OF THE ACCOUNTS\n2.1 {_PAY}\n2.2 {_KEEP}\n"
+        f"3. GENERAL\n3.1 Notwithstanding anything to the contrary in this agreement, {words}\n3.2 {_LAW}"
+    )
+    ast, _ = build_contract_ast("contract", raw_text=text)
+    traps = [
+        (t.overriding_clause_id, t.target_clause_id) for t in ast.shadow_override_traps
+    ]
+    assert traps == ([("SEC-3.1", "SEC-1.1")] if is_trap else [])
+
+
+@pytest.mark.parametrize(("clauses", "lenses"), [(8, 9), (60, 2)])
+def test_the_editor_marks_only_clauses_with_findings_in_a_long_contract(
+    clauses: int, lenses: int
+) -> None:
+    breach = "The Processor shall report a personal data breach within 14 days."
+    text = f"1. DATA BREACH\n{breach} {_KEEP}\n" + "\n".join(
+        f"{i}. PART {i}\n{_KEEP}" for i in range(2, clauses + 1)
+    )
+    found, _, exposure = analyze_document("file:///c.txt", text)
+    shown = [
+        lens["command"]["title"]
+        for lens in build_code_lenses("file:///c.txt", text, found, exposure)
+    ]
+    assert len(shown) == lenses
+    assert shown[1].endswith("1 finding(s)")

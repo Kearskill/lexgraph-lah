@@ -42,10 +42,14 @@ _SHORT_CLAUSE = 2000
 _LONG = 6000
 _PIECE = 2500
 _MAX_TITLE, _MAX_LEAD_IN = 80, 160
+_LINE_BREAK_RE = re.compile(r"\n\s*")
 _SAYS_RE = re.compile(
     r"\b(?:shall|must|will|may|is|are|has|have|not|be|agrees?|hendaklah|mesti(?:lah)?|tidak|boleh|adalah|akan)\b",
     re.IGNORECASE,
 )
+_TITLE_END_RE = re.compile(r"[.:]\s|[.:]$|\s[-–—]\s")
+# "(b) ..." or "and ..." belongs to the lines before it.
+_GOES_ON_RE = re.compile(r"\(?[a-z0-9]{1,4}[.)]\s|[a-z]")
 _HEADING_LINE_RE = re.compile(r"^[ \t]*(?P<line>[A-Z][^\n]{2,79})$", re.MULTILINE)
 
 
@@ -100,7 +104,9 @@ def _with_numbers(text: str, written: list[_Start]) -> list[_Start]:
         written = [
             w
             for w in written
-            if w.start in starts or not text[: w.start].rpartition("\n")[2].strip()
+            if w.start in starts
+            or text[max(0, w.start - 80) : w.start].rstrip(" \t\u00a0")[-1:]
+            in {"", "\n"}
         ]
     found, ends = list(written), [*(w.start for w in written[1:]), len(text)]
     at = 0
@@ -133,19 +139,22 @@ def _with_numbers(text: str, written: list[_Start]) -> list[_Start]:
 def _without_items(text: str, marks: list[Mark]) -> list[Mark]:
     """Leaves out the parts of one sentence: "5. The Supplier shall: 5.1 ... 5.2 ..." is one clause."""
     kept: list[Mark] = []
+    ends = [*(m.start for m in marks[1:]), len(text)]
     inside: tuple[int, ...] = ()
     for i, mark in enumerate(marks):
         if inside and _is_part(mark.number, inside):
             continue
         kept.append(mark)
-        inside, later = (), marks[i + 1 :]
-        words = text[mark.end : later[0].start if later else len(text)].rstrip()
+        inside, limit, last = (), mark.start + _SHORT_CLAUSE, i + 1
+        words = text[mark.end : ends[i]].rstrip()
         if words.endswith(":") and _SAYS_RE.search(words[-_SHORT:]):
-            end = next(
-                (m.start for m in later if not _is_part(m.number, mark.number)),
-                len(text),
-            )
-            inside = mark.number if end - mark.start < _SHORT_CLAUSE else ()
+            while (
+                last < len(marks)
+                and marks[last].start < limit
+                and _is_part(marks[last].number, mark.number)
+            ):
+                last += 1
+            inside = mark.number if ends[last - 1] < limit else ()
     return kept
 
 
@@ -164,12 +173,15 @@ def _after(heading: _Start, mark: Mark) -> bool:
 
 def _lead_in(words: str) -> str:
     """The heading or lead-in of a clause for its sub-clauses, "" if it is a sentence of its own."""
-    words = " ".join(words[:_SHORT].split())
-    if words.endswith(":") and len(words) <= _MAX_LEAD_IN:
-        return words.rstrip(" :")
-    words = words.lstrip(" .:-–—")
-    title = re.split(r"[.:]\s|[.:]$|\s[-–—]\s", words, maxsplit=1)[0].strip()
-    return "" if len(title) > _MAX_TITLE or _SAYS_RE.search(title) else title
+    whole = " ".join(words[:_SHORT].split())
+    if whole.endswith(":") and len(whole) <= _MAX_LEAD_IN and len(words) < _SHORT:
+        return whole.rstrip(" :")
+    first_line = words[:_SHORT].strip().partition("\n")[0]
+    for heading in (whole, first_line):  # a heading may have two lines
+        title = _TITLE_END_RE.split(heading.lstrip(" .:-–—"), maxsplit=1)[0].strip()
+        if title and len(title) <= _MAX_TITLE and not _SAYS_RE.search(title):
+            return title
+    return ""
 
 
 def _title(mark: Mark, words: str) -> str:
@@ -191,25 +203,33 @@ def _cut(text: str, start: int, end: int) -> Iterator[tuple[int, int]]:
         if m["line"].rstrip()[-1:] not in {".", ",", ";", ":"}
         and (m["line"].isupper() or m["line"].istitle())
     }
-    lines = (m.end() for m in re.compile(r"\n\s*").finditer(text, start, end))
     first = start
-    for line in lines:
+    for line in (m.end() for m in _LINE_BREAK_RE.finditer(text, start, end)):
         size = line - first
-        if size >= _PIECE or (size >= _PIECE / 5 and line in headings):
+        if (
+            size >= _LONG
+            or (size >= _PIECE and not _GOES_ON_RE.match(text, line))
+            or (size >= _PIECE / 5 and line in headings)
+        ):
             yield _trimmed(text, first, line)
             first = line
     yield _trimmed(text, first, end)
 
 
-def _in_order(text: str, starts: list[_Start]) -> Iterator[tuple[str, int, int, str]]:
-    """The ID, start, end and context of each clause. A bare heading goes with its first sub-clause."""
+def _in_order(
+    text: str, starts: list[_Start]
+) -> Iterator[tuple[str, int, int, str, str]]:
+    """The ID, start, end, context and title of each clause.
+
+    A bare heading goes with its first sub-clause.
+    """
     titles: dict[tuple[int, ...], str] = {}
     begin: int | None = None
     numbered = False  # a list of schedules may stand before clause 1
     for here, after in zip(starts, [*starts[1:], None], strict=False):
         begin = here.start if begin is None else begin
         end = after.start if after else len(text)
-        context = ""
+        context = title = ""
         if here.mark:
             number, words = here.mark.number, text[here.mark.end : end]
             titles = {
@@ -230,7 +250,7 @@ def _in_order(text: str, starts: list[_Start]) -> Iterator[tuple[str, int, int, 
                 continue
         else:
             titles = {}
-        yield here.clause_id, begin, end, context
+        yield here.clause_id, begin, end, context, title
         begin = None
 
 
@@ -240,27 +260,34 @@ def split_clauses(text: str) -> list[ClauseSpan]:
     before = _trimmed(text, 0, starts[0].start if starts else len(text))
     clauses = list(_in_order(text, starts))
     if not starts and before[1] > before[0]:
-        clauses.append(("SEC-1.0", *before, ""))
+        clauses.append(("SEC-1.0", *before, "", ""))
     elif before[1] - before[0] > _MIN_PREAMBLE_CHARS:
-        clauses.insert(0, ("SEC-0.0", *before, ""))
+        clauses.insert(0, ("SEC-0.0", *before, "", ""))
     spans: list[ClauseSpan] = []
     seen: dict[str, int] = {}
-    for clause_id, start, end, context in clauses:
+    for clause_id, start, end, context, title in clauses:
         seen[clause_id] = nth = seen.get(clause_id, 0) + 1
         name = clause_id if nth == 1 else f"{clause_id}-{nth}"
-        for n, (first, last) in enumerate(_cut(text, *_trimmed(text, start, end)), 1):
-            if n == 1 or last > first:
-                part = name if n == 1 else f"{name}-p{n}"
-                spans.append(ClauseSpan(part, first, last, context))
+        first, *later = _cut(text, *_trimmed(text, start, end))
+        spans.append(ClauseSpan(name, *first, context))
+        headed = " - ".join(t for t in (context, title) if t)
+        spans.extend(
+            ClauseSpan(f"{name}-p{n}", *part, headed)
+            for n, part in enumerate(later, 2)
+            if part[1] > part[0]
+        )
     return spans
 
 
 def clause_name(clause_id: str, text: str = "", *, malay: bool = False) -> str:
     """What the contract itself calls a clause ("Section 5.1", "Jadual 2"), for use in its wording."""
-    if m := _NAME_RE.match(text):
+    number = clause_id.removeprefix("SEC-").partition("-")[0]
+    is_clause = clause_id.startswith("SEC-")
+    # "Article 5 Fees" stands before 5.1 when it is the heading of the whole clause 5.
+    is_part = is_clause and "." in number and not number.endswith(".0")
+    if (m := _NAME_RE.match(text)) and not (is_part and "." not in m[2]):
         return f"{m[1].capitalize()} {m[2].upper()}"
-    if clause_id.startswith("SEC-"):
-        number = clause_id.removeprefix("SEC-").partition("-")[0]
+    if is_clause:
         return f"{'Klausa' if malay else 'Clause'} {number}"
     return clause_id
 

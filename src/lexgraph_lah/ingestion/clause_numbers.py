@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 from typing import NamedTuple
 
 _WORDS = frozenset(
@@ -60,6 +61,7 @@ _MEASURE_RE = re.compile(
 _LIST_STYLES = frozenset({"plain", "paren", "roman"})
 _ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50}
 _MAX_TITLE = 80
+_MAX_GOING = 12  # lists within lists, and parts that start again at 1
 
 
 class Mark(NamedTuple):
@@ -207,18 +209,11 @@ def _schedules(text: str) -> list[Mark]:
         and not re.match(r"\s*(?:[,;)]|\.?\s*[a-z])", m["rest"])
         and not re.search(r"(?:\.{3,}|…|\s)\s*\d{1,3}\s*$", m["rest"])
     ]
-    names = [f"{m['word']} {m['label']}".upper() for m in found]
+    # The last line with a name counts: earlier ones are in a list of schedules or are page headers.
+    last = {f"{m['word']}-{m['label']}".upper(): m for m in found}
     return [
-        Mark(
-            m.start("word"),
-            m.end("label"),
-            (),
-            name.replace(" ", "-"),
-            "schedule",
-        )
-        for i, (m, name) in enumerate(zip(found, names, strict=True))
-        # The last line with this name: earlier ones are in a list of schedules or are page headers.
-        if name not in names[i + 1 :]
+        Mark(m.start("word"), m.end("label"), (), name, "schedule")
+        for name, m in last.items()
     ]
 
 
@@ -267,14 +262,14 @@ def clause_marks(text: str) -> list[Mark]:
         elif confirmed or (not mark.inline and (not going or set(mark.number) == {1})):
             rows.append(_Row(mark, size))
             going.append(rows[-1])
-    kept = [
-        mark
-        for i, row in enumerate(rows)
-        if _is_clauses(row, rows[i + 1 :])
-        for mark in row.marks
-        if not mark.listed
-    ]
-    return sorted([*kept, *(m for m in marks if m.style == "schedule")])
+            del going[:-_MAX_GOING]
+    kept = [m for m in marks if m.style == "schedule"]
+    later: set[tuple[int, ...]] = set()
+    for row in reversed(rows):
+        if _is_clauses(row, later):
+            kept.extend(m for m in row.marks if not m.listed)
+        later.update(m.number for m in row.marks)
+    return sorted(kept)
 
 
 def _which(
@@ -290,16 +285,18 @@ def _which(
     return outer if row.is_list or size < min(300, around.usual_size / 2) else inner
 
 
-def _is_clauses(row: _Row, later: Sequence[_Row]) -> bool:
-    """Whether a row of numbers is a row of clauses, not a list or a table of contents."""
+def _is_clauses(row: _Row, later: AbstractSet[tuple[int, ...]]) -> bool:
+    """Whether a row of numbers is a row of clauses, not a list or a table of contents.
+
+    `later` holds the numbers that come after the row.
+    """
     if len(row.marks) < 2:
         return False
     only_top = set(row.styles) == {1} and row.styles[1] in _LIST_STYLES
     if only_top and (row.is_list or (row.resumed and row.usual_size < 600)):
         return False
     if row.usual_size < 90 and len(row.marks) > 3:
-        numbers = {m.number for other in later for m in other.marks}
-        return sum(m.number in numbers for m in row.marks) < 0.7 * len(row.marks)
+        return sum(m.number in later for m in row.marks) < 0.7 * len(row.marks)
     return True
 
 

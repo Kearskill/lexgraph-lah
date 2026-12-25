@@ -22,11 +22,14 @@ from lexgraph_lah.ingestion.clause_facts import (
     clause_metrics,
     is_protective,
     overrides_and_weakens,
+    overrides_protection,
+    protections,
 )
 from lexgraph_lah.ingestion.clause_split import ClauseSpan, split_clauses
 from lexgraph_lah.ingestion.deadlines import (
     extract_numeric_sla_from_text,
 )
+from lexgraph_lah.ingestion.docx_numbers import WordNumbers
 from lexgraph_lah.ingestion.text_canonicalizer import (
     canonicalize_legal_text,
     is_malay,
@@ -305,6 +308,7 @@ def extract_docx_structured(
         if "word/document.xml" not in zf.namelist():
             raise ValueError("Invalid .docx archive: missing word/document.xml")
         root = ET.fromstring(zf.read("word/document.xml"))
+        numbers = WordNumbers(zf)
     body, paras, tbls, pno, lp, tc = (
         root.find(f"{_W_NS}body"),
         list[tuple[int, str]](),
@@ -320,11 +324,19 @@ def extract_docx_structured(
                 or ch.find(f".//{_W_NS}lastRenderedPageBreak") is not None
             ):
                 pno += 1
-            if j := _extract_paragraph_text(ch):
-                paras.append((pno, j))
-                lp = j
+            j, taken_out = (
+                _extract_paragraph_text(ch),
+                f"{_W_NS}pPr/{_W_NS}rPr/{_W_NS}del",
+            )
+            number = numbers.next(ch) if j or ch.find(taken_out) is None else ""
+            if j:
+                shown = f"{number} {j}" if number else j
+                paras.append((pno, shown))
+                lp = shown if number[:1].isalpha() else j  # "Schedule 1", not "1."
         elif ch.tag == f"{_W_NS}tbl" and (rows := _extract_table_rows(ch)):
             tc += 1
+            for cell_paragraph in ch.iter(f"{_W_NS}p"):
+                numbers.next(cell_paragraph)
             hm = _MOD_RES["sched_hdr"].match(lp)
             sm = (
                 hm
@@ -822,23 +834,29 @@ def build_contract_ast(
             sc.clause_id,
             [f"SEC-{m.group(1)}" for m in _MOD_RES["clause_ref"].finditer(sc.text)],
         )
+        nh_ov, _ = extract_numeric_sla_from_text(sc.text)
+        abroad = bool(sc.extracted_metrics.get("foreign_venue_detected"))
+        # A deadline in the overriding clause replaces the one it overrides.
+        late = nh_ov is not None and nh_ov > 72.0
+        weakens = overrides_and_weakens(sc.text)
         if not tgts and _has_kw(
             trig.lower(), "anything to the contrary|peruntukan lain|perjanjian"
         ):
+            # It overrides the whole agreement: only what it is about counts.
+            weakens = overrides_protection(sc.text)
+            late = late and "incident_notice_max_hours" in sc.extracted_metrics
             tgts = [
                 oc.clause_id
                 for oc in clauses
                 if oc.clause_id != sc.clause_id
-                and is_protective(in_context(oc.text, oc.context))
+                and (
+                    protections(in_context(oc.text, oc.context))
+                    or (abroad and oc.extracted_metrics.get("malaysia_venue_or_law"))
+                )
             ]
-        nh_ov, _ = extract_numeric_sla_from_text(sc.text)
-        weakens = overrides_and_weakens(sc.text)
-        abroad = bool(sc.extracted_metrics.get("foreign_venue_detected"))
         for tid in dict.fromkeys(tgts):
             if tid in c_by_id:
                 target = c_by_id[tid]
-                # A deadline in the overriding clause replaces the one it overrides.
-                late = nh_ov is not None and nh_ov > 72.0
                 ho = (
                     (weakens and is_protective(in_context(target.text, target.context)))
                     or (
