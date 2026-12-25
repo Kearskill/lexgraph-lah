@@ -109,3 +109,17 @@ def test_a_packet_never_leaves_a_contract_out_silently(name: str) -> None:
     for read in (extract_deal_room_docs_from_zip, extract_contracts_from_zip_archive):
         with pytest.raises(ValueError, match=r"'SLA\.\w+' can't be read"):
             read(packet)
+
+
+def test_a_folder_check_names_what_it_could_not_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "msa.txt").write_text(CAP, encoding="utf-8")
+    (tmp_path / "SLA.doc").write_bytes(OLD_WORD)
+    (tmp_path / "~$msa.docx").write_bytes(b"lock file of Word")
+    assert run_cli(["audit", str(tmp_path), "--format", "json"]) in (0, 1)
+    shown = capsys.readouterr()
+    json.loads(shown.out)
+    assert "Not checked" in shown.err
+    assert "SLA.doc" in shown.err
+    assert "~$" not in shown.err

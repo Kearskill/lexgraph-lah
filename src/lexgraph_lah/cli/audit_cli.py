@@ -27,6 +27,7 @@ from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.core.clock import today
 from lexgraph_lah.core.ooxml_edit import find_copy
+from lexgraph_lah.core.text_files import UNREADABLE_SUFFIXES
 from lexgraph_lah.graph.deontic_solver import (
     ALL_SUPPORTED_REGIMES,
     DeonticEnvelopeResolver,
@@ -140,20 +141,25 @@ def add_args_dsl(
         parser.add_argument(*names, **kw)
 
 
+def _contracts_in(folder: Path) -> list[Path]:
+    """The files that can be checked. Names the documents that can't."""
+    contracts = list[Path]()
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file() or path.name.startswith("~$"):  # Word's lock files
+            continue
+        if (ext := path.suffix.lower()) in _SUPPORTED_EXTS:
+            contracts.append(path)
+        elif ext in UNREADABLE_SUFFIXES:
+            print(f"Not checked: {path}. Save it as .docx first.", file=sys.stderr)
+    return contracts
+
+
 def _discover_target_files(raw_paths: list[str]) -> list[Path]:
     found, seen = list[Path](), set[Path]()
     for raw in raw_paths:
         if not (p := Path(raw)).exists():
             raise FileNotFoundError(f"Audit path not found: {raw}")
-        for ch in (
-            [p]
-            if p.is_file()
-            else [
-                c
-                for c in sorted(p.rglob("*"))
-                if c.is_file() and c.suffix.lower() in _SUPPORTED_EXTS
-            ]
-        ):
+        for ch in [p] if p.is_file() else _contracts_in(p):
             if (res := ch.resolve()) not in seen:
                 seen.add(res)
                 found.append(ch)
