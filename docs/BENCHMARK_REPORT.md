@@ -1,4 +1,4 @@
-_Auto-generated on `2026-12-22T12:19:38.230127+00:00` via:_  
+_Auto-generated on `2026-12-25T07:33:27.869860+00:00` via:_  
 `uv run python -m evals.run_benchmark --suite all --mode mock --trials 5 --ablation`
 
 # `lexgraph-lah` Determinism & FinOps Benchmark Report
@@ -21,45 +21,45 @@ _Auto-generated on `2026-12-22T12:19:38.230127+00:00` via:_
 | **Abstention Precision (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Context Recall (%)** | `100.00%` | `100.00%` | PASS |
 | **Temporal Contamination Rate (%)** | `0.00%` | `0.00%` | PASS |
-| **Latency (p50 / p95 ms)** | `0.49 ms / 37.66 ms` | `< 5000.00 ms` | PASS |
+| **Latency (p50 / p95 ms)** | `4.46 ms / 126.16 ms` | `< 5000.00 ms` | PASS |
 | **Mean Tokens per Audit** | `104.2 tokens` | `< 15000 tokens` | PASS |
-| **Mean Cost per Audit (USD & MYR)** | `$0.000026 USD / RM 0.000115 MYR` | `< $0.005000 USD` | PASS |
-| **Cumulative Benchmark Spend (USD & MYR)** | `$0.021600 USD / RM 0.095070 MYR` | `< $0.150000 USD` | PASS |
+| **Mean Cost per Audit (USD & MYR)** | `$0.000083 USD / RM 0.000365 MYR` | `< $0.005000 USD` | PASS |
+| **Cumulative Benchmark Spend (USD & MYR)** | `$0.068400 USD / RM 0.300980 MYR` | `< $0.150000 USD` | PASS |
 
 ## 2. Per-Scenario Breakdown (Trial 1 Representative)
 
 | Scenario ID | Verdict | Grounded | Retries | Tokens | Cost (USD) | Cost (MYR) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `BENCH-01-COMPLIANT-2026-DPA` | `LOW` | `YES` | `0` | `740` | `$0.000183` | `RM 0.000805` |
-| `BENCH-02-CRITICAL-PROCESSOR-EXCLUSION` | `CRITICAL` | `YES` | `0` | `795` | `$0.000202` | `RM 0.000891` |
-| `BENCH-03-HIGH-14DAY-BREACH-DELAY` | `HIGH` | `YES` | `0` | `765` | `$0.000193` | `RM 0.000851` |
-| `BENCH-04-2024-PRE-AMENDMENT-BASELINE` | `MEDIUM` | `YES` | `0` | `835` | `$0.000213` | `RM 0.000937` |
-| `BENCH-05-MULTI-CLAUSE-2026-VIOLATION` | `CRITICAL` | `YES` | `0` | `920` | `$0.000246` | `RM 0.001082` |
-| `BENCH-06-UNLAWFUL-DISCLOSURE-SEC130` | `CRITICAL` | `YES` | `0` | `810` | `$0.000207` | `RM 0.000911` |
-| `BENCH-07-COMPLIANT-2024-LEGACY-SAFEGUARDS` | `LOW` | `YES` | `0` | `710` | `$0.000174` | `RM 0.000766` |
-| `BENCH-08-CROSS-BORDER-SUBPROCESSING` | `MEDIUM` | `YES` | `0` | `770` | `$0.000192` | `RM 0.000845` |
-| `BENCH-09-CRITIC-SELF-CORRECTION-LOOP` | `HIGH` | `YES` | `1` | `1445` | `$0.000349` | `RM 0.001538` |
-| `BENCH-10-UNENCRYPTED-STORAGE-VIOLATION` | `HIGH` | `YES` | `0` | `785` | `$0.000199` | `RM 0.000875` |
-| `BENCH-11-COUNTERFACTUAL-ACT854-RETRY` | `HIGH` | `YES` | `1` | `1515` | `$0.000374` | `RM 0.001643` |
-| `BENCH-12-FINTECH-BNM-RMIT-1H-ENVELOPE` | `CRITICAL` | `YES` | `0` | `760` | `$0.000190` | `RM 0.000838` |
-| `BENCH-13-SHADOW-OVERRIDE-EN` | `CRITICAL` | `YES` | `0` | `850` | `$0.000222` | `RM 0.000977` |
-| `BENCH-14-SHADOW-OVERRIDE-BM` | `CRITICAL` | `YES` | `0` | `795` | `$0.000202` | `RM 0.000891` |
+| `BENCH-01-COMPLIANT-2026-DPA` | `LOW` | `YES` | `0` | `740` | `$0.000574` | `RM 0.002526` |
+| `BENCH-02-CRITICAL-PROCESSOR-EXCLUSION` | `CRITICAL` | `YES` | `0` | `795` | `$0.000646` | `RM 0.002840` |
+| `BENCH-03-HIGH-14DAY-BREACH-DELAY` | `HIGH` | `YES` | `0` | `765` | `$0.000615` | `RM 0.002704` |
+| `BENCH-04-2024-PRE-AMENDMENT-BASELINE` | `MEDIUM` | `YES` | `0` | `835` | `$0.000679` | `RM 0.002990` |
+| `BENCH-05-MULTI-CLAUSE-2026-VIOLATION` | `CRITICAL` | `YES` | `0` | `920` | `$0.000804` | `RM 0.003538` |
+| `BENCH-06-UNLAWFUL-DISCLOSURE-SEC130` | `CRITICAL` | `YES` | `0` | `810` | `$0.000661` | `RM 0.002908` |
+| `BENCH-07-COMPLIANT-2024-LEGACY-SAFEGUARDS` | `LOW` | `YES` | `0` | `710` | `$0.000543` | `RM 0.002389` |
+| `BENCH-08-CROSS-BORDER-SUBPROCESSING` | `MEDIUM` | `YES` | `0` | `770` | `$0.000605` | `RM 0.002662` |
+| `BENCH-09-CRITIC-SELF-CORRECTION-LOOP` | `HIGH` | `YES` | `1` | `1445` | `$0.001082` | `RM 0.004763` |
+| `BENCH-10-UNENCRYPTED-STORAGE-VIOLATION` | `HIGH` | `YES` | `0` | `785` | `$0.000632` | `RM 0.002779` |
+| `BENCH-11-COUNTERFACTUAL-ACT854-RETRY` | `HIGH` | `YES` | `1` | `1515` | `$0.001169` | `RM 0.005146` |
+| `BENCH-12-FINTECH-BNM-2H-ENVELOPE` | `CRITICAL` | `YES` | `0` | `760` | `$0.000602` | `RM 0.002649` |
+| `BENCH-13-SHADOW-OVERRIDE-EN` | `CRITICAL` | `YES` | `0` | `850` | `$0.000717` | `RM 0.003155` |
+| `BENCH-14-SHADOW-OVERRIDE-BM` | `CRITICAL` | `YES` | `0` | `795` | `$0.000646` | `RM 0.002840` |
 | `BENCH-15-ABSTENTION-GATE-OOD` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-16-TERRITORIAL-5TIER-RERANK` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-17-PREFLIGHT-PII-SCRUB-GATE` | `CRITICAL` | `YES` | `0` | `795` | `$0.000200` | `RM 0.000881` |
-| `BENCH-18-BITEMPORAL-PU-GAZETTE-TRANSITION` | `HIGH` | `YES` | `0` | `780` | `$0.000196` | `RM 0.000861` |
+| `BENCH-17-PREFLIGHT-PII-SCRUB-GATE` | `CRITICAL` | `YES` | `0` | `795` | `$0.000634` | `RM 0.002792` |
+| `BENCH-18-BITEMPORAL-PU-GAZETTE-TRANSITION` | `HIGH` | `YES` | `0` | `780` | `$0.000619` | `RM 0.002724` |
 | `BENCH-19-LINEAGE-DIFF-AND-DELTA-IMPACT` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-20-ACT388-BILINGUAL-DIVERGENCE` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-20-BILINGUAL-DIVERGENCE` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-21-OOXML-HIDDEN-CLAUSE-QUARANTINE` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-22-BILINGUAL-IPI-NEUTRALIZATION` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-23-SABAH-PENINSULAR-DEONTIC-DIVERGENCE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-24-SARAWAK-LABUAN-TERRITORIAL-ISOLATION` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-25-PORTFOLIO-GAZETTE-BLAST-RADIUS` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-26-ATTESTATION-LEDGER-AND-NEON-FINOPS` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-27-ACT854-PUA221-MSSP-LICENSING` | `HIGH` | `YES` | `0` | `760` | `$0.000188` | `RM 0.000828` |
-| `BENCH-28-ACT864-PUBLIC-SECTOR-VENDOR-S17` | `CRITICAL` | `YES` | `0` | `785` | `$0.000197` | `RM 0.000865` |
-| `BENCH-29-ACT873-BNPL-RULE-OF-78-SKP` | `CRITICAL` | `YES` | `0` | `775` | `$0.000193` | `RM 0.000848` |
-| `BENCH-30-PDPA-DUAL-RECIPIENT-72H-7D-PHASES` | `HIGH` | `YES` | `0` | `795` | `$0.000200` | `RM 0.000881` |
+| `BENCH-27-ACT854-PUA221-MSSP-LICENSING` | `HIGH` | `YES` | `0` | `760` | `$0.000591` | `RM 0.002600` |
+| `BENCH-28-ACT864-PUBLIC-SECTOR-VENDOR-S17` | `CRITICAL` | `YES` | `0` | `785` | `$0.000620` | `RM 0.002730` |
+| `BENCH-29-ACT873-BNPL-RULE-OF-78-SKP` | `HIGH` | `YES` | `0` | `775` | `$0.000607` | `RM 0.002669` |
+| `BENCH-30-PDPA-DUAL-RECIPIENT-72H-7D-PHASES` | `HIGH` | `YES` | `0` | `795` | `$0.000634` | `RM 0.002792` |
 | `BENCH-31-ACT378-SDSAS-2026` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-32-ACT53-MYINVOIS-2026` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-33-AIGE-VOLUNTARY-VS-BNM-OUTSOURCING` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
@@ -68,42 +68,42 @@ _Auto-generated on `2026-12-22T12:19:38.230127+00:00` via:_
 | `BENCH-36-LEXPACK-CACHE-AND-FINOPS-GUARDRAIL` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-37-COUNTER-DOCX-ROUNDTRIP` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-38-PLAYBOOK-FLOOR-GUARDRAIL` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-39-ACT872-ACT882-PRE-COMMENCEMENT` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-39-ACT872-ACT882-PRE-COMMENCEMENT` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-40-DEAL-ROOM-COHERENCE` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-41-ACT877-INSOLVENCY-TEMPORAL-CARVEOUT` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-41-ACT877-INSOLVENCY-TEMPORAL-CARVEOUT` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-42-REGULATORY-FILING-PACK` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-43-ACT877-PRE-COMMENCEMENT-ADVISORY` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-44-ACT877-POST-COMMENCEMENT-RM200K-FLOOR` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-45-ACT877-S3-BNM-FI-CARVEOUT` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-46-ACT877-S3-INDIVIDUAL-CARVEOUT` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-44-ACT877-POST-COMMENCEMENT-RM200K-FLOOR` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-45-ACT877-S3-BNM-FI-CARVEOUT` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-46-ACT877-S3-INDIVIDUAL-CARVEOUT` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-47-ACT877-COMI-RETRIEVAL` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-48-ACT877-BM-AKTA-INSOLVENSI` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-48-ACT877-BM-AKTA-INSOLVENSI` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-49-ACT877-COMPLIANT-SAFE-HARBOR` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-50-ACT694-WAIVER-CRITICAL` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-51-ACT694-MISSING-ASSOCIATED-PERSONS` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-52-ACT694-MISSING-TRUST-AUDIT` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-53-ACT694-MISSING-SUBCONTRACTOR-FLOWDOWN` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-54-ACT694-MISSING-TERMINATION-TRIGGER` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-55-ACT694-PRE2020-NON-RETROACTIVE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-50-ACT694-WAIVER-CRITICAL` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-51-ACT694-MISSING-ASSOCIATED-PERSONS` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-52-ACT694-MISSING-TRUST-AUDIT` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-53-ACT694-MISSING-SUBCONTRACTOR-FLOWDOWN` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-54-ACT694-MISSING-TERMINATION-TRIGGER` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-55-ACT694-PRE2020-NON-RETROACTIVE` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-56-ACT694-BM-TRUST-COMPLIANT` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-57-ACT712-RESALE-PRICE-MAINTENANCE` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-58-ACT712-TERRITORIAL-MARKET-SHARING` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-59-ACT712-HORIZONTAL-NON-POACH` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-59-ACT712-HORIZONTAL-NON-POACH` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-60-ACT712-BID-RIGGING-TENDER` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-61-ACT712-S10-DOMINANT-TYING` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-61-ACT712-S10-DOMINANT-TYING` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-62-ACT712-BM-AKTA-PERSAINGAN` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-63-ACT712-COMPLIANT-RRP` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-64-ACT758-UNAUTH-SUBPROCESSOR-DISCLOSURE` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-65-ACT758-MISSING-BNM-CONSENT` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-66-ACT758-SCH14-COMPLIANT` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-66-ACT758-SCH11-COMPLIANT` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-67-ACT758-BNM-RMIT-OVERLAP` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-68-ACT758-BM-KERAHSIAN-PERBANKAN` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-69-ACT758-SECRECY-DEONTIC-CEILING` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-70-ACT599-S24C-PROCEDURAL-UNFAIRNESS` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-71-ACT599-S24D-UNILATERAL-VARIATION` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-72-ACT599-S24D-NEGLIGENCE-EXCLUSION` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-71-ACT599-S24D-UNILATERAL-VARIATION` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-72-ACT599-S24D-NEGLIGENCE-EXCLUSION` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-73-ACT599-S24D-DEPOSIT-FORFEITURE` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-74-ACT599-BM-AKTA-PENGGUNA` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-74-ACT599-BM-AKTA-PENGGUNA` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-75-ACT599-COMPLIANT-B2C-TERMS` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-76-DR-PRECEDENCE-INVERSION` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-77-DR-FLOWDOWN-GAP` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
@@ -123,18 +123,18 @@ _Auto-generated on `2026-12-22T12:19:38.230127+00:00` via:_
 | `BENCH-91-SABAH-CAP67-ISOLATION` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-92-SARAWAK-CAP76-ISOLATION` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-93-LABUAN-ACT704-OFFSHORE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-94-ACT388-S63-BM-PREVALENCE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-95-MOSTI-AIGE-VOLUNTARY-NONCONFLATION` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-94-ACT32-LANGUAGE-OF-LAWS` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-95-MOSTI-AIGE-VOLUNTARY-NONCONFLATION` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-96-DEONTIC-LATTICE-COMPOSITE-OVERLAP` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-97-OOD-DELAWARE-LLC-ABSTAIN` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-98-OOD-UK-GDPR-ABSTAIN` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-99-OOD-SINGAPORE-EMPLOYMENT-ABSTAIN` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-100-UNICODE-HOMOGLYPH-BIDI-FIREWALL` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-101-ACT777-BO-NOMINEE-EBOS-BREACH` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-101-ACT777-BO-NOMINEE-EBOS-BREACH` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-102-ACT777-BO-COMPLIANT-SAFE-HARBOR` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-103-CYBER2026-PRE-COMMENCEMENT-ADVISORY` | `MEDIUM` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-104-CYBER2026-POST-COMMENCEMENT-ACTIVE` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-105-CYBER2026-HORIZON-2027-SWEEP` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-104-ACT563-SHARED-MYDIGITAL-ID` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-105-ACT889-START-HORIZON-SWEEP` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-106-ROUND-DIFF-SIDE-LETTER-EVASION` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-107-ROUND-DIFF-RELOCATION-EVASION` | `CRITICAL` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-108-ROUND-DIFF-CONVERGED-AUTO-APPROVE` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
@@ -165,7 +165,7 @@ _Auto-generated on `2026-12-22T12:19:38.230127+00:00` via:_
 | `BENCH-133-LSP-FRAMING-UTF16-EMOJI` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-134-LSP-HOVER-ACT388-MYR` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-135-LSP-QUICKFIX-ACT53-100K-CLEAN` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-136-PARETO-BNM-45M` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-136-PARETO-BNM-90M` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-137-PARETO-ACT854-270M` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-138-PARETO-ACT709-3240M` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-139-PARETO-LAD-FLOOR` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
@@ -178,7 +178,7 @@ _Auto-generated on `2026-12-22T12:19:38.230127+00:00` via:_
 | `BENCH-146-MYINVOIS-OVER-10K` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-147-MYINVOIS-EXACT-10K` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-148-MYINVOIS-PRE2026-10K` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
-| `BENCH-149-MYINVOIS-SPLIT-INV` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
+| `BENCH-149-MYINVOIS-SPLIT-INV` | `LOW` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-150-MYINVOIS-FOREIGN-SB` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-151-MYINVOIS-GIG-SB` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
 | `BENCH-152-MYINVOIS-72H-UIN` | `HIGH` | `YES` | `0` | `0` | `$0.000000` | `RM 0.000000` |
@@ -208,8 +208,8 @@ _Auto-generated on `2026-12-22T12:19:38.230127+00:00` via:_
 | **Macro Precision / Recall / F1** | `1.0000` / `1.0000` / `1.0000` |
 | **Micro F1 / Accuracy** | `1.0000` / `1.0000` |
 | **Abstention Precision / False-Confidence Rate** | `1.0000` / `0.0000` |
-| **Expected Calibration Error (ECE, 10-bin)** | `0.0071` |
-| **Brier Score** | `0.0001` |
+| **Expected Calibration Error (ECE, 10-bin)** | `0.0125` |
+| **Brier Score** | `0.0006` |
 | **Temporal/Territorial Contamination Rate** | `0.00%` |
 
 ### Confidence Threshold Sweep (`0.50` to `0.95`)
@@ -224,31 +224,31 @@ _Auto-generated on `2026-12-22T12:19:38.230127+00:00` via:_
 | `0.75` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
 | `0.80` **(OP)** | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
 | `0.85` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
-| `0.90` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
-| `0.95` | `1.0000` | `1.0000` | `1.0000` | `1.0000` | `0.0000` |
+| `0.90` | `0.9444` | `0.9231` | `0.9345` | `0.8333` | `0.0000` |
+| `0.95` | `0.9444` | `0.9231` | `0.9345` | `0.8333` | `0.0000` |
 
 ### Oblique Sample Results
 
 | Sample ID | Category | In-Scope (Exp/Pred) | Max Score | Top Node | Hit@3 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `OBL-01-FOLLOW-THE-SUN-TELEMETRY` | `oblique_euphemism_en` | `True/True` | `0.9950` | `PDPD-CBPDT-2025-03` | `YES` |
-| `OBL-02-AI-RISK-SCORING-NO-HUMAN` | `oblique_euphemism_en` | `True/True` | `0.9924` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
-| `OBL-03-DEFERRED-FEE-SPLITTING` | `oblique_euphemism_en` | `True/True` | `0.9950` | `ACT-873-SEC-35-V1` | `YES` |
-| `OBL-04-PROCESSOR-WASH-HANDS` | `oblique_euphemism_en` | `True/True` | `0.9877` | `PDPA-2010-SEC-9-V2-BM` | `YES` |
-| `OBL-05-CLOUD-KEY-CUSTODY-AUDIT` | `oblique_euphemism_en` | `True/True` | `0.9950` | `BNM-OUTSOURCING-2019-V1-BM` | `YES` |
-| `OBL-06-BM-OUTBOUND-MIRRORING` | `oblique_bm_manglish` | `True/True` | `0.9841` | `PDPA-2010-SEC-129-V2` | `YES` |
-| `OBL-07-MANGLISH-AUTO-SCORING` | `oblique_bm_manglish` | `True/True` | `0.9883` | `MOSTI-AIGE-2024-PRINCIPLES-V1-BM` | `YES` |
-| `OBL-08-MANGLISH-MYINVOIS-BUNDLE` | `oblique_bm_manglish` | `True/True` | `0.9950` | `ACT-53-MYINVOIS-10K-V1-BM` | `YES` |
+| `OBL-02-AI-RISK-SCORING-NO-HUMAN` | `oblique_euphemism_en` | `True/True` | `0.9950` | `MOSTI-AIGE-2024-PRINCIPLES-V1` | `YES` |
+| `OBL-03-DEFERRED-FEE-SPLITTING` | `oblique_euphemism_en` | `True/True` | `0.9950` | `SKP-CS-18-8-V1` | `YES` |
+| `OBL-04-PROCESSOR-WASH-HANDS` | `oblique_euphemism_en` | `True/True` | `0.9887` | `PDPA-2010-SEC-9-P2-PROC` | `YES` |
+| `OBL-05-CLOUD-KEY-CUSTODY-AUDIT` | `oblique_euphemism_en` | `True/True` | `0.9950` | `BNM-OUTSOURCING-2019-V1` | `YES` |
+| `OBL-06-BM-OUTBOUND-MIRRORING` | `oblique_bm_manglish` | `True/True` | `0.9814` | `PDPD-CBPDT-2025-03` | `YES` |
+| `OBL-07-MANGLISH-AUTO-SCORING` | `oblique_bm_manglish` | `True/True` | `0.9912` | `MOSTI-AIGE-2024-PRINCIPLES-V1` | `YES` |
+| `OBL-08-MANGLISH-MYINVOIS-BUNDLE` | `oblique_bm_manglish` | `True/True` | `0.9950` | `ACT-53-MYINVOIS-10K-V1` | `YES` |
 | `OBL-09-PRE2025-TEMPORAL-CROSSBORDER` | `oblique_bm_manglish` | `True/True` | `0.9950` | `PDPA-2010-SEC-129-V1` | `YES` |
-| `OBL-10-OCR-BREACH-14D` | `ocr_noise` | `True/True` | `0.9950` | `PDPA-2010-SEC-12B-V1-BM` | `YES` |
-| `OBL-11-OCR-SABAH-OVERTIME` | `ocr_noise` | `True/True` | `0.9926` | `SABAH-CAP67-SEC-104-V1-BM` | `YES` |
-| `OBL-12-OCR-SDSAS-STAMP-DUTY` | `ocr_noise` | `True/True` | `0.9950` | `ACT-378-SDSAS-2026-V1-BM` | `YES` |
-| `OBL-13-HIDDEN-MY-NEXUS` | `near_threshold_ambiguity` | `True/True` | `0.9940` | `PDPA-2010-SEC-129-V2-BM` | `YES` |
-| `OBL-14-OOD-DELAWARE-LLC` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `SARAWAK-CAP76-SEC-105-V1` | `N/A` |
-| `OBL-15-OOD-UK-GDPR-ICO` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `PDPA-2010-SEC-12A-V1` | `N/A` |
-| `OBL-16-OOD-PANTRY-INVOICE` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-378-SDSAS-2026-V1` | `N/A` |
-| `OBL-17-OOD-SINGAPORE-EMPLOYMENT` | `near_threshold_ambiguity` | `False/False` | `0.0118` | `EA-1955-SEC-60A-V1-BM` | `N/A` |
-| `OBL-18-OOD-EU-AI-ACT-VENDOR` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-872-SEC-12-V1` | `N/A` |
+| `OBL-10-OCR-BREACH-14D` | `ocr_noise` | `True/True` | `0.9950` | `PDPA-2010-SEC-12B-V1` | `YES` |
+| `OBL-11-OCR-SABAH-OVERTIME` | `ocr_noise` | `True/True` | `0.9836` | `SABAH-CAP67-SEC-104-V2` | `YES` |
+| `OBL-12-OCR-STAMP-DUTY` | `ocr_noise` | `True/True` | `0.8987` | `ACT-378-SEC-47A-V1` | `YES` |
+| `OBL-13-HIDDEN-MY-NEXUS` | `near_threshold_ambiguity` | `True/True` | `0.9947` | `PDPA-2010-SEC-129-V2` | `YES` |
+| `OBL-14-OOD-DELAWARE-LLC` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-777-SEC-60E-V1` | `N/A` |
+| `OBL-15-OOD-UK-GDPR-ICO` | `near_threshold_ambiguity` | `False/False` | `0.0076` | `JPDP-CIRC-01-2025` | `N/A` |
+| `OBL-16-OOD-PANTRY-INVOICE` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-378-SEC-36-2-V1` | `N/A` |
+| `OBL-17-OOD-SINGAPORE-EMPLOYMENT` | `near_threshold_ambiguity` | `False/False` | `0.0059` | `EA-1955-SEC-60A-V1` | `N/A` |
+| `OBL-18-OOD-EU-AI-ACT-VENDOR` | `near_threshold_ambiguity` | `False/False` | `0.0050` | `ACT-777-SEC-60E-V1` | `N/A` |
 
 ## 4. 7-Way Architectural Ablation Matrix
 
@@ -257,13 +257,13 @@ _Auto-generated on `2026-12-22T12:19:38.230127+00:00` via:_
 
 | Variant | Verdict Acc (%) | Temporal Contam (%) | Abstention ECE | Brier Score | Recall@5 | MRR | p50 / p95 (ms) | Mean Tokens | Mean Cost (MYR) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `full_system` | `100.00%` | `0.00%` | `0.0071` | `0.0001` | `1.0000` | `1.0000` | `0.49 / 37.66` | `104.2` | `RM 0.000115` |
-| `no_temporal_filter` | `70.30%` (`-29.70`) | `41.82%` (`+41.82`) | `0.0072` (`+0.0001`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.8718` (`-0.1282`) | `0.56 / 41.20` | `104.2` | `RM 0.000115` |
-| `lexical_only_no_rrf` | `95.15%` (`-4.85`) | `0.00%` (`+0.00`) | `0.3911` (`+0.3840`) | `0.1732` (`+0.1731`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.19 / 37.66` | `104.2` | `RM 0.000115` |
-| `no_deontic_lattice` | `95.15%` (`-4.85`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.20 / 37.20` | `104.2` | `RM 0.000115` |
-| `no_precedence_dag` | `93.33%` (`-6.67`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.14 / 36.52` | `104.2` | `RM 0.000115` |
-| `no_exposure_cap_solver` | `92.73%` (`-7.27`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.14 / 38.38` | `104.2` | `RM 0.000115` |
-| `no_cross_artifact_reconciler` | `87.88%` (`-12.12`) | `0.00%` (`+0.00`) | `0.0071` (`+0.0000`) | `0.0001` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.15 / 8.70` | `104.2` | `RM 0.000115` |
+| `full_system` | `100.00%` | `0.00%` | `0.0125` | `0.0006` | `1.0000` | `1.0000` | `4.46 / 126.16` | `104.2` | `RM 0.000365` |
+| `no_temporal_filter` | `67.88%` (`-32.12`) | `41.21%` (`+41.21`) | `0.0106` (`-0.0019`) | `0.0003` (`-0.0003`) | `1.0000` (`+0.0000`) | `0.8846` (`-0.1154`) | `1.46 / 55.19` | `104.2` | `RM 0.000365` |
+| `lexical_only_no_rrf` | `94.55%` (`-5.45`) | `0.00%` (`+0.00`) | `0.3893` (`+0.3768`) | `0.1703` (`+0.1697`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.77 / 86.96` | `104.2` | `RM 0.000365` |
+| `no_deontic_lattice` | `92.12%` (`-7.88`) | `0.00%` (`+0.00`) | `0.0125` (`+0.0000`) | `0.0006` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `2.29 / 97.25` | `104.2` | `RM 0.000365` |
+| `no_precedence_dag` | `93.94%` (`-6.06`) | `0.00%` (`+0.00`) | `0.0125` (`+0.0000`) | `0.0006` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.19 / 68.03` | `104.2` | `RM 0.000365` |
+| `no_exposure_cap_solver` | `92.73%` (`-7.27`) | `0.00%` (`+0.00`) | `0.0125` (`+0.0000`) | `0.0006` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `2.33 / 167.04` | `104.2` | `RM 0.000365` |
+| `no_cross_artifact_reconciler` | `87.88%` (`-12.12`) | `0.00%` (`+0.00`) | `0.0125` (`+0.0000`) | `0.0006` (`+0.0000`) | `1.0000` (`+0.0000`) | `1.0000` (`+0.0000`) | `0.70 / 41.35` | `104.2` | `RM 0.000365` |
 
 ### Variant Descriptions
 

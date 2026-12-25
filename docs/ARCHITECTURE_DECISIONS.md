@@ -1,5 +1,11 @@
 # Architecture Decision Records (`lexgraph-lah`)
 
+> **Corrected since these decisions were written (2026-12-25):**
+> - Which language version counts follows from the National Language Acts 1963/67 [Act 32] s. 6, not from Act 388 s. 63.
+> - Under Act 388 s. 54 a deadline moves past the weekly holiday and public holidays, but not past a Saturday.
+> - The Cybercrimes Act 2026 is Act 889. Its settings and codes are `ACT_889_COMMENCEMENT_DATE` and `ACT_889`, not `CYBERCRIMES_BILL_2026`.
+> - The numbers of nodes, edges and tools below are those of the time. The README has the current ones.
+
 This document captures the core engineering architecture decisions governing `lexgraph-lah`.
 
 ---
