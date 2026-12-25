@@ -42,9 +42,8 @@ class ParetoSynthesisRequest(BaseModel):
     # Empty means the PDPA and the rules of the sectors that the text mentions.
     regimes: list[str] = Field(default_factory=list)
     territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
-    total_contract_value_myr: Decimal = Field(
-        default=Decimal("1000000.00"), ge=Decimal("0.00")
-    )
+    # None means not given: RM1,000,000 is used and `assumptions` says so.
+    total_contract_value_myr: Decimal | None = Field(default=None, ge=Decimal("0.00"))
     counterparty_proposal: NegotiationIssueBounds | None = None
     counsel_ideal: NegotiationIssueBounds | None = None
     use_tenant_playbook: bool = True
@@ -84,6 +83,8 @@ class ParetoFrontierReport(BaseModel):
     territorial_scope: TerritorialScope
     status: Literal["FEASIBLE", "UNSAT_STATUTORY_CONFLICT"]
     statutory_floors: dict[str, str] = Field(default_factory=dict)
+    # Figures that neither the request nor the text gave
+    assumptions: list[str] = Field(default_factory=list)
     packages: list[CounterOfferPackage] = Field(default_factory=list)
     unsat_core: ParetoUnfeasibleCore | None = None
     docx_base64: str | None = None

@@ -17,7 +17,6 @@ from lexgraph_lah.pareto.constraints import (
     StatutoryFloorSpec,
     default_counsel_ideal,
     derive_statutory_floors,
-    infer_counterparty_proposal,
 )
 from lexgraph_lah.pareto.models import (
     CounterOfferPackage,
@@ -26,6 +25,10 @@ from lexgraph_lah.pareto.models import (
     ParetoProfile,
     ParetoSynthesisRequest,
     ParetoUnfeasibleCore,
+)
+from lexgraph_lah.pareto.proposal import (
+    REFERENCE_CONTRACT_VALUE_MYR,
+    read_counterparty_proposal,
 )
 from lexgraph_lah.pareto.z3_encoding import (
     LOCK_MAP,
@@ -100,19 +103,26 @@ def synthesize_pareto_frontier(req: ParetoSynthesisRequest) -> ParetoFrontierRep
     regimes = req.regimes or applicable_regimes(
         req.raw_text, ("ACT_709", "ACT_854", "BNM_RMIT")
     )
+    assumed: list[str] = []
+    if (tcv := req.total_contract_value_myr) is None:
+        tcv = REFERENCE_CONTRACT_VALUE_MYR
+        assumed.append(f"No contract value given: RM{tcv:,.2f} assumed.")
     floors = derive_statutory_floors(
         regimes=regimes,
         as_of_date=req.as_of_date,
         territorial_scope=req.territorial_scope,
-        total_contract_value_myr=req.total_contract_value_myr,
+        total_contract_value_myr=tcv,
         playbook_min_cap_myr=playbook_floor_myr(req.tenant_id, req.use_tenant_playbook),
     )
-    cp = req.counterparty_proposal or infer_counterparty_proposal(
-        req.raw_text, req.total_contract_value_myr
-    )
-    ideal = req.counsel_ideal or default_counsel_ideal(
-        floors, req.total_contract_value_myr
-    )
+    if (cp := req.counterparty_proposal) is None:
+        cp, not_stated = read_counterparty_proposal(req.raw_text, tcv)
+        assumed += not_stated
+    if (ideal := req.counsel_ideal) is None:
+        ideal = default_counsel_ideal(floors, tcv)
+        assumed.append(
+            f"No aims given: a cap of RM{ideal.liability_cap_myr:,.2f} and typical "
+            "terms assumed."
+        )
     cps = to_scaled(cp)
     locked_vals = {
         LOCK_MAP[k]: cps[LOCK_MAP[k]] for k in cp.locked_issues if k in LOCK_MAP
@@ -150,6 +160,7 @@ def synthesize_pareto_frontier(req: ParetoSynthesisRequest) -> ParetoFrontierRep
             territorial_scope=req.territorial_scope,
             status="UNSAT_STATUTORY_CONFLICT",
             statutory_floors=floors.summary,
+            assumptions=assumed,
             unsat_core=ParetoUnfeasibleCore(
                 blocking_constraint_ids=core_ids,
                 blocking_statute_node_ids=nodes,
@@ -177,6 +188,7 @@ def synthesize_pareto_frontier(req: ParetoSynthesisRequest) -> ParetoFrontierRep
         territorial_scope=req.territorial_scope,
         status="FEASIBLE",
         statutory_floors=floors.summary,
+        assumptions=assumed,
         packages=pkgs,
         docx_base64=b64,
         telemetry=tel,

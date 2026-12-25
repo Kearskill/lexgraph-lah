@@ -20,7 +20,13 @@ V21_MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "as_of_date": {"type": "string", "format": "date"},
                 "regimes": {"type": "array", "items": {"type": "string"}},
                 "territorial_scope": {"type": "string", "default": "All Malaysia"},
-                "total_contract_value_myr": {"type": "string", "default": "1000000.00"},
+                "total_contract_value_myr": {
+                    "type": "string",
+                    "description": (
+                        "Contract value in RM. Without it RM1,000,000 is assumed, and "
+                        "`assumptions` in the answer says so."
+                    ),
+                },
                 "counterparty_proposal": {"type": "object"},
                 "compile_docx": {"type": "boolean", "default": False},
                 "tenant_id": {"type": "string", "default": "default-tenant"},

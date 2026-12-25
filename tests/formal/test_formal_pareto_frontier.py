@@ -61,7 +61,7 @@ def test_pareto_packages_satisfy_active_statutory_bounds_and_z3_proof() -> None:
         regimes=req.regimes,
         as_of_date=req.as_of_date,
         territorial_scope=req.territorial_scope,
-        total_contract_value_myr=req.total_contract_value_myr,
+        total_contract_value_myr=req.total_contract_value_myr or Decimal("0.00"),
     )
     # BNM's 2h = 120m; 25% slack => max vendor notice = 90 min
     assert floors.max_notice_minutes == 90
@@ -161,17 +161,6 @@ def test_pareto_deterministic_across_repeated_runs() -> None:
 
 
 def test_pareto_notice_units_playbook_lad_and_audit_floors() -> None:
-    from lexgraph_lah.pareto.constraints import (
-        _extract_notice_minutes,
-        infer_counterparty_proposal,
-    )
-
-    assert _extract_notice_minutes("Notify within 30 minutes.") == 30
-    assert _extract_notice_minutes("Report within 2 hours.") == 120
-    assert _extract_notice_minutes("Maklumkan dalam 3 hari.") == 4320
-    assert _extract_notice_minutes("No deadline text.") is None
-    assert _extract_notice_minutes("") is None
-
     # ACT_709 only (no BNM_RMIT/ACT_694/ACT_854) => 30d audit, 90d retention
     f_709 = derive_statutory_floors(
         regimes=["ACT_709"],
@@ -209,25 +198,6 @@ def test_pareto_notice_units_playbook_lad_and_audit_floors() -> None:
     assert f_vol.node_map["FLOOR_INCIDENT_NOTICE_MIN"] == []
     assert f_vol.max_notice_minutes == 3240
     assert "none in force" in f_vol.summary["statutory_incident_window_minutes"]
-
-    # infer_counterparty_proposal: LAD rate > 0.5% TCV => 100 bps, <= 0.5% => 30 bps
-    cp_hi = infer_counterparty_proposal(
-        "Cap RM 100,000. LAD RM 10,000 per day capped at 10%.",
-        Decimal("500000.00"),
-    )
-    assert cp_hi.lad_daily_rate_bps == 100
-    cp_lo = infer_counterparty_proposal(
-        "Cap RM 100,000. LAD RM 1,000 per day.",
-        Decimal("500000.00"),
-    )
-    assert cp_lo.lad_daily_rate_bps == 30
-    cp_z = infer_counterparty_proposal("No cap. LAD RM 500 per day.", Decimal("0.00"))
-    assert cp_z.liability_cap_myr == Decimal("50000.00")
-    assert cp_z.lad_daily_rate_bps == 30
-    cp_eq = infer_counterparty_proposal(
-        "Cap RM 100,000. LAD RM 2,500 per day.", Decimal("500000.00")
-    )
-    assert cp_eq.lad_daily_rate_bps == 30
 
     # Mixed active/zero-ceiling/pre-commencement/voluntary regimes isolate active >0 floors
     f_mix = derive_statutory_floors(

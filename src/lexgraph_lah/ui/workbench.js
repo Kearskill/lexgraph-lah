@@ -4075,6 +4075,8 @@ async function runParetoPreset() {
         <div class="caption-text" style="margin-top:4px;">${escapeHtml(pk.clause_en)}</div>
         <div class="caption-text muted-text" style="margin-top:2px;">${escapeHtml(pk.clause_bm)}</div>
       </div>
+    `).join('') + (rep.assumptions || []).map((line) => `
+      <div class="caption-text muted-text">${escapeHtml(line)}</div>
     `).join('');
   } catch (err) {
     badge.textContent = 'ERROR';

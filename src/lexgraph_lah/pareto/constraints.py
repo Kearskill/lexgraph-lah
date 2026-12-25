@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from lexgraph_lah.exposure.cap_parser import parse_liability_cap
-from lexgraph_lah.exposure.fx import DEFAULT_FX_RATES_TO_MYR, quantize_myr
+from lexgraph_lah.exposure.fx import quantize_myr
 from lexgraph_lah.exposure.penalty_lattice import evaluate_penalty_lattice
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
@@ -16,11 +14,6 @@ from lexgraph_lah.pareto.models import NegotiationIssueBounds
 from lexgraph_lah.schemas.domain import TerritorialScope
 
 ZERO = Decimal("0.00")
-_NOTICE_RE = re.compile(
-    r"(?:notif(?:y|ication)|report|maklum(?:kan)?|lapor(?:kan)?)[^.\n]{0,70}?"
-    r"(\d+(?:\.\d+)?)\s*(minutes?|mins?|minit|hours?|hrs?|jam|days?|hari)\b",
-    re.IGNORECASE,
-)
 
 
 @dataclass
@@ -36,18 +29,6 @@ class StatutoryFloorSpec:
     node_map: dict[str, list[str]] = field(default_factory=dict)
     citations: list[str] = field(default_factory=list)
     summary: dict[str, str] = field(default_factory=dict)
-
-
-def _extract_notice_minutes(raw_text: str) -> int | None:
-    hits = [
-        int(Decimal(m.group(1)))
-        if (u := m.group(2).lower()).startswith("min")
-        else int(
-            Decimal(m.group(1)) * (60 if u.startswith(("hour", "hr", "jam")) else 1440)
-        )
-        for m in _NOTICE_RE.finditer(raw_text or "")
-    ]
-    return max(1, min(hits)) if hits else None
 
 
 def derive_statutory_floors(
@@ -137,40 +118,6 @@ def derive_statutory_floors(
         node_map=node_map,
         citations=sorted(set(citations)),
         summary=summary,
-    )
-
-
-def infer_counterparty_proposal(
-    raw_text: str, tcv_myr: Decimal
-) -> NegotiationIssueBounds:
-    """Extracts counterparty initial anchor vector from raw contract text via AST parser."""
-    parsed = parse_liability_cap(
-        raw_text, rates=DEFAULT_FX_RATES_TO_MYR, total_contract_value_myr=tcv_myr
-    )
-    cap_myr = (
-        parsed.resolved_myr
-        if parsed.resolved_myr is not None
-        else max(Decimal("50000.00"), quantize_myr(tcv_myr * Decimal("0.25")))
-    )
-    notice_min = _extract_notice_minutes(raw_text) or 1440
-    lad_bps = (
-        100
-        if (
-            parsed.lad_rate_myr
-            and tcv_myr > ZERO
-            and parsed.lad_rate_myr > tcv_myr * Decimal("0.005")
-        )
-        else 30
-    )
-    lad_pct = parsed.lad_cap_pct if parsed.lad_cap_pct is not None else Decimal("15.00")
-    return NegotiationIssueBounds(
-        liability_cap_myr=quantize_myr(cap_myr),
-        supercap_multiplier=Decimal("1.00"),
-        vendor_incident_notice_minutes=notice_min,
-        lad_daily_rate_bps=lad_bps,
-        lad_cap_pct_tcv=quantize_myr(lad_pct),
-        audit_notice_days=30,
-        data_retention_post_termination_days=180,
     )
 
 

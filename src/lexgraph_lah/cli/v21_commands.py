@@ -20,7 +20,7 @@ from lexgraph_lah.schemas.domain import RiskSeverity
 _PARETO_ARGS = """
 --file|path|-|None|-|-
 --as-of|date|as_of|today|-|check against the law of this day (default: today)
---tcv-myr|amount|tcv_myr|1000000.00|-|-
+--tcv-myr|amount|tcv_myr|None|-|contract value in RM (without it, RM1,000,000 is assumed)
 --regimes|opt|-|None|-|laws to respect, separated by commas (default: those that fit the contract)
 --territory|territory|-|All Malaysia|-|-
 --format|opt|fmt|json|table,json,markdown,docx|-
@@ -68,6 +68,7 @@ def run_pareto_cli(argv: list[str] | None = None) -> int:
             f"  [{pk.profile}] cap=RM {pk.terms.liability_cap_myr} mult={pk.terms.supercap_multiplier}x notice={pk.terms.vendor_incident_notice_minutes}m delta={pk.l1_concession_from_counterparty}"
             for pk in rep.packages
         )
+        rows.extend(f"  Note: {line}" for line in rep.assumptions)
         rendered = "\n".join(rows)
     elif args.fmt == "markdown":
         lines = [
@@ -79,6 +80,9 @@ def run_pareto_cli(argv: list[str] | None = None) -> int:
             f"| `{pk.profile}` | `RM {pk.terms.liability_cap_myr}` | `RM {pk.effective_supercap_myr}` | `{pk.terms.vendor_incident_notice_minutes}` | `{pk.l1_concession_from_counterparty}` |"
             for pk in rep.packages
         )
+        if rep.assumptions:
+            lines += ["", "**Assumed**", ""]
+            lines += [f"- {line}" for line in rep.assumptions]
         rendered = "\n".join(lines)
     else:
         rendered = rep.model_dump_json(indent=2)
