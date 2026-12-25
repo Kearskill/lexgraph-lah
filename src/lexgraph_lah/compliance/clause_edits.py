@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 
 from lexgraph_lah.compliance.clause_checks import ClauseIssue
+from lexgraph_lah.core.ooxml_edit import align, find_copy
 from lexgraph_lah.ingestion.clause_facts import find_period, read_clause
 from lexgraph_lah.ingestion.clause_patterns import (
     ABBREVIATION_RE,
@@ -19,7 +20,13 @@ from lexgraph_lah.ingestion.clause_patterns import (
     LIST_ITEM_RE,
 )
 from lexgraph_lah.ingestion.text_canonicalizer import is_malay
-from lexgraph_lah.schemas.domain import ClauseEdit
+from lexgraph_lah.schemas.domain import (
+    ClauseAudit,
+    ClauseEdit,
+    ContractASTGraph,
+    TextPlace,
+)
+from lexgraph_lah.security.doc_firewall import plain_character
 
 _HEADER_RE = re.compile(
     r"(?:(?:Clause|Section|Klausa|Seksyen|SEC)[\s-]+\d+[A-Z]?(?:\.\d+[A-Z]?)*[^:\n]{0,60}:"
@@ -35,6 +42,7 @@ _JOINING_WORD_RE = re.compile(r"\s*(?:and|or|dan|atau)?\s*$", re.IGNORECASE)
 _GIVEN_IN_HOURS_UP_TO = 72.0
 # How many sentences together may cause a finding.
 _MOST_SENTENCES = 3
+_NO_CHANGE = "no redline required"
 
 
 def body_start(clause: str) -> int:
@@ -209,6 +217,21 @@ def instead(quote: str, wording: str, problem: str) -> list[ClauseEdit]:
     ]
 
 
+def changes_nothing(wording: str) -> bool:
+    """True when a finding suggests no wording at all."""
+    return not wording.strip() or wording.strip().lower().startswith(_NO_CHANGE)
+
+
+def edits_of(finding: ClauseAudit) -> list[ClauseEdit]:
+    """What a finding changes in its quotation. Nothing when it only gives advice."""
+    if finding.edits is not None:
+        return finding.edits
+    wording = finding.recommended_redline.strip()
+    if changes_nothing(wording) or wording == finding.exact_quote.strip():
+        return []
+    return instead(finding.exact_quote, wording, finding.category)
+
+
 def edits_for(
     issues: Iterable[ClauseIssue], clause: str, *, context: str = ""
 ) -> list[ClauseEdit]:
@@ -350,6 +373,50 @@ def share(clause: str, found: list[list[ClauseEdit]]) -> list[list[ClauseEdit]]:
     ]
 
 
+def places_in(
+    source: str,
+    findings: Iterable[ClauseAudit],
+    checked: ContractASTGraph | None,
+    values: Mapping[str, str],
+) -> list[TextPlace | None]:
+    """Where findings and their changes stand in the text that was sent for checking.
+
+    The findings quote the text as it was `checked`, with personal data masked. `values`
+    gives what the masks stand for. A quotation that could be in two places has none.
+    """
+    text = checked.scrubbed_text if checked else ""
+    starts = {c.clause_id: c.start_char for c in checked.clauses} if checked else {}
+    whole = align(text, source, values, plain_character) if text else None
+
+    def _place(finding: ClauseAudit) -> TextPlace | None:
+        quote = finding.exact_quote.rstrip()
+        near = starts.get(finding.clause_id)
+        in_copy = whole is not None and near is not None
+        if in_copy:
+            spot = find_copy(quote, text, {}, near or 0)
+        else:
+            spot = find_copy(quote, source, values)
+            again = find_copy(quote, source, values, spot[1]) if spot else None
+            if spot and again and again[0] != spot[0]:
+                return None
+        if spot is None:
+            return None
+        begin, _, where = spot
+
+        def _span(start: int, end: int) -> tuple[int, int]:
+            first, last = (begin + at for at in where.span(start, end))
+            return whole.span(first, last) if whole and in_copy else (first, last)
+
+        edits = list[ClauseEdit]()
+        for edit in edits_of(finding):
+            start, end = _span(min(edit.start, len(quote)), min(edit.end, len(quote)))
+            edits.append(edit.model_copy(update={"start": start, "end": end}))
+        start, end = _span(0, len(quote))
+        return TextPlace(start=start, end=end, edits=edits)
+
+    return [_place(finding) for finding in findings]
+
+
 def apply(clause: str, edits: Iterable[ClauseEdit]) -> str:
     """The clause as it reads after the changes."""
     for edit in sorted(edits, key=lambda e: (e.start, e.end), reverse=True):
@@ -361,7 +428,9 @@ __all__ = [
     "addition",
     "apply",
     "body_start",
+    "changes_nothing",
     "edits_for",
+    "edits_of",
     "edits_where",
     "in_other_words",
     "instead",
@@ -370,6 +439,7 @@ __all__ = [
     "new_period",
     "period_wording",
     "place",
+    "places_in",
     "rewrite",
     "sentence_at",
     "sentence_spans",

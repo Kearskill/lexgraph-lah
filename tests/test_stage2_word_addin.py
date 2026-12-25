@@ -108,6 +108,8 @@ def test_word_addin_taskpane_simulator_and_assets() -> None:
     assert "Audit Selected Clause" in tp.text
     assert "Scan Full Document" in tp.text
     assert not PURPLE_HEX_RE.search(tp.text)
+    # No contract value is made up.
+    assert "500000" not in tp.text
 
     tp_sim = client.get("/word-addin/taskpane?simulator=1&visual_test=1")
     assert tp_sim.status_code == 200

@@ -784,7 +784,7 @@ async def cross_clause_risk_assessor_node(state: AgentState) -> dict[str, Any]:
     )
     clauses = res["parsed"].clauses if res["parsed"] else []
     for cl in clauses:  # a model quotes well but cannot count characters
-        cl.edits = None
+        cl.edits = cl.source = None
     usage = getattr(res["raw"], "usage_metadata", {}) or {}
     return {
         "extracted_clauses": clauses,

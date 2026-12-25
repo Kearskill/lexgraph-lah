@@ -216,6 +216,24 @@ def test_workbench_deal_room_omnibus_escape_regpack_and_word_safeharbor_e2e(
                 "() => window.__LEXGRAPH_TP_READY__ === true", timeout=15000
             )
 
+            # The selected clause is checked, and only its late period is replaced.
+            clause = '.word-clause-block[data-clause-id="Clause 5.1"]'
+            assert tp_frame.inner_text("#tpHostBadge") == "SIMULATOR"
+            sim_page.click(clause)
+            tp_frame.click("#auditSelectedBtn")
+            tp_frame.click('button[data-action="apply-redline"]', timeout=20000)
+            sim_page.wait_for_selector(f"{clause} .word-ins", timeout=10000)
+            assert sim_page.inner_text(f"{clause} .word-del") == "10 calendar days"
+            assert sim_page.inner_text(f"{clause} .word-ins") == "24 hours"
+            tp_frame.click('button[data-action="insert-comment"]')
+            sim_page.wait_for_selector("#wordMarginRail .margin-comment-card")
+            assert "Act 709 s. 12B" in sim_page.inner_text("#wordMarginRail")
+            tp_frame.click('button[data-action="apply-redline"]')
+            tp_frame.wait_for_function(
+                "() => document.getElementById('tpToast').textContent.includes('already')"
+            )
+            assert sim_page.locator(f"{clause} .word-ins").count() == 1
+
             tp_frame.click("#tpTabSafeHarborBtn")
             tp_frame.wait_for_selector("#tpSafeHarborList .tp-sh-card", timeout=10000)
             tp_frame.select_option("#tpSafeHarborRegimeFilter", "ACT_694")

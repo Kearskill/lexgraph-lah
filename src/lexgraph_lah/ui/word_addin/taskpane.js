@@ -1,22 +1,33 @@
 /* ==========================================================================
-   Word Task Pane Controller — SSE Streaming + 1-Click Tracked Redlines
+   Word Task Pane Controller — checks clauses and offers each change on its own.
+   The contract is only read and changed through LexGraphWordBridge.
    ========================================================================== */
 (function initLexGraphTaskpane() {
   'use strict';
 
+  const bridge = window.LexGraphWordBridge;
   const IS_VISUAL_TEST = new URLSearchParams(window.location.search).get('visual_test') === '1';
   if (IS_VISUAL_TEST) {
     document.documentElement.classList.add('visual-test-mode');
     window.__LEXGRAPH_VISUAL_TEST__ = true;
   }
 
+  const KEY_NAME = 'lexgraph.accessKey';
+  const HOST_BADGES = {
+    word: ['WORD', 'tp-badge-compliant'],
+    simulator: ['SIMULATOR', 'tp-badge-accent'],
+    demo: ['DEMO TEXT', 'tp-badge-warning']
+  };
+  const RISKS = { CRITICAL: 'Critical risk', HIGH: 'High risk', MEDIUM: 'Medium risk', LOW: 'Low risk' };
+
   let currentLang = 'en';
   let currentPersona = 'PRACTITIONER';
-  let activeClauseId = 'Clause 5.1';
-  let activeSelectionText = '';
-  let lastAuditData = null;
+  // What was checked last: the server's answer, the text it is about, and its scope.
+  let lastCheck = null;
   let safeHarborClauses = [];
   let activeTab = 'findings';
+
+  const el = id => document.getElementById(id);
 
   // Today in Malaysia. Screenshots keep one date, so that they can be compared.
   function todayInMalaysia() {
@@ -33,287 +44,74 @@
       .replace(/'/g, '&#39;');
   }
 
-  function lawOf(data, nodeId) {
-    const pair = (data.bilingual_provisions || []).find(p =>
-      [p.en_node, p.bm_node].some(n => n && n.node_id === nodeId)
-    );
-    const node = (data.active_statutes || []).find(n => n.node_id === nodeId);
-    return { citation: (pair || node || {}).citation || nodeId, pair: pair || null };
-  }
-
-  function lawsOf(data, finding) {
-    return (finding.violated_statute_ids || []).map(id => lawOf(data, id));
-  }
-
-  function citationsOf(laws) {
-    return [...new Set(laws.map(law => law.citation))].join(', ');
-  }
-
-  function lawTextHtml(pair) {
-    if (!pair) return '';
-    const line = (label, node) =>
-      node
-        ? `<div class="tp-crosswalk-lang"><strong>${label}${node.node_id === pair.authoritative_node_id ? ' (authoritative)' : ''}:</strong> ${esc(node.text)}</div>`
-        : '';
-    return `
-            <details class="tp-crosswalk">
-              <summary>Law text: ${esc(pair.citation)}</summary>
-              <div class="tp-crosswalk-body">
-                ${line('EN', pair.en_node)}
-                ${line('BM', pair.bm_node)}
-              </div>
-            </details>`;
-  }
-
   function showToast(msg) {
-    const el = document.getElementById('tpToast');
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.remove('hidden');
+    const toast = el('tpToast');
+    if (!toast) return;
+    toast.textContent = msg;
+    toast.classList.remove('hidden');
     if (!IS_VISUAL_TEST) {
       clearTimeout(showToast._timer);
-      showToast._timer = setTimeout(() => el.classList.add('hidden'), 2600);
+      // Long enough to read: about 15 characters a second.
+      showToast._timer = setTimeout(() => toast.classList.add('hidden'), Math.max(2600, msg.length * 65));
     }
   }
 
-  window.tpSetLanguage = function tpSetLanguage(lang) {
-    currentLang = lang === 'bm' ? 'bm' : 'en';
-    const enBtn = document.getElementById('tpLangEnBtn');
-    const bmBtn = document.getElementById('tpLangBmBtn');
-    if (enBtn && bmBtn) {
-      enBtn.classList.toggle('is-active', currentLang === 'en');
-      enBtn.setAttribute('aria-pressed', String(currentLang === 'en'));
-      bmBtn.classList.toggle('is-active', currentLang === 'bm');
-      bmBtn.setAttribute('aria-pressed', String(currentLang === 'bm'));
-    }
-    if (lastAuditData) {
-      renderAuditResult(lastAuditData);
-    }
-    window.tpRenderSafeHarborClauses();
-  };
+  /* ---------------------------------------------------------------- the server */
 
-  window.tpSetPersona = function tpSetPersona(persona) {
-    currentPersona = persona === 'RAKYAT' ? 'RAKYAT' : 'PRACTITIONER';
-    const pBtn = document.getElementById('tpPersonaPractBtn');
-    const rBtn = document.getElementById('tpPersonaRakyatBtn');
-    if (pBtn && rBtn) {
-      pBtn.classList.toggle('is-active', currentPersona === 'PRACTITIONER');
-      pBtn.setAttribute('aria-pressed', String(currentPersona === 'PRACTITIONER'));
-      rBtn.classList.toggle('is-active', currentPersona === 'RAKYAT');
-      rBtn.setAttribute('aria-pressed', String(currentPersona === 'RAKYAT'));
+  function accessKey() {
+    try {
+      return window.sessionStorage.getItem(KEY_NAME) || '';
+    } catch (_) {
+      return '';
     }
-    if (lastAuditData) {
-      renderAuditResult(lastAuditData);
-    }
-    window.tpRenderSafeHarborClauses();
-  };
-
-  function updateSelectionDisplay(sel) {
-    if (!sel) return;
-    activeClauseId = sel.clauseId || sel.selectedClauseId || activeClauseId;
-    activeSelectionText = sel.selectedText || sel.text || activeSelectionText;
-    const badge = document.getElementById('tpClauseBadge');
-    const preview = document.getElementById('tpSelectionPreview');
-    if (badge) badge.textContent = activeClauseId;
-    if (preview) preview.textContent = activeSelectionText || 'No clause text selected.';
   }
 
-  window.tpSyncSelection = async function tpSyncSelection() {
-    const sel = await window.LexGraphWordBridge.getSelectedClause();
-    updateSelectionDisplay(sel);
+  window.tpSaveAccessKey = function tpSaveAccessKey() {
+    try {
+      window.sessionStorage.setItem(KEY_NAME, el('tpAccessKey').value.trim());
+    } catch (_) {
+      /* the key is then asked for again */
+    }
+    el('tpAccessKey').value = '';
+    el('tpAccessBox').classList.add('hidden');
+    showToast('Access key kept until Word is closed.');
+    if (safeHarborClauses.length === 0) loadSafeHarborClauses();
   };
 
-  function setProgress(stepCount, label) {
-    const bar = document.getElementById('sseProgressBar');
-    const countEl = document.getElementById('tpSseStepCount');
-    const txtEl = document.getElementById('tpSseStatusText');
-    const clamped = Math.max(0, Math.min(5, stepCount));
-    if (bar) {
-      bar.setAttribute('aria-valuenow', String(clamped));
-      bar.querySelectorAll('.tp-sse-seg').forEach((seg, idx) => {
-        seg.classList.toggle('is-done', idx < clamped);
-      });
-    }
-    if (countEl) countEl.textContent = `${clamped} / 5`;
-    if (txtEl && label) txtEl.textContent = label;
-  }
-
-  function setBusy(scopeMode, isBusy) {
-    const selBtn = document.getElementById('auditSelectedBtn');
-    const docBtn = document.getElementById('scanFullDocBtn');
-    [selBtn, docBtn].forEach(btn => {
-      if (!btn) return;
-      btn.disabled = isBusy;
-      const isTarget =
-        (scopeMode === 'selection' && btn === selBtn) ||
-        (scopeMode === 'document' && btn === docBtn);
-      btn.setAttribute('aria-busy', String(isBusy && isTarget));
-      const icon = btn.querySelector('svg');
-      if (icon) {
-        icon.classList.toggle('tp-spin', isBusy && isTarget);
-      }
+  /** Sends a request. An answer that is not a success becomes an error with its reason. */
+  async function api(url, body) {
+    const key = accessKey();
+    const signIn = !key ? {} : key.split('.').length === 3 ? { Authorization: `Bearer ${key}` } : { 'X-API-Key': key };
+    const res = await fetch(url, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'Content-Type': 'application/json', ...signIn } : signIn,
+      ...(body ? { body: JSON.stringify(body) } : {})
     });
-  }
-
-  function classifyFindingStatus(finding) {
-    if (finding.is_voluntary_guideline || finding.deontic_modality === 'VOLUNTARY_GUIDELINE') {
-      return { label: 'VOLUNTARY_GUIDELINE', css: 'tp-badge-voluntary' };
+    if (res.ok) return res;
+    if (res.status === 401 || res.status === 403) {
+      el('tpAccessBox').classList.remove('hidden');
+      throw new Error('The server asks for an access key. Enter it above and try again.');
     }
-    if (finding.is_pre_commencement_advisory || finding.deontic_modality === 'PRE_COMMENCEMENT_ADVISORY') {
-      return { label: 'PRE_COMMENCEMENT_ADVISORY', css: 'tp-badge-warning' };
+    let reason = '';
+    try {
+      const { detail } = await res.json();
+      reason = Array.isArray(detail) ? detail.map(d => d.msg).join('; ') : String(detail || '');
+    } catch (_) {
+      /* no reason given */
     }
-    const noBreach =
-      finding.severity === 'LOW' &&
-      finding.satisfies_deontic_envelope !== false &&
-      (!finding.violated_statute_ids || finding.violated_statute_ids.length === 0);
-    if (noBreach) {
-      return { label: 'COMPLIANT', css: 'tp-badge-compliant' };
-    }
-    return { label: 'DEONTIC_REGRESSION', css: 'tp-badge-breach' };
-  }
-
-  function shortAttestationHash(data) {
-    const man = data && data.attestation_manifest;
-    if (man && man.manifest_sha256) {
-      return `ED25519:${String(man.manifest_sha256).slice(0, 10).toUpperCase()}`;
-    }
-    if (man && man.manifest_id) {
-      return String(man.manifest_id).slice(0, 14);
-    }
-    return 'VERIFIED';
-  }
-
-  function renderAuditResult(data) {
-    lastAuditData = data;
-    const container = document.getElementById('tpFindingsList');
-    if (!container) return;
-
-    const piiCount = (data.pii_scrub && data.pii_scrub.redaction_count) || 0;
-    const costMyr = Number((data.telemetry && data.telemetry.estimated_cost_myr) || 0);
-    const shortHash = shortAttestationHash(data);
-
-    const piiEl = document.getElementById('tpPiiCount');
-    const finEl = document.getElementById('tpFinOpsMyr');
-    const sigEl = document.getElementById('tpAttestationHash');
-    if (piiEl) piiEl.textContent = String(piiCount);
-    if (finEl) finEl.textContent = `RM ${costMyr.toFixed(4)}`;
-    if (sigEl) sigEl.textContent = shortHash;
-
-    const findings = data.findings || [];
-
-    if (findings.length === 0) {
-      container.innerHTML = `
-        <div class="tp-card">
-          <div class="tp-card-head">
-            <span class="tp-card-clause">${esc(activeClauseId)}</span>
-            <span class="tp-badge tp-badge-compliant mono">COMPLIANT</span>
-          </div>
-          <div class="tp-card-rationale">${esc(data.executive_summary || 'No statutory regressions detected for the active reference date.')}</div>
-        </div>
-      `;
-      return;
-    }
-
-    container.innerHTML = findings
-      .map((f, idx) => {
-        const st = classifyFindingStatus(f);
-        const laws = lawsOf(data, f);
-        const lawWithText = laws.find(law => law.pair);
-        const rationaleText =
-          currentPersona === 'RAKYAT' && data.rakyat_summary
-            ? (currentLang === 'bm' ? data.rakyat_summary.plain_summary_bm : data.rakyat_summary.plain_summary_en)
-            : f.rationale;
-
-        return `
-          <article class="tp-card" data-finding-index="${idx}" data-clause-id="${esc(f.clause_id)}">
-            <div class="tp-card-head">
-              <div>
-                <div class="tp-card-clause">${esc(f.clause_id)} &middot; ${esc(f.category)}</div>
-                <div class="tp-caption mono">${esc(citationsOf(laws))}</div>
-              </div>
-              <span class="tp-badge ${st.css} mono">${st.label}</span>
-            </div>
-            ${f.concession_headroom && f.concession_headroom.label ? `<span class="tp-headroom-badge ${f.concession_headroom.status === 'BREACHED' ? 'is-breach' : ''} mono">${esc(f.concession_headroom.label)}</span>` : ''}
-            <div class="tp-card-rationale">${esc(rationaleText)}</div>
-            <div class="tp-redline-box">
-              <div class="tp-redline-label">Suggested wording</div>
-              <div>${esc(f.recommended_redline)}</div>
-            </div>
-            ${lawTextHtml(lawWithText && lawWithText.pair)}
-            <div class="tp-card-actions">
-              <button type="button" class="tp-btn tp-btn-primary tp-btn-sm" data-action="apply-redline" data-finding-idx="${idx}">
-                Apply Tracked Redline
-              </button>
-              <button type="button" class="tp-btn tp-btn-secondary tp-btn-sm" data-action="insert-comment" data-finding-idx="${idx}">
-                Insert Margin Comment
-              </button>
-            </div>
-          </article>
-        `;
-      })
-      .join('');
-
-    container.querySelectorAll('button[data-action]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const idx = Number(btn.getAttribute('data-finding-idx'));
-        const action = btn.getAttribute('data-action');
-        const finding = findings[idx];
-        if (!finding) return;
-        const cite = citationsOf(lawsOf(data, finding));
-        const targetClauseId = activeClauseId && activeClauseId !== 'Word-Selection' ? activeClauseId : finding.clause_id;
-
-        if (action === 'apply-redline') {
-          const res = await window.LexGraphWordBridge.applyTrackedRedline({
-            clauseId: targetClauseId,
-            originalText: finding.exact_quote || activeSelectionText,
-            replacementText: finding.recommended_redline,
-            author: 'LexGraph Counsel',
-            statutoryCite: cite
-          });
-          showToast(res && res.applied ? `Tracked change made in ${targetClauseId}` : `The change could not be made in ${targetClauseId}`);
-        } else if (action === 'insert-comment') {
-          const bounds = (data.deontic_envelope && data.deontic_envelope.resolved_bounds) || {};
-          const notice = finding.proposed_notice_hours != null && bounds.incident_notice_max_hours;
-          const boundLabel = notice
-            ? `Notice within ${notice.strictest_value} hours (${notice.dominating_citation})`
-            : '';
-          const res = await window.LexGraphWordBridge.insertStatutoryMarginComment({
-            clauseId: targetClauseId,
-            citation: cite,
-            deonticBound: boundLabel,
-            authoritySummary: finding.rationale,
-            attestationShortHash: shortHash
-          });
-          showToast(res && res.inserted ? `Comment added to ${targetClauseId}` : `The comment could not be added to ${targetClauseId}`);
-        }
-      });
-    });
+    throw new Error(reason || `The server answered with error ${res.status}.`);
   }
 
   async function streamComplianceAudit(payload) {
-    const res = await fetch('/compliance/stream', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
+    const res = await api('/compliance/stream', payload);
     if (!res.body || typeof res.body.getReader !== 'function') {
-      const jsonRes = await fetch('/compliance/check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      setProgress(5, 'Audit completed (5 / 5)');
-      return await jsonRes.json();
+      return (await api('/compliance/check', payload)).json();
     }
-
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    let completedPayload = null;
-    let nodeSteps = 0;
+    let answer = null;
+    let steps = 0;
 
     while (true) {
       const { value, done } = await reader.read();
@@ -331,45 +129,257 @@
         if (!dataLine) continue;
         const parsed = JSON.parse(dataLine);
         if (evName === 'node_update') {
-          nodeSteps = Math.min(5, Math.max(nodeSteps + 1, parsed.step_index || 1));
-          setProgress(nodeSteps, `Node: ${parsed.node || 'running'}`);
-        } else if (evName === 'finops_tick') {
-          const finEl = document.getElementById('tpFinOpsMyr');
-          if (finEl && parsed.estimated_cost_myr != null) {
-            finEl.textContent = `RM ${Number(parsed.estimated_cost_myr).toFixed(4)}`;
-          }
+          steps = Math.min(5, Math.max(steps + 1, parsed.step_index || 1));
+          setProgress(steps, `Node: ${parsed.node || 'running'}`);
+        } else if (evName === 'finops_tick' && parsed.estimated_cost_myr != null) {
+          el('tpFinOpsMyr').textContent = `RM ${Number(parsed.estimated_cost_myr).toFixed(4)}`;
         } else if (evName === 'complete') {
-          completedPayload = parsed;
-          setProgress(5, 'Audit complete (5 / 5 nodes)');
+          answer = parsed;
         }
       }
     }
-    return completedPayload;
+    if (!answer) throw new Error('The answer broke off. Try again.');
+    return answer;
   }
 
-  function inferContextualRegimes(rawText, scopeMode) {
-    const low = String(rawText || '').toLowerCase();
-    const out = [];
-    if (/\b(?:pdpa|act\s*709|a1727|personal\s+data|data\s+processor|commissioner)\b/.test(low)) {
-      out.push('ACT_709');
-    }
-    if (/\b(?:ncii|nacsa|act\s*854|p\.u\.\s*\(a\)\s*220|cyber\s+security)\b/.test(low)) {
-      out.push('ACT_854');
-    }
-    if (/\b(?:bnm|rmit|bank\s+negara|financial\s+institution)\b/.test(low)) {
-      out.push('BNM_RMIT');
-    }
-    if (/\b(?:myinvois|e-?invoice|act\s*53|82c)\b/.test(low)) {
-      out.push('ACT_53');
-    }
-    if (/\b(?:working\s+hours|overtime|act\s*265|employment\s+act|cap\.?\s*67|cap\.?\s*76)\b/.test(low)) {
-      out.push('ACT_265');
-    }
-    if (out.length === 0) {
-      return scopeMode === 'document' ? ['ACT_709', 'ACT_854', 'ACT_53', 'ACT_265'] : ['ACT_709'];
-    }
-    return out;
+  /* --------------------------------------------------------------- the settings */
+
+  function choose(onId, offId) {
+    [[onId, true], [offId, false]].forEach(([id, on]) => {
+      const btn = el(id);
+      if (!btn) return;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    renderCheck();
+    window.tpRenderSafeHarborClauses();
   }
+
+  window.tpSetLanguage = function tpSetLanguage(lang) {
+    currentLang = lang === 'bm' ? 'bm' : 'en';
+    choose(...(currentLang === 'en' ? ['tpLangEnBtn', 'tpLangBmBtn'] : ['tpLangBmBtn', 'tpLangEnBtn']));
+  };
+
+  window.tpSetPersona = function tpSetPersona(persona) {
+    currentPersona = persona === 'RAKYAT' ? 'RAKYAT' : 'PRACTITIONER';
+    const buttons = ['tpPersonaPractBtn', 'tpPersonaRakyatBtn'];
+    choose(...(currentPersona === 'PRACTITIONER' ? buttons : buttons.reverse()));
+  };
+
+  window.tpSyncSelection = async function tpSyncSelection() {
+    let text = '';
+    try {
+      text = await bridge.selection();
+    } catch (err) {
+      showToast(err.message);
+    }
+    el('tpSelectionPreview').textContent = text || 'Nothing is selected. Click into a clause of the contract.';
+    el('tpClauseBadge').textContent = clauseName(text);
+  };
+
+  /** "5.1" or "Clause 5.1" when the text starts so. */
+  function clauseName(text) {
+    const m = /^\s*((?:(?:clause|section|klausa|seksyen)\s+)?\d+[A-Z]?(?:\.\d+[A-Z]?)*)\b/i.exec(text);
+    return m ? m[1] : text ? 'Selection' : 'No clause';
+  }
+
+  function setProgress(stepCount, label) {
+    const clamped = Math.max(0, Math.min(5, stepCount));
+    const bar = el('sseProgressBar');
+    if (bar) {
+      bar.setAttribute('aria-valuenow', String(clamped));
+      bar.querySelectorAll('.tp-sse-seg').forEach((seg, idx) => seg.classList.toggle('is-done', idx < clamped));
+    }
+    el('tpSseStepCount').textContent = `${clamped} / 5`;
+    el('tpSseStatusText').textContent = label;
+  }
+
+  function setBusy(scope, isBusy) {
+    [['selection', 'auditSelectedBtn'], ['document', 'scanFullDocBtn']].forEach(([its, id]) => {
+      const btn = el(id);
+      btn.disabled = isBusy;
+      btn.setAttribute('aria-busy', String(isBusy && its === scope));
+      const icon = btn.querySelector('svg');
+      if (icon) icon.classList.toggle('tp-spin', isBusy && its === scope);
+    });
+  }
+
+  /* --------------------------------------------------------------- the findings */
+
+  function statusOf(finding) {
+    if (finding.is_voluntary_guideline || finding.deontic_modality === 'VOLUNTARY_GUIDELINE') {
+      return { label: 'Good practice', css: 'tp-badge-voluntary' };
+    }
+    if (finding.is_pre_commencement_advisory || finding.deontic_modality === 'PRE_COMMENCEMENT_ADVISORY') {
+      return { label: 'Not in force yet', css: 'tp-badge-warning' };
+    }
+    if (finding.severity === 'LOW' && !(finding.violated_statute_ids || []).length) {
+      return { label: 'No issue found', css: 'tp-badge-compliant' };
+    }
+    return { label: RISKS[finding.severity] || String(finding.severity), css: 'tp-badge-breach' };
+  }
+
+  function lawOf(data, nodeId) {
+    const pair = (data.bilingual_provisions || []).find(p =>
+      [p.en_node, p.bm_node].some(n => n && n.node_id === nodeId)
+    );
+    const node = (data.active_statutes || []).find(n => n.node_id === nodeId);
+    return { citation: (pair || node || {}).citation || nodeId, pair: pair || null };
+  }
+
+  const lawsOf = (data, finding) => (finding.violated_statute_ids || []).map(id => lawOf(data, id));
+  // Our own numbers for provisions, such as [PDPA-2010-SEC-9-V2], mean nothing to a reader.
+  const readable = text => String(text || '').replace(/\s\[[A-Z0-9]+(?:-[A-Z0-9]+)+(?:, [A-Z0-9-]+)*\]/g, '');
+  const citationsOf = laws => [...new Set(laws.map(law => law.citation))].join(', ');
+
+  function lawTextHtml(pair) {
+    if (!pair) return '';
+    const line = (label, node) =>
+      node
+        ? `<div class="tp-crosswalk-lang"><strong>${label}${node.node_id === pair.authoritative_node_id ? ' (authoritative)' : ''}:</strong> ${esc(node.text)}</div>`
+        : '';
+    return `
+            <details class="tp-crosswalk">
+              <summary>Law text: ${esc(pair.citation)}</summary>
+              <div class="tp-crosswalk-body">
+                ${line('EN', pair.en_node)}
+                ${line('BM', pair.bm_node)}
+              </div>
+            </details>`;
+  }
+
+  /** What the button will do to the contract, word for word. Advice changes nothing. */
+  function suggestionHtml(finding, checked) {
+    const edits = (finding.source && finding.source.edits) || [];
+    if (edits.length) {
+      const lines = edits.map(e => {
+        const old = checked.words(e);
+        const added = e.new_text.trim();
+        return `<div>${old ? `<del>${esc(old)}</del> ` : ''}${added ? `<ins>${esc(added)}</ins>` : ''}</div>`;
+      });
+      return `<div class="tp-redline-box"><div class="tp-redline-label">Suggested change</div>${lines.join('')}</div>`;
+    }
+    if (!finding.recommended_redline) return '';
+    return `<div class="tp-redline-box"><div class="tp-redline-label">Suggestion</div><div>${esc(finding.recommended_redline)}</div></div>`;
+  }
+
+  function actionsHtml(finding, idx) {
+    if (!finding.source) {
+      return '<div class="tp-caption">These words were not found in the contract, or are in it more than once. Make the change by hand.</div>';
+    }
+    const apply = finding.source.edits.length
+      ? `<button type="button" class="tp-btn tp-btn-primary tp-btn-sm" data-action="apply-redline" data-finding-idx="${idx}">
+                Apply Tracked Change
+              </button>`
+      : '';
+    return `<div class="tp-card-actions">
+              ${apply}
+              <button type="button" class="tp-btn tp-btn-secondary tp-btn-sm" data-action="insert-comment" data-finding-idx="${idx}">
+                Insert Margin Comment
+              </button>
+            </div>`;
+  }
+
+  function findingHtml(data, checked, finding, idx) {
+    const status = statusOf(finding);
+    const laws = lawsOf(data, finding);
+    const lawWithText = laws.find(law => law.pair);
+    const room = finding.concession_headroom;
+    return `
+          <article class="tp-card" data-finding-index="${idx}" data-clause-id="${esc(finding.clause_id)}">
+            <div class="tp-card-head">
+              <div>
+                <div class="tp-card-clause">${esc(finding.clause_id)} &middot; ${esc(finding.category)}</div>
+                <div class="tp-caption mono">${esc(citationsOf(laws))}</div>
+              </div>
+              <span class="tp-badge ${status.css} mono">${esc(status.label)}</span>
+            </div>
+            ${room && room.label ? `<span class="tp-headroom-badge ${room.status === 'BREACHED' ? 'is-breach' : ''} mono">${esc(room.label)}</span>` : ''}
+            <div class="tp-card-rationale">${esc(readable(finding.rationale))}</div>
+            ${suggestionHtml(finding, checked)}
+            ${lawTextHtml(lawWithText && lawWithText.pair)}
+            ${actionsHtml(finding, idx)}
+          </article>`;
+  }
+
+  const messageCard = (title, label, css, text) => `
+        <div class="tp-card">
+          <div class="tp-card-head">
+            <span class="tp-card-clause">${esc(title)}</span>
+            <span class="tp-badge ${css} mono">${esc(label)}</span>
+          </div>
+          <div class="tp-card-rationale">${esc(text)}</div>
+        </div>`;
+
+  function renderCheck() {
+    if (!lastCheck) return;
+    const { data, checked, scope } = lastCheck;
+    const manifest = data.attestation_manifest || {};
+    el('tpPiiCount').textContent = String((data.pii_scrub && data.pii_scrub.redaction_count) || 0);
+    el('tpFinOpsMyr').textContent = `RM ${Number((data.telemetry && data.telemetry.estimated_cost_myr) || 0).toFixed(4)}`;
+    el('tpAttestationHash').textContent = manifest.manifest_sha256
+      ? String(manifest.manifest_sha256).slice(0, 10).toUpperCase()
+      : 'NONE';
+
+    const cards = [];
+    const plain = data.rakyat_summary;
+    if (currentPersona === 'RAKYAT' && plain && (data.findings || []).length) {
+      cards.push(messageCard('In short', data.overall_risk, 'tp-badge-neutral', currentLang === 'bm' ? plain.plain_summary_bm : plain.plain_summary_en));
+    }
+    (data.findings || []).forEach((finding, idx) => cards.push(findingHtml(data, checked, finding, idx)));
+    if (!cards.length) {
+      const what = scope === 'document' ? 'Whole document' : clauseName(checked.text);
+      cards.push(
+        data.is_abstained
+          ? messageCard(what, 'Not checked', 'tp-badge-warning', data.abstention_reason || data.executive_summary)
+          : messageCard(what, 'No issues found', 'tp-badge-compliant', data.executive_summary || 'The automated check found no issue in this text.')
+      );
+    }
+    const list = el('tpFindingsList');
+    list.innerHTML = cards.join('');
+    list.querySelectorAll('button[data-action]').forEach(btn => {
+      btn.addEventListener('click', () =>
+        window.tpAct(btn.getAttribute('data-action'), Number(btn.getAttribute('data-finding-idx')))
+      );
+    });
+  }
+
+  /** What the comment in the margin says. */
+  function commentOn(data, finding) {
+    const malay = currentLang === 'bm';
+    const edits = finding.source.edits;
+    const laws = citationsOf(lawsOf(data, finding));
+    return [
+      `${statusOf(finding).label}: ${finding.category}`,
+      readable(finding.rationale),
+      !edits.length && finding.recommended_redline ? `${malay ? 'Cadangan' : 'Suggestion'}: ${finding.recommended_redline}` : '',
+      laws ? `${malay ? 'Asas' : 'Basis'}: ${laws}` : ''
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  /** Carries out what a button on a finding says, and reports what really happened. */
+  window.tpAct = async function tpAct(action, idx) {
+    if (!lastCheck) return;
+    const { data, checked } = lastCheck;
+    const finding = data.findings[idx];
+    const masks = (data.pii_scrub && data.pii_scrub.placeholders) || {};
+    try {
+      if (action === 'apply-redline') {
+        const res = await bridge.apply(checked, finding.source.edits, masks);
+        showToast(res.reason || `Tracked change made: ${finding.category}`);
+      } else {
+        const place = finding.source.edits.find(e => e.start < e.end) || finding.source;
+        await bridge.comment(checked, place, commentOn(data, finding), masks);
+        showToast(`Comment added: ${finding.category}`);
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  /* --------------------------------------------------------------- the exposure */
 
   function formatCompactMyr(val) {
     const n = Number(val || 0);
@@ -379,169 +389,167 @@
     return `RM ${n.toFixed(0)}`;
   }
 
-  async function tpRefreshExposure(rawText, asOfDate, regimes) {
-    try {
-      const resp = await fetch('/api/v1/exposure/calculate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          document_id: 'WORD-TP-EXPOSURE',
-          raw_text: rawText || '',
-          as_of_date: asOfDate || todayInMalaysia(),
-          regimes: Array.isArray(regimes) && regimes.length ? regimes : ['ACT_709', 'ACT_378'],
-          total_contract_value_myr: '500000.00'
-        })
-      });
-      if (!resp.ok) return;
-      const exp = await resp.json();
-      const gapEl = document.getElementById('tpCapGapMyr');
-      const stampEl = document.getElementById('tpStampDutyMyr');
-      const illBadge = document.getElementById('tpCapIllusionBadge');
-      if (gapEl) gapEl.textContent = formatCompactMyr(exp.unhedged_exposure_gap_myr);
-      if (stampEl && exp.stamp_duty_assessment) {
-        stampEl.textContent = formatCompactMyr(exp.stamp_duty_assessment.total_payable_myr);
-      }
-      if (illBadge) {
-        const hasWitness = Array.isArray(exp.cap_illusion_witnesses) && exp.cap_illusion_witnesses.length > 0;
-        illBadge.classList.toggle('hidden', !hasWitness);
-      }
-    } catch (_) {
-      // Non-fatal in offline/RBAC viewer mode
+  /** Needs the value of the contract, which only the user knows, and the whole contract. */
+  window.tpRefreshExposure = async function tpRefreshExposure() {
+    el('tpCapGapMyr').textContent = el('tpStampDutyMyr').textContent = '—';
+    el('tpCapIllusionBadge').classList.add('hidden');
+    const value = el('tpContractValue').value.replace(/[,\s]|^RM/gi, '');
+    if (!lastCheck || lastCheck.scope !== 'document' || !value) return;
+    if (!/^\d+(\.\d{1,2})?$/.test(value)) {
+      showToast('Write the contract value as a number, such as 250000.');
+      return;
     }
-  }
-
-  window.tpRunAudit = async function tpRunAudit(scopeMode) {
-    setBusy(scopeMode, true);
-    setProgress(0, 'Running 5-node statutory graph...');
     try {
-      const sel = await window.LexGraphWordBridge.getSelectedClause();
-      updateSelectionDisplay(sel);
-      const rawText =
-        scopeMode === 'document'
-          ? await window.LexGraphWordBridge.getFullDocumentText()
-          : activeSelectionText;
-      const dateVal = (document.getElementById('tpAsOfDate') || {}).value || todayInMalaysia();
-      const scopeVal = (document.getElementById('tpTerritory') || {}).value || 'All Malaysia';
-
-      const payload = {
-        document_id: `WORD-${scopeMode.toUpperCase()}`,
-        raw_text: rawText || activeSelectionText,
-        as_of_date: dateVal,
-        territorial_scope: scopeVal,
-        persona: currentPersona,
-        language: currentLang,
-        regimes: inferContextualRegimes(rawText || activeSelectionText, scopeMode)
-      };
-      const result = await streamComplianceAudit(payload);
-      if (result) {
-        renderAuditResult(result);
-        await tpRefreshExposure(payload.raw_text, payload.as_of_date, payload.regimes);
-        window.__LEXGRAPH_TP_AUDIT_READY__ = true;
+      const { data, checked } = lastCheck;
+      const res = await api('/api/v1/exposure/calculate', {
+        document_id: 'WORD-DOCUMENT',
+        raw_text: checked.text,
+        as_of_date: data.reference_date,
+        regimes: data.regimes,
+        total_contract_value_myr: value
+      });
+      const exposure = await res.json();
+      el('tpCapGapMyr').textContent = formatCompactMyr(exposure.unhedged_exposure_gap_myr);
+      if (exposure.stamp_duty_assessment) {
+        el('tpStampDutyMyr').textContent = formatCompactMyr(exposure.stamp_duty_assessment.total_payable_myr);
       }
+      const traps = (exposure.cap_illusion_witnesses || []).filter(w => w.illusion_type !== 'UNCAPPED_CONTRACTUAL_EXPOSURE');
+      el('tpCapIllusionBadge').classList.toggle('hidden', traps.length === 0);
     } catch (err) {
-      showToast(`Audit error: ${err.message || err}`);
-      setProgress(0, 'Audit failed');
-    } finally {
-      setBusy(scopeMode, false);
+      showToast(`Exposure not calculated: ${err.message}`);
     }
   };
 
+  /* ------------------------------------------------------------------ the check */
+
+  function inferContextualRegimes(rawText, scope) {
+    const low = String(rawText || '').toLowerCase();
+    const out = [];
+    if (/\b(?:pdpa|act\s*709|a1727|personal\s+data|data\s+processor|commissioner)\b/.test(low)) out.push('ACT_709');
+    if (/\b(?:ncii|nacsa|act\s*854|p\.u\.\s*\(a\)\s*220|cyber\s+security)\b/.test(low)) out.push('ACT_854');
+    if (/\b(?:bnm|rmit|bank\s+negara|financial\s+institution)\b/.test(low)) out.push('BNM_RMIT');
+    if (/\b(?:myinvois|e-?invoice|act\s*53|82c)\b/.test(low)) out.push('ACT_53');
+    if (/\b(?:working\s+hours|overtime|act\s*265|employment\s+act|cap\.?\s*67|cap\.?\s*76)\b/.test(low)) out.push('ACT_265');
+    if (out.length) return out;
+    return scope === 'document' ? ['ACT_709', 'ACT_854', 'ACT_53', 'ACT_265'] : ['ACT_709'];
+  }
+
+  window.tpRunAudit = async function tpRunAudit(scope) {
+    setBusy(scope, true);
+    setProgress(0, 'Checking...');
+    try {
+      const checked = await bridge.read(scope);
+      if (!checked.text.trim()) {
+        throw new Error(scope === 'document' ? 'The document has no text.' : 'Click into a clause of the contract first.');
+      }
+      if (scope === 'selection') await window.tpSyncSelection();
+      const data = await streamComplianceAudit({
+        document_id: scope === 'document' ? 'WORD-DOCUMENT' : 'WORD-SELECTION',
+        raw_text: checked.text,
+        as_of_date: el('tpAsOfDate').value || todayInMalaysia(),
+        territorial_scope: el('tpTerritory').value || 'All Malaysia',
+        persona: currentPersona,
+        language: currentLang,
+        regimes: inferContextualRegimes(checked.text, scope)
+      });
+      lastCheck = { data, checked, scope };
+      setProgress(5, 'Check complete');
+      renderCheck();
+      await window.tpRefreshExposure();
+      window.__LEXGRAPH_TP_AUDIT_READY__ = true;
+    } catch (err) {
+      // The findings of an earlier check would look like the answer to this one.
+      lastCheck = null;
+      el('tpFindingsList').innerHTML = messageCard('This text', 'Not checked', 'tp-badge-warning', err.message || String(err));
+      el('tpAttestationHash').textContent = 'NONE';
+      setProgress(0, 'Not checked');
+      showToast(err.message || String(err));
+    } finally {
+      setBusy(scope, false);
+    }
+  };
+
+  /* ---------------------------------------------------------- the clause library */
+
   window.tpSwitchTab = async function tpSwitchTab(tabName) {
     activeTab = tabName === 'safeharbor' ? 'safeharbor' : 'findings';
-    const findingsEl = document.getElementById('tpFindingsList');
-    const shEl = document.getElementById('tpSafeHarborPanel');
-    const fBtn = document.getElementById('tpTabFindingsBtn');
-    const sBtn = document.getElementById('tpTabSafeHarborBtn');
-    if (findingsEl) findingsEl.classList.toggle('hidden', activeTab !== 'findings');
-    if (shEl) shEl.classList.toggle('hidden', activeTab !== 'safeharbor');
-    if (fBtn) {
-      fBtn.classList.toggle('is-active', activeTab === 'findings');
-      fBtn.setAttribute('aria-selected', String(activeTab === 'findings'));
-    }
-    if (sBtn) {
-      sBtn.classList.toggle('is-active', activeTab === 'safeharbor');
-      sBtn.setAttribute('aria-selected', String(activeTab === 'safeharbor'));
-    }
-    if (activeTab === 'safeharbor' && safeHarborClauses.length === 0) {
-      await loadSafeHarborClauses();
-    }
+    [['findings', 'tpFindingsList', 'tpTabFindingsBtn'], ['safeharbor', 'tpSafeHarborPanel', 'tpTabSafeHarborBtn']].forEach(
+      ([name, panel, btn]) => {
+        el(panel).classList.toggle('hidden', activeTab !== name);
+        el(btn).classList.toggle('is-active', activeTab === name);
+        el(btn).setAttribute('aria-selected', String(activeTab === name));
+      }
+    );
+    if (activeTab === 'safeharbor' && safeHarborClauses.length === 0) await loadSafeHarborClauses();
   };
 
   async function loadSafeHarborClauses() {
     try {
-      const resp = await fetch('/api/v1/word-addin/safe-harbor-clauses');
-      if (resp.ok) {
-        const data = await resp.json();
-        safeHarborClauses = Array.isArray(data.clauses) ? data.clauses : [];
-        window.tpRenderSafeHarborClauses();
-      }
+      const data = await (await api('/api/v1/word-addin/safe-harbor-clauses')).json();
+      safeHarborClauses = Array.isArray(data.clauses) ? data.clauses : [];
+      window.tpRenderSafeHarborClauses();
     } catch (err) {
-      showToast(`The clause library could not be loaded: ${err.message || err}`);
+      showToast(`The clause library could not be loaded: ${err.message}`);
     }
   }
 
   window.tpRenderSafeHarborClauses = function tpRenderSafeHarborClauses() {
-    const listEl = document.getElementById('tpSafeHarborList');
-    const filterEl = document.getElementById('tpSafeHarborRegimeFilter');
-    if (!listEl) return;
-    const regimeVal = filterEl ? filterEl.value : 'ALL';
+    const listEl = el('tpSafeHarborList');
+    const wanted = el('tpSafeHarborRegimeFilter').value || 'ALL';
     const visible = safeHarborClauses.filter(
-      c =>
-        regimeVal === 'ALL' ||
-        c.regime_id === regimeVal ||
-        (Array.isArray(c.regime_ids) && c.regime_ids.includes(regimeVal))
+      c => wanted === 'ALL' || c.regime_id === wanted || (Array.isArray(c.regime_ids) && c.regime_ids.includes(wanted))
     );
     if (visible.length === 0) {
-      listEl.innerHTML = '<div class="tp-empty-state"><div class="tp-empty-sub">No clauses match selected regime filter.</div></div>';
+      listEl.innerHTML = '<div class="tp-empty-state"><div class="tp-empty-sub">No clause in the library deals with this law.</div></div>';
       return;
     }
     listEl.innerHTML = visible
-      .map(c => {
-        const clauseBody = currentLang === 'bm' ? c.clause_bm : c.clause_en;
-        return `
+      .map(
+        c => `
           <article class="tp-sh-card" data-sh-id="${esc(c.clause_id)}">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;">
               <span class="tp-badge tp-badge-accent mono">${esc(c.regime_id)}</span>
               <span class="tp-caption mono">${esc(c.citation)}</span>
             </div>
             <div class="tp-sh-title">${esc(c.title)}</div>
-            <div class="tp-sh-text">${esc(clauseBody)}</div>
+            <div class="tp-sh-text">${esc(currentLang === 'bm' ? c.clause_bm : c.clause_en)}</div>
             <div class="tp-caption">${esc(c.note)}</div>
             <button type="button" class="tp-btn tp-btn-primary tp-insert-sh-btn" data-sh-id="${esc(c.clause_id)}" onclick="tpInsertSafeHarbor('${esc(c.clause_id)}')">
-              <span>Insert Tracked Clause</span>
+              <span>Insert Below the Selection</span>
             </button>
-          </article>
-        `;
-      })
+          </article>`
+      )
       .join('');
   };
 
   window.tpInsertSafeHarbor = async function tpInsertSafeHarbor(clauseId) {
     const item = safeHarborClauses.find(c => c.clause_id === clauseId);
     if (!item) return;
-    const textToInsert = currentLang === 'bm' ? item.clause_bm : item.clause_en;
-    const res = await window.LexGraphWordBridge.insertSafeHarborClause({
-      clauseId: item.clause_id,
-      title: item.title,
-      text: textToInsert,
-      statutoryCite: item.citation
-    });
-    if (res && res.inserted) {
+    try {
+      await bridge.insertClause({
+        id: item.clause_id,
+        title: item.title,
+        text: currentLang === 'bm' ? item.clause_bm : item.clause_en,
+        citation: item.citation
+      });
       showToast(`Clause added: ${item.title}`);
-      window.__LEXGRAPH_TP_SH_INSERTED__ = item.clause_id;
-    } else {
-      showToast('The clause could not be added.');
+    } catch (err) {
+      showToast(err.message);
     }
   };
 
   window.addEventListener('DOMContentLoaded', async () => {
-    const dateInput = document.getElementById('tpAsOfDate');
-    if (dateInput) dateInput.value = todayInMalaysia();
-    const info = await window.LexGraphWordBridge.init(sel => updateSelectionDisplay(sel));
-    const badge = document.getElementById('tpHostBadge');
-    if (badge) {
-      badge.textContent = info.mode === 'office_js' ? 'OFFICE.JS' : 'MOCK HOST';
-      badge.className = info.mode === 'office_js' ? 'tp-badge tp-badge-compliant mono' : 'tp-badge tp-badge-accent mono';
+    el('tpAsOfDate').value = todayInMalaysia();
+    let pause = null;
+    const info = await bridge.init(() => {
+      clearTimeout(pause);
+      pause = setTimeout(window.tpSyncSelection, IS_VISUAL_TEST ? 0 : 200);
+    });
+    const [label, css] = HOST_BADGES[info.host];
+    el('tpHostBadge').textContent = label;
+    el('tpHostBadge').className = `tp-badge ${css} mono`;
+    if (!info.tracksChanges) {
+      showToast('This version of Word cannot track changes made by an add-in. You can check clauses, but not change them from here.');
     }
     await window.tpSyncSelection();
     await loadSafeHarborClauses();

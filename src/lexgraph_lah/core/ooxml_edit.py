@@ -159,29 +159,36 @@ class Alignment:
         return at, at
 
 
-def _squeeze(text: str) -> tuple[str, list[int]]:
+def _squeeze(text: str, plain: Callable[[str], str] = str) -> tuple[str, list[int]]:
     """The text with single spaces only, and where each of its characters was."""
     chars, places = list[str](), list[int]()
     for i, char in enumerate(text):
-        blank = char.isspace()
-        if blank and (not chars or chars[-1] == " "):
-            continue
-        chars.append(" " if blank else char)
-        places.append(i)
+        for part in char if char.isascii() else plain(char):
+            blank = part.isspace()
+            if blank and (not chars or chars[-1] == " "):
+                continue
+            chars.append(" " if blank else part)
+            places.append(i)
     if chars and chars[-1] == " ":
         chars.pop()
         places.pop()
     return "".join(chars), places
 
 
-def align(masked: str, text: str, values: Mapping[str, str]) -> Alignment | None:
+def align(
+    masked: str,
+    text: str,
+    values: Mapping[str, str],
+    plain: Callable[[str], str] = str,
+) -> Alignment | None:
     """Matches a copy of a text in which personal data is masked with the text itself.
 
-    `values` gives what the masks stand for, as far as it is known. Returns None when
-    the two are different texts.
+    `values` gives what the masks stand for, as far as it is known, and `plain` what
+    the copy may have in the place of an unusual character. Returns None when the two
+    are different texts.
     """
-    flat, places = _squeeze(text)
-    copied, copied_places = _squeeze(masked)
+    flat, places = _squeeze(text, plain)
+    copied, copied_places = _squeeze(masked, plain)
     spans: list[tuple[int, int]] = []
     pieces, at = _TOKEN_RE.split(copied), 0
     for i, piece in enumerate(pieces):
@@ -191,7 +198,7 @@ def align(masked: str, text: str, values: Mapping[str, str]) -> Alignment | None
             spans += [(places[at + n], places[at + n] + 1) for n in range(len(piece))]
             at += len(piece)
             continue
-        value = _squeeze(values.get(piece, ""))[0]
+        value = _squeeze(values.get(piece, ""), plain)[0]
         if value and flat.startswith(value, at):
             end = at + len(value)
         elif following := pieces[i + 1]:

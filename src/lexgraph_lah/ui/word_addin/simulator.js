@@ -37,7 +37,10 @@
     }
   ];
 
-  let clauses = INITIAL_CLAUSES.map(c => ({ ...c, trackedEdit: null }));
+  // A clause is a row of pieces: words that stay, words taken out and words put in.
+  const fresh = () => INITIAL_CLAUSES.map(c => ({ ...c, pieces: [{ kind: 'same', text: c.text }] }));
+
+  let clauses = fresh();
   let comments = [];
   let selectedClauseId = clauses[0].clauseId;
 
@@ -46,22 +49,65 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
-  function currentFullDocumentText() {
-    return clauses.map(c => (c.trackedEdit ? c.trackedEdit.replacementText : c.text)).join('\n\n');
+  /** The words of a clause with every tracked change accepted. */
+  const textOf = clause => clause.pieces.filter(p => p.kind !== 'del').map(p => p.text).join('');
+
+  /** Cuts a piece in two where a position in the present text falls inside it. */
+  function cut(pieces, at) {
+    return pieces.flatMap(piece => {
+      const length = piece.kind === 'del' ? 0 : piece.text.length;
+      const here = at;
+      at -= length;
+      return here > 0 && here < length
+        ? [{ ...piece, text: piece.text.slice(0, here) }, { ...piece, text: piece.text.slice(here) }]
+        : [piece];
+    });
   }
 
-  function selectedClauseObj() {
-    return clauses.find(c => c.clauseId === selectedClauseId) || clauses[0];
+  /** Makes one tracked change. Positions count the characters of `textOf(clause)`. */
+  function change(clause, { from, to, text }) {
+    const out = [];
+    let end = 0;
+    let isIn = !text;
+    const putIn = () => {
+      if (!isIn) out.push({ kind: 'ins', text });
+      isIn = true;
+    };
+    for (const piece of cut(cut(clause.pieces, to), from)) {
+      const start = end;
+      if (piece.kind !== 'del') end += piece.text.length;
+      if (piece.kind === 'del' || end <= from || start >= to) {
+        if (piece.kind !== 'del' && start >= to) putIn();
+        out.push(piece);
+      } else if (piece.kind === 'same') {
+        out.push({ kind: 'del', text: piece.text });
+      } // Words that were only put in as a tracked change leave no trace, as in Word.
+    }
+    putIn();
+    clause.pieces = out;
   }
 
   function postToTaskpane(msg) {
     const frame = document.getElementById('wordTaskpaneFrame');
     if (frame && frame.contentWindow) {
-      frame.contentWindow.postMessage({ source: 'lexgraph-simulator-host', ...msg }, '*');
+      frame.contentWindow.postMessage({ source: 'lexgraph-simulator-host', ...msg }, window.location.origin);
     }
+  }
+
+  function piecesHtml(clause) {
+    const kinds = { same: '', del: 'word-del', ins: `word-ins${clause.isFromLibrary ? ' sim-tracked-ins' : ''}` };
+    return clause.pieces
+      .map(({ kind, text }) => {
+        const words = esc(text).replace(/\n/g, '<br>');
+        if (kind === 'same') return words;
+        const id = clause.isFromLibrary ? ` data-safe-harbor-id="${esc(clause.clauseId)}"` : '';
+        return `<${kind} class="${kinds[kind]}"${id}>${words}</${kind}>`;
+      })
+      .join('');
   }
 
   function renderClauses() {
@@ -70,21 +116,15 @@
     container.innerHTML = clauses
       .map(c => {
         const isSel = c.clauseId === selectedClauseId;
-      const bodyHtml = c.trackedEdit
-          ? c.trackedEdit.originalText
-            ? `<del class="word-del">${esc(c.trackedEdit.originalText)}</del> <ins class="word-ins">${esc(c.trackedEdit.replacementText)}</ins>
-               <div class="word-redline-meta mono">Tracked Revision &middot; ${esc(c.trackedEdit.author)} &middot; ${esc(c.trackedEdit.timestamp)} &middot; ${esc(c.trackedEdit.statutoryCite)}</div>`
-            : `<ins class="word-ins sim-tracked-ins" data-safe-harbor-id="${esc(c.clauseId)}">${esc(c.trackedEdit.replacementText)}</ins>
-               <div class="word-redline-meta mono">Safe-Harbor Tracked Insertion &middot; ${esc(c.trackedEdit.author)} &middot; ${esc(c.trackedEdit.timestamp)} &middot; ${esc(c.trackedEdit.statutoryCite)}</div>`
-          : esc(c.text);
-
+        const isChanged = c.pieces.some(p => p.kind !== 'same');
         return `
           <div class="word-clause-block ${isSel ? 'is-selected' : ''}" data-clause-id="${esc(c.clauseId)}" tabindex="0" role="button" aria-pressed="${isSel}">
             <div class="word-clause-head">
               <span class="word-clause-title">${esc(c.heading)}</span>
               <span class="word-clause-tag mono">${esc(c.regimeTag)}</span>
             </div>
-            <div class="word-clause-body">${bodyHtml}</div>
+            <div class="word-clause-body">${piecesHtml(c)}</div>
+            ${isChanged ? '<div class="word-redline-meta mono">Tracked change &middot; LexGraph add-in</div>' : ''}
           </div>
         `;
       })
@@ -94,15 +134,7 @@
       const selectHandler = () => {
         selectedClauseId = el.getAttribute('data-clause-id') || clauses[0].clauseId;
         renderClauses();
-        const cur = selectedClauseObj();
-        postToTaskpane({
-          type: 'LEXGRAPH_SELECTION_CHANGED',
-          payload: {
-            clauseId: cur.clauseId,
-            text: cur.trackedEdit ? cur.trackedEdit.replacementText : cur.text,
-            fullDocumentText: currentFullDocumentText()
-          }
-        });
+        postToTaskpane({ type: 'LEXGRAPH_SELECTION_CHANGED' });
       };
       el.addEventListener('click', selectHandler);
       el.addEventListener('keydown', evt => {
@@ -125,13 +157,13 @@
     }
     rail.innerHTML = comments
       .map(
-        cm => `
+        ({ clauseId, words }) => `
         <div class="margin-comment-card">
-          <div class="margin-comment-author">${esc(cm.clauseId)} &middot; LexGraph Counsel</div>
-          <div class="margin-comment-cite mono">${esc(cm.citation)}</div>
-          <div class="margin-comment-cite mono">${esc(cm.deonticBound)}</div>
-          <div class="margin-comment-body">${esc(cm.authoritySummary)}</div>
-          <div class="margin-comment-hash mono">${esc(cm.attestationShortHash)}</div>
+          <div class="margin-comment-author">${esc(clauseId)} &middot; LexGraph add-in</div>
+          ${words
+            .split('\n')
+            .map(line => `<div class="margin-comment-body">${esc(line)}</div>`)
+            .join('')}
         </div>
       `
       )
@@ -139,119 +171,60 @@
   }
 
   window.simResetDocument = function simResetDocument() {
-    clauses = INITIAL_CLAUSES.map(c => ({ ...c, trackedEdit: null }));
+    clauses = fresh();
     comments = [];
     selectedClauseId = clauses[0].clauseId;
     renderClauses();
     renderComments();
-    const cur = selectedClauseObj();
-    postToTaskpane({
-      type: 'LEXGRAPH_SELECTION_CHANGED',
-      payload: {
-        clauseId: cur.clauseId,
-        text: cur.text,
-        fullDocumentText: currentFullDocumentText()
-      }
-    });
+    postToTaskpane({ type: 'LEXGRAPH_SELECTION_CHANGED' });
   };
 
+  /** Does what the pane asks for. Throws when the clause it means is not there. */
+  function answer(type, payload) {
+    if (type === 'LEXGRAPH_READ') {
+      return clauses
+        .filter(c => payload.scope === 'document' || c.clauseId === selectedClauseId)
+        .map(c => ({ ref: c.clauseId, text: textOf(c) }));
+    }
+    if (type === 'LEXGRAPH_INSERT_CLAUSE') {
+      const { id, title, text, citation } = payload;
+      const added = {
+        clauseId: id,
+        heading: `${id} — ${title}`,
+        regimeTag: citation,
+        pieces: [{ kind: 'ins', text }],
+        isFromLibrary: true
+      };
+      clauses = clauses.filter(c => c.clauseId !== id);
+      clauses.splice(clauses.findIndex(c => c.clauseId === selectedClauseId) + 1, 0, added);
+      selectedClauseId = id;
+      renderClauses();
+      return { done: true };
+    }
+    const clause = clauses.find(c => c.clauseId === payload.ref);
+    if (!clause) throw new Error('This clause is no longer in the contract.');
+    if (type === 'LEXGRAPH_CHANGE') {
+      [...payload.changes].reverse().forEach(c => change(clause, c));
+      renderClauses();
+    } else if (type === 'LEXGRAPH_COMMENT') {
+      comments.unshift({ clauseId: clause.clauseId, words: payload.words });
+      renderComments();
+    }
+    return { done: true };
+  }
+
   window.addEventListener('message', evt => {
+    const frame = document.getElementById('wordTaskpaneFrame');
     const msg = evt.data;
-    if (!msg || typeof msg !== 'object' || msg.source !== 'lexgraph-taskpane') return;
-
-    const { requestId, type, payload } = msg;
-    const reply = data => {
-      if (evt.source && typeof evt.source.postMessage === 'function') {
-        evt.source.postMessage(
-          { source: 'lexgraph-simulator-host', type: 'LEXGRAPH_RPC_REPLY', requestId, payload: data },
-          '*'
-        );
-      }
-    };
-
-    if (type === 'LEXGRAPH_GET_STATE' || type === 'LEXGRAPH_GET_SELECTION') {
-      const cur = selectedClauseObj();
-      reply({
-        clauseId: cur.clauseId,
-        selectedText: cur.trackedEdit ? cur.trackedEdit.replacementText : cur.text,
-        fullDocumentText: currentFullDocumentText()
-      });
-      return;
+    if (evt.origin !== window.location.origin || !frame || evt.source !== frame.contentWindow) return;
+    if (!msg || msg.source !== 'lexgraph-taskpane') return;
+    let payload;
+    try {
+      payload = answer(msg.type, msg.payload || {});
+    } catch (err) {
+      payload = { refused: err.message };
     }
-
-    if (type === 'LEXGRAPH_GET_FULL_DOCUMENT') {
-      reply({ fullDocumentText: currentFullDocumentText() });
-      return;
-    }
-
-    if (type === 'LEXGRAPH_APPLY_REDLINE') {
-      const targetId = (payload && payload.clauseId) || selectedClauseId;
-      const idx = clauses.findIndex(c => c.clauseId === targetId);
-      const targetIdx = idx >= 0 ? idx : 0;
-      const orig = (payload && payload.originalText) || clauses[targetIdx].text;
-      const repl = (payload && payload.replacementText) || clauses[targetIdx].text;
-      clauses[targetIdx].trackedEdit = {
-        originalText: orig,
-        replacementText: repl,
-        author: (payload && payload.author) || 'LexGraph Counsel',
-        statutoryCite: (payload && payload.statutoryCite) || 'Act 709 / Act 854',
-        timestamp: IS_VISUAL_TEST ? '2026-03-15 09:00 MYT' : new Date().toISOString().slice(0, 16) + ' UTC'
-      };
-      renderClauses();
-      reply({ applied: true, trackedChangesEnabled: true, mode: 'simulator_host' });
-      return;
-    }
-
-    if (type === 'LEXGRAPH_INSERT_COMMENT') {
-      comments.unshift({
-        clauseId: (payload && payload.clauseId) || selectedClauseId,
-        citation: (payload && payload.citation) || 'Act 709 PDPA s. 9',
-        deonticBound: (payload && payload.deonticBound) || 'Statutory Floor',
-        authoritySummary: (payload && payload.authoritySummary) || '',
-        attestationShortHash: (payload && payload.attestationShortHash) || 'ED25519:VERIFIED'
-      });
-      renderComments();
-      reply({ inserted: true, method: 'simulator_margin_comment', mode: 'simulator_host' });
-      return;
-    }
-
-    if (type === 'LEXGRAPH_INSERT_SAFE_HARBOR') {
-      const shId = (payload && payload.clauseId) || 'SH-01';
-      const shTitle = (payload && payload.title) || 'Statutory Safe-Harbor Clause';
-      const shText = (payload && payload.text) || '';
-      const shCite = (payload && payload.statutoryCite) || 'Malaysian Statutory Baseline';
-      const ts = IS_VISUAL_TEST ? '2026-03-15 09:00 MYT' : new Date().toISOString().slice(0, 16) + ' UTC';
-      const existingIdx = clauses.findIndex(c => c.clauseId === shId);
-      const insertedBlock = {
-        clauseId: shId,
-        heading: `${shId} — ${shTitle}`,
-        regimeTag: shCite,
-        text: shText,
-        trackedEdit: {
-          originalText: '',
-          replacementText: shText,
-          author: (payload && payload.author) || 'LexGraph Safe-Harbor Studio',
-          statutoryCite: shCite,
-          timestamp: ts
-        }
-      };
-      if (existingIdx >= 0) {
-        clauses[existingIdx] = insertedBlock;
-      } else {
-        clauses.push(insertedBlock);
-      }
-      selectedClauseId = shId;
-      comments.unshift({
-        clauseId: shId,
-        citation: shCite,
-        deonticBound: 'Safe-Harbor Compliant Clause',
-        authoritySummary: shTitle,
-        attestationShortHash: 'ED25519:SAFE-HARBOR'
-      });
-      renderClauses();
-      renderComments();
-      reply({ inserted: true, trackedChangesEnabled: true, mode: 'simulator_host', clauseId: shId });
-    }
+    postToTaskpane({ type: 'LEXGRAPH_RPC_REPLY', requestId: msg.requestId, payload });
   });
 
   window.addEventListener('DOMContentLoaded', () => {

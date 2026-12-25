@@ -275,9 +275,9 @@ jobs:
 | `/api/v1/finops/tenant-usage` | `GET` | Returns tenant-scoped cumulative USD/MYR FinOps telemetry, cache hits, fallback runs, and budget guardrail status. |
 | `/api/v1/security/scan` | `POST` | Zero-token OOXML `.docx` / `.pdf` / raw-text IPI, Unicode bidi/zero-width/homoglyph, `comments.xml`/`footnotes.xml`, and zip-bomb firewall scanner. |
 | `/word-addin/manifest.xml` | `GET` | Dynamically templated Office `TaskPaneApp` (`VersionOverridesV1_0`, `ReadWriteDocument`) sideload manifest. |
-| `/word-addin/taskpane` | `GET` | Compact `350px` Institutional Word Task Pane with `Audit Findings` & `Safe-Harbor Studio` tabs and SSE progress. |
+| `/word-addin/taskpane` | `GET` | Compact `350px` Word task pane with `Audit Findings` & `Clause Library` tabs and SSE progress. Changes are always tracked, which needs a version of Word that supports `WordApi 1.4`. |
 | `/word-addin/safe-harbor-clauses` | `GET` | Returns curated bilingual EN/BM Safe-Harbor Statutory Clauses filterable by regime code. |
-| `/word-addin/simulator` | `GET` | Split-screen browser Word Simulator (paper contract canvas + margin comments rail + Safe-Harbor Studio + `350px` task pane). |
+| `/word-addin/simulator` | `GET` | Split-screen browser Word Simulator (paper contract canvas + margin comments rail + `350px` task pane). |
 | `/mcp` | `POST` | Streamable HTTP JSON-RPC 2.0 MCP server (`28` tools including `synthesize_pareto_counteroffers`, `reconcile_myinvois_artifacts`, `verify_merkle_inclusion_proof`, `get_attestation_tree_head`, `calculate_quantitative_exposure`, `audit_xlsx_schedule`, `compile_obligation_automaton`, `advance_obligation_event`, `diff_deal_room_rounds`, `resolve_signoff_matrix`, & `verify_deal_room_coherence`; stdio via `python -m lexgraph_lah.mcp.jsonrpc --stdio`). |
 
 ---
@@ -286,7 +286,7 @@ jobs:
 
 - **Master Multi-View Overview Composite:** [docs/ui-preview/00-full-overview-composite.png](./docs/ui-preview/00-full-overview-composite.png)
 - **Deal-Room Precedence & Flow-Down Coherence Proof:** [docs/ui-preview/07-deal-room-coherence.png](./docs/ui-preview/07-deal-room-coherence.png)
-- **Word Add-in Safe-Harbor Studio Proof:** [docs/ui-preview/08-word-safe-harbor-studio.png](./docs/ui-preview/08-word-safe-harbor-studio.png)
+- **Word Add-in Clause Library Proof:** [docs/ui-preview/08-word-safe-harbor-studio.png](./docs/ui-preview/08-word-safe-harbor-studio.png)
 
 ```bash
 # Run CI Anti-Vibe Geometry (Layer A) + Retina Golden Diff Gate (Layer B):

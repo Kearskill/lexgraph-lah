@@ -857,6 +857,15 @@ class ClauseEdit(BaseModel):
     fixes: dict[str, str] = Field(default_factory=dict)
 
 
+class TextPlace(BaseModel):
+    """Where a finding stands in the text that was sent for checking, in characters."""
+
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    # What it changes in that text. Empty when the finding only gives advice.
+    edits: list[ClauseEdit] = Field(default_factory=list)
+
+
 class ClauseAudit(BaseModel):
     clause_id: str
     category: str
@@ -867,6 +876,8 @@ class ClauseAudit(BaseModel):
     # The changes to `exact_quote` that the suggestion comes down to. An empty list means
     # that it is advice; None means that it replaces the whole quotation.
     edits: list[ClauseEdit] | None = None
+    # None when the quotation is not in the text, or is there more than once.
+    source: TextPlace | None = None
     violated_statute_ids: list[str] = Field(default_factory=list)
     source_span_ids: list[str] = Field(default_factory=list)
     overriding_clause_id: str | None = None

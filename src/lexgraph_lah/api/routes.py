@@ -38,6 +38,7 @@ from lexgraph_lah.compliance.clause_cache import (
     default_clause_cache,
     record_cache_otel_event,
 )
+from lexgraph_lah.compliance.clause_edits import places_in
 from lexgraph_lah.compliance.deal_room_verifier import (
     get_fintech_5doc_deal_room_packet,
     get_sample_deal_room_packet,
@@ -273,7 +274,7 @@ def _cache_key(
         if req.territorial_scope
         else _d.TerritorialScope.ALL_MALAYSIA.value
     )
-    ref_d = req.as_of_date or req.reference_date or "TODAY"
+    ref_d = req.as_of_date or req.reference_date or today()
     end_d = req.contract_end_date.isoformat() if req.contract_end_date else "NONE"
     rs = ",".join(normalize_regimes(req.regimes)) if req.regimes else "DEFAULT"
     ts = (
@@ -408,6 +409,19 @@ def _compile_session_docx(
         pii_vault=ReversiblePIIVault(initial_mapping=merged),
         pii_placeholders=merged,
     )
+
+
+def _with_places(
+    resp: _d.ContractAuditResponse, raw_text: str
+) -> _d.ContractAuditResponse:
+    """Says where each finding stands in the text that the caller sent."""
+    masks = resp.pii_scrub.placeholders if resp.pii_scrub else {}
+    places = places_in(raw_text, resp.findings, resp.contract_ast, masks)
+    findings = [
+        finding.model_copy(update={"source": place})
+        for finding, place in zip(resp.findings, places, strict=True)
+    ]
+    return resp.model_copy(update={"findings": findings})
 
 
 def _finalize_audit_response(
@@ -636,7 +650,7 @@ async def _execute_compliance_check(
                 }
             )
             _store_session_audit_snapshot(tenant_id, sid, pl.raw_text, hr)
-            return hr
+            return _with_places(hr, pl.raw_text)
     exc, pol, snap = default_tenant_budget_tracker.check_budget(tenant_id)
     if exc and pol == "reject_429":
         raise HTTPException(
@@ -673,7 +687,7 @@ async def _execute_compliance_check(
             san["pii_scrub"]["placeholders"] = {}
         default_clause_cache.set(cdig, san)
     _store_session_audit_snapshot(tenant_id, sid, pl.raw_text, resp)
-    return resp
+    return _with_places(resp, pl.raw_text)
 
 
 @router.post("/compliance/check", response_model=_d.ContractAuditResponse)
@@ -781,11 +795,11 @@ async def stream_compliance(
                     },
                 )
                 await asyncio.sleep(0)
+        resp = _finalize_audit_response(
+            payload, acc, eff_d, sc, (time.perf_counter() - t0) * 1000.0, True
+        )
         yield _sse_frame(
-            "complete",
-            _finalize_audit_response(
-                payload, acc, eff_d, sc, (time.perf_counter() - t0) * 1000.0, True
-            ).model_dump(mode="json"),
+            "complete", _with_places(resp, payload.raw_text).model_dump(mode="json")
         )
 
     return StreamingResponse(

@@ -158,6 +158,16 @@ def _push(
         quarantined.append(quar_entry if quar_entry is not None else excerpt)
 
 
+def plain_character(char: str) -> str:
+    """What the firewall leaves of one character: nothing when it is invisible, and the
+    plain letter when it only looks like one."""
+    if any(pattern.search(char) for pattern, *_ in _UNI_SCAN_SPECS):
+        return ""
+    if _FULLWIDTH_OR_MATH_RE.search(char):
+        return unicodedata.normalize("NFKC", char)
+    return char.translate(_CONFUSABLE_TRANS)
+
+
 def normalize_and_scan_unicode(
     text: str,
     *,

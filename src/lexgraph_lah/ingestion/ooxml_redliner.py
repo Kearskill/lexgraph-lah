@@ -16,7 +16,12 @@ from xml.etree import ElementTree as ET
 
 from lxml import etree
 
-from lexgraph_lah.compliance.clause_edits import instead, merge, sentence_at
+from lexgraph_lah.compliance.clause_edits import (
+    changes_nothing,
+    edits_of,
+    merge,
+    sentence_at,
+)
 from lexgraph_lah.core import ooxml as _ox
 from lexgraph_lah.core.ooxml_edit import (
     ParagraphEditor,
@@ -32,7 +37,6 @@ from lexgraph_lah.schemas.citation import without_own_numbers
 W_NS = _ox.W_URI
 _W = f"{{{W_NS}}}"
 _INITIALS = "LG"
-_NO_CHANGE = "no redline required"
 _LINE_RE = re.compile(r"\S[^\n]*")
 # How a comment names the weight of a finding, in EN and BM.
 _WEIGHT = {
@@ -125,20 +129,6 @@ class _Page:
                 editor.rewrite(words, start, end)
 
 
-def _edits(finding: _d.ClauseAudit) -> list[_d.ClauseEdit]:
-    """What a finding changes in its quotation. Nothing when it only gives advice."""
-    if finding.edits is not None:
-        return finding.edits
-    wording = finding.recommended_redline.strip()
-    if (
-        not wording
-        or wording.lower().startswith(_NO_CHANGE)
-        or wording == finding.exact_quote.strip()
-    ):
-        return []
-    return instead(finding.exact_quote, wording, finding.category)
-
-
 def _comment_text(
     finding: _d.ClauseAudit, statutes: dict[str, _d.StatutoryNode], *, quoted: bool
 ) -> str:
@@ -158,11 +148,7 @@ def _comment_text(
     if not quoted:
         lines.insert(1, f"“{finding.exact_quote}”")
     wording = finding.recommended_redline.strip()
-    if (
-        wording
-        and not wording.lower().startswith(_NO_CHANGE)
-        and not (quoted and _edits(finding))
-    ):
+    if not changes_nothing(wording) and not (quoted and edits_of(finding)):
         lines.append(f"{'Cadangan' if malay else 'Suggestion'}: {wording}")
     if finding.violated_statute_ids:
         laws = [
@@ -247,7 +233,7 @@ def compile_track_changes_docx(
         start, end, where = spot
         edits = [
             e.model_copy(update={"start": start + a, "end": start + b})
-            for e in _edits(finding)
+            for e in edits_of(finding)
             for a, b in (where.span(e.start, e.end),)
         ]
         if edits:  # the comment belongs to the sentence that changes

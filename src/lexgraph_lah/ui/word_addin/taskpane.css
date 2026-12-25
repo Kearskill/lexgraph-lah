@@ -345,6 +345,34 @@ body {
   color: var(--ink-secondary);
 }
 
+.tp-value-input {
+  width: 72px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  background-color: var(--surface-elevated);
+  color: var(--ink-primary);
+  font-size: 11px;
+}
+
+.tp-access-box {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--surface-subtle);
+}
+
+.tp-access-box.hidden {
+  display: none;
+}
+
+.tp-access-box .tp-input {
+  flex: 1 1 auto;
+}
+
 .tp-tele-pill strong {
   color: var(--ink-primary);
 }
@@ -435,6 +463,15 @@ body {
   font-size: var(--text-xs);
   color: var(--ink-primary);
   line-height: 1.45;
+}
+
+.tp-redline-box del {
+  color: var(--ink-muted);
+}
+
+.tp-redline-box ins {
+  text-decoration: none;
+  font-weight: var(--weight-medium);
 }
 
 .tp-redline-label {

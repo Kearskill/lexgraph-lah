@@ -26,9 +26,15 @@
       </div>
       <div class="tp-host-pills">
         <span id="tpHostBadge" class="tp-badge tp-badge-neutral mono">HOST</span>
-        <span id="tpClauseBadge" class="tp-badge tp-badge-accent mono">Clause 5.1</span>
+        <span id="tpClauseBadge" class="tp-badge tp-badge-accent mono">No clause</span>
       </div>
     </header>
+
+    <form id="tpAccessBox" class="tp-access-box hidden" onsubmit="tpSaveAccessKey(); return false;">
+      <label class="tp-label" for="tpAccessKey">Access key</label>
+      <input id="tpAccessKey" type="password" class="tp-input mono" autocomplete="off" />
+      <button type="submit" class="tp-btn tp-btn-secondary tp-btn-sm">Save</button>
+    </form>
 
     <section class="tp-context-strip" aria-label="Audit Parameters">
       <div class="tp-field-row">
@@ -59,9 +65,9 @@
       <div class="tp-selection-box">
         <div class="tp-selection-head">
           <span class="tp-caption">Active Word Selection</span>
-          <button id="tpRefreshSelBtn" type="button" class="tp-link-btn" onclick="tpSyncSelection()" title="Sync current Word selection">Sync</button>
+          <button id="tpRefreshSelBtn" type="button" class="tp-link-btn" onclick="tpSyncSelection()" title="Read the selection again">Sync</button>
         </div>
-        <div id="tpSelectionPreview" class="tp-selection-preview">Loading active clause from host...</div>
+        <div id="tpSelectionPreview" class="tp-selection-preview">Reading the selection...</div>
       </div>
 
       <div class="tp-actions">
@@ -99,9 +105,12 @@
         <span class="tp-tele-pill mono">Sig: <strong id="tpAttestationHash">PENDING</strong></span>
       </div>
 
-      <div id="tpExposureStrip" class="tp-telemetry-strip" aria-label="MYR Exposure &amp; Stamp Duty">
-        <span class="tp-tele-pill mono">Cap Gap: <strong id="tpCapGapMyr">RM 0</strong></span>
-        <span class="tp-tele-pill mono">Stamp: <strong id="tpStampDutyMyr">RM 0</strong></span>
+      <div id="tpExposureStrip" class="tp-telemetry-strip" aria-label="Exposure and stamp duty">
+        <label class="tp-tele-pill mono" title="Needed to work out the exposure and the stamp duty of the whole contract">Value RM
+          <input id="tpContractValue" class="tp-value-input mono" inputmode="decimal" autocomplete="off" placeholder="unknown" onchange="tpRefreshExposure()" />
+        </label>
+        <span class="tp-tele-pill mono">Cap Gap: <strong id="tpCapGapMyr">—</strong></span>
+        <span class="tp-tele-pill mono">Stamp: <strong id="tpStampDutyMyr">—</strong></span>
         <span id="tpCapIllusionBadge" class="tp-badge tp-badge-warning mono hidden">CAP ILLUSION</span>
       </div>
 
