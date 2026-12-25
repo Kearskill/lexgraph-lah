@@ -261,7 +261,7 @@ def _scan_single_file(
             clause_id=sf.location or "SECURITY-LAYER",
             start_line=1,
             deontic_modality="PROHIBITION",
-            statutory_node_ids=["CCA-1997-SEC-5-V1"],
+            statutory_node_ids=[],  # hidden text is a warning sign, not a breach of a law
             message=sf.rationale,
             recommended_redline="Remove hidden/adversarial OOXML/PDF/BiDi payload prior to execution.",
         )

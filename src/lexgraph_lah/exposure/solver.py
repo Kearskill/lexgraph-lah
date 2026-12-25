@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from collections.abc import Iterable
 from decimal import Decimal
 
 from lexgraph_lah.compliance.sectors import applicable_regimes
@@ -36,6 +37,10 @@ from lexgraph_lah.security.doc_firewall import normalize_and_scan_unicode
 from lexgraph_lah.telemetry.cost_tracker import compute_telemetry_summary
 
 ZERO = Decimal("0.00")
+
+
+def _total(amounts: Iterable[Decimal]) -> Decimal:
+    return quantize_myr(sum(amounts, ZERO))
 
 
 def _canonical_graph_state_hash(
@@ -110,35 +115,18 @@ def solve_quantitative_exposure(
         duty_paid_myr=req.duty_paid_myr,
         territorial_scope=req.territorial_scope,
     )
-    statutory_ceiling = quantize_myr(
-        sum(
-            (
-                p.active_fine_ceiling_myr
-                for p in penalties
-                if p.modality == "ACTIVE_STATUTE"
-            ),
-            ZERO,
-        )
+    statutory_ceiling = _total(
+        p.active_fine_ceiling_myr for p in penalties if p.modality == "ACTIVE_STATUTE"
     )
-    advisory_exposure = quantize_myr(
-        sum(
-            (
-                p.advisory_fine_ceiling_myr
-                for p in penalties
-                if p.modality == "PRE_COMMENCEMENT_ADVISORY"
-            ),
-            ZERO,
-        )
+    advisory_exposure = _total(
+        p.advisory_fine_ceiling_myr
+        for p in penalties
+        if p.modality == "PRE_COMMENCEMENT_ADVISORY"
     )
     effective_cap = (
         parsed.carveout_supercap_myr
         if parsed.carveout_supercap_myr is not None
         else parsed.resolved_myr
-    )
-    is_uncapped = (
-        effective_cap is None
-        and not parsed.needs_contract_value
-        and (statutory_ceiling > ZERO or req.total_contract_value_myr > ZERO)
     )
     unhedged_gap = (
         quantize_myr(max(ZERO, statutory_ceiling - effective_cap))
@@ -153,6 +141,9 @@ def solve_quantitative_exposure(
         penalties,
         effective_cap_myr=effective_cap,
         tcv_myr=req.total_contract_value_myr,
+    )
+    is_uncapped = any(
+        w.illusion_type == "UNCAPPED_CONTRACTUAL_EXPOSURE" for w in witnesses
     )
     cited = [sid for p in penalties for sid in p.span_ids]
     verified = citations_known(cited)

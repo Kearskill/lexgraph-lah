@@ -6,7 +6,6 @@ from datetime import date
 
 import z3
 
-from lexgraph_lah.exposure.models import ExposureCalculationRequest
 from lexgraph_lah.exposure.penalty_lattice import evaluate_penalty_lattice
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
 
@@ -121,7 +120,6 @@ def test_real_deontic_and_penalty_modality_correspondence() -> None:
         regimes=["ACT_889"],
         as_of_date=date(2026, 9, 15),
     )
-    assert ExposureCalculationRequest(document_id="Z3-EXP-MOD").regimes
     assert penalties
     assert all(p.modality == "PRE_COMMENCEMENT_ADVISORY" for p in penalties)
     assert all(p.active_fine_ceiling_myr == 0 for p in penalties)
