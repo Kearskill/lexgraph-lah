@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from lexgraph_lah.api.offload import apart
 from lexgraph_lah.api.transport import binary_download
 from lexgraph_lah.api.v2_xlsx_routes import record_v2_span, v2_xlsx_router
 from lexgraph_lah.core.clock import today
@@ -68,6 +69,7 @@ class ObligationEventApplyRequest(BaseModel):
 
 
 @v2_router.post("/api/v1/exposure/calculate", response_model=QuantitativeExposureReport)
+@apart
 async def api_v1_exposure_calculate(
     payload: ExposureCalculationRequest, request: Request
 ) -> QuantitativeExposureReport:
@@ -93,6 +95,7 @@ async def api_v1_exposure_calculate(
 @v2_router.post(
     "/api/v1/runtime/obligations/compile", response_model=ObligationLedgerRecord
 )
+@apart
 async def api_v1_compile_obligations(
     payload: CompileObligationsRequest, request: Request
 ) -> ObligationLedgerRecord:
@@ -122,6 +125,7 @@ async def api_v1_compile_obligations(
 
 
 @v2_router.post("/api/v1/runtime/obligations/{ledger_id}/events")
+@apart
 async def api_v1_apply_obligation_event(
     ledger_id: str, payload: ObligationEventApplyRequest, request: Request
 ) -> dict[str, Any]:

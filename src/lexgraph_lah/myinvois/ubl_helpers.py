@@ -20,9 +20,16 @@ def dec(val: Any, default: str = "0.00") -> Decimal:
         amount = Decimal(str(val).strip().replace(",", ""))
     except InvalidOperation:
         amount = Decimal("NaN")
-    if not amount.is_finite():
+    if not amount.is_finite() or (amount and abs(amount.adjusted()) > 15):
         raise ValueError(f"The e-invoice gives {val!r} where an amount belongs.")
     return amount
+
+
+def group(obj: Any, name: str) -> dict[str, Any]:
+    """A part of an e-invoice that holds other fields, such as its TaxTotal."""
+    if isinstance(found := unwrap_ubl(obj), dict):
+        return found
+    raise ValueError(f"The e-invoice gives {found!r} where {name} belongs.")
 
 
 def parse_dt(raw: Any) -> datetime | None:

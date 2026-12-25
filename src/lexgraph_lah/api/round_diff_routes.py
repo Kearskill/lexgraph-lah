@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException, Request
-from pydantic import ValidationError
 
+from lexgraph_lah.api import transport as _tr
 from lexgraph_lah.api.round_diff_multipart import load_multipart_rounds
 from lexgraph_lah.api.signoff_routes import (
     handle_compile_signoff_memo,
@@ -26,7 +26,6 @@ from lexgraph_lah.deal_room.store import DealRoomStore
 from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 from lexgraph_lah.middleware.pii_scrubber import EncryptedPIISessionStore
 from lexgraph_lah.security.attestation_ledger import AttestationLedger
-from lexgraph_lah.security.doc_firewall import ZipBombError
 
 __all__ = [
     "handle_compile_signoff_memo",
@@ -70,14 +69,14 @@ async def handle_diff_rounds(
     playbook_store: Any,
 ) -> DealRoomRoundDiffReport:
     """Handles multipart `.zip`/`.docx` or JSON `POST /api/v1/deal-room/diff-rounds`."""
-    content_type = request.headers.get("content-type", "").lower()
+    content_type = request.headers.get("content-type", "")
     solver = DealRoomRoundDiffSolver(
         store=temporal_store,
         ledger=ledger,
         pii_store=pii_store,
         playbook_store=playbook_store,
     )
-    if "multipart/form-data" in content_type:
+    if "multipart/form-data" in content_type.lower():
         try:
             (
                 b_src,
@@ -90,25 +89,24 @@ async def handle_diff_rounds(
                 sid,
                 roles,
             ) = await load_multipart_rounds(request, content_type)
-            return solver.diff(
-                b_src,
-                i_src,
-                as_of_date=d,
-                territory=terr,
-                regimes=regs,
-                tenant_id=tenant_id,
-                audit_session_id=sid,
-                baseline_label=b_lbl,
-                incoming_label=i_lbl,
-                role_overrides=roles,
-            )
-        except (ZipBombError, ValidationError, ValueError, TypeError) as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=_tr.error_text(exc)) from exc
+        return _tr.run_http_mapped(
+            solver.diff,
+            b_src,
+            i_src,
+            as_of_date=d,
+            territory=terr,
+            regimes=regs,
+            tenant_id=tenant_id,
+            audit_session_id=sid,
+            baseline_label=b_lbl,
+            incoming_label=i_lbl,
+            role_overrides=roles,
+            key_status=None,
+        )
 
-    try:
-        req_m = DealRoomRoundDiffRequest.model_validate_json(await request.body())
-    except (ValidationError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    req_m = await _tr.validate_body_422(request, DealRoomRoundDiffRequest)
 
     def _pick(
         docs: list[DealRoomDocumentInput] | None, pid: str | None, fallback: str
@@ -134,17 +132,16 @@ async def handle_diff_rounds(
     i_src2, i_lbl2, _ = _pick(
         req_m.incoming_documents, req_m.incoming_packet_id, "ROUND-2"
     )
-    try:
-        return solver.diff(
-            b_src2,
-            i_src2,
-            as_of_date=req_m.as_of_date,
-            territory=req_m.territorial_scope,
-            regimes=req_m.regimes,
-            tenant_id=tenant_id,
-            audit_session_id=req_m.audit_session_id or b_sid,
-            baseline_label=b_lbl2,
-            incoming_label=i_lbl2,
-        )
-    except (ZipBombError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _tr.run_http_mapped(
+        solver.diff,
+        b_src2,
+        i_src2,
+        as_of_date=req_m.as_of_date,
+        territory=req_m.territorial_scope,
+        regimes=req_m.regimes,
+        tenant_id=tenant_id,
+        audit_session_id=req_m.audit_session_id or b_sid,
+        baseline_label=b_lbl2,
+        incoming_label=i_lbl2,
+        key_status=None,
+    )

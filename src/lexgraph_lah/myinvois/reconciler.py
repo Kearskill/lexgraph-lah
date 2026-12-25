@@ -51,6 +51,10 @@ def _extract_contract_tcv(text: str) -> Decimal | None:
 
 def _extract_xlsx_total(xlsx_b64: str) -> Decimal | None:
     wb = parse_xlsx_workbook(base64.b64decode(xlsx_b64))
+    if wb.firewall and any(
+        f.category == "ZIP_BOMB_OR_MALFORMED_ARCHIVE" for f in wb.firewall.findings
+    ):
+        raise ValueError("The pricing schedule cannot be read as an .xlsx workbook.")
     ev = evaluate_workbook_formulas(wb)
     best: Decimal | None = None
     for (sheet_name, coord), val in ev.values.items():

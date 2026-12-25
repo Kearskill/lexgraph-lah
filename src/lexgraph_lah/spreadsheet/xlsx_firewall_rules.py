@@ -69,7 +69,12 @@ def parse_safe_xml(
         raise ValueError(
             f"XML part '{part_name}' ({len(raw_bytes)} bytes) exceeds ceiling ({lim} bytes)."
         )
-    return etree.fromstring(raw_bytes, parser=SAFE_XML_PARSER)
+    try:
+        return etree.fromstring(raw_bytes, parser=SAFE_XML_PARSER)
+    except etree.XMLSyntaxError as exc:
+        raise ValueError(
+            f"The workbook is damaged: its part '{part_name}' is not valid XML."
+        ) from exc
 
 
 def detect_formula_injection(expr: str) -> str | None:
