@@ -442,39 +442,6 @@ def test_mutation_killing_stamp_duty_and_witness_boundaries() -> None:
             raw_text=ordinary,
         ).flagged
 
-
-def test_a_cap_in_per_cent_needs_the_contract_value() -> None:
-    text = "The Supplier's total liability shall not exceed 100% of the Contract Value."
-    unknown = solve_quantitative_exposure(ExposureCalculationRequest(raw_text=text))
-    assert unknown.effective_cap_myr is None
-    assert not unknown.is_uncapped_liability
-    assert unknown.cap_illusion_witnesses == []
-
-    known = solve_quantitative_exposure(
-        ExposureCalculationRequest(
-            raw_text=text, total_contract_value_myr=Decimal(200000)
-        )
-    )
-    assert known.effective_cap_myr == Decimal("200000.00")
-    assert "RM200,000" in known.cap_illusion_witnesses[0].proof_summary_en
-
-
-@pytest.mark.parametrize(
-    ("text", "laws"),
-    [
-        ("The Supplier hosts the website.", {"ACT_709"}),
-        (
-            "The Supplier runs national critical information infrastructure.",
-            {"ACT_709", "ACT_854"},
-        ),
-    ],
-)
-def test_fines_count_only_for_laws_that_fit_the_contract(
-    text: str, laws: set[str]
-) -> None:
-    report = solve_quantitative_exposure(ExposureCalculationRequest(raw_text=text))
-    assert {p.regime_code for p in report.regime_penalties} == laws
-
     act709_only = [
         RegimePenaltyEntry(
             regime_code="ACT_709",
@@ -579,3 +546,36 @@ def test_fines_count_only_for_laws_that_fit_the_contract(
         as_of_date=date(2025, 12, 31),
     )
     assert mot_1m.base_duty_myr == Decimal("40000.00")
+
+
+def test_a_cap_in_per_cent_needs_the_contract_value() -> None:
+    text = "The Supplier's total liability shall not exceed 100% of the Contract Value."
+    unknown = solve_quantitative_exposure(ExposureCalculationRequest(raw_text=text))
+    assert unknown.effective_cap_myr is None
+    assert not unknown.is_uncapped_liability
+    assert unknown.cap_illusion_witnesses == []
+
+    known = solve_quantitative_exposure(
+        ExposureCalculationRequest(
+            raw_text=text, total_contract_value_myr=Decimal(200000)
+        )
+    )
+    assert known.effective_cap_myr == Decimal("200000.00")
+    assert "RM200,000" in known.cap_illusion_witnesses[0].proof_summary_en
+
+
+@pytest.mark.parametrize(
+    ("text", "laws"),
+    [
+        ("The Supplier hosts the website.", {"ACT_709"}),
+        (
+            "The Supplier runs national critical information infrastructure.",
+            {"ACT_709", "ACT_854"},
+        ),
+    ],
+)
+def test_fines_count_only_for_laws_that_fit_the_contract(
+    text: str, laws: set[str]
+) -> None:
+    report = solve_quantitative_exposure(ExposureCalculationRequest(raw_text=text))
+    assert {p.regime_code for p in report.regime_penalties} == laws
