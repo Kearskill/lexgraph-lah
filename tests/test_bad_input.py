@@ -108,7 +108,7 @@ BAD: list[tuple[str, dict[str, Any], str]] = [
             (("schedule", "a.xlsx", BROKEN_XLSX), "The workbook is damaged"),
             (("contract", "a.docx", b"text"), "Malformed or invalid ZIP"),
             (("contract", "a.pdf", b"%PDF-1.7"), "The contract is a PDF"),
-            (("contract", "a.txt", b"contract sum RM " + b"9" * 60), "too large"),
+            (("contract", "a.txt", b"contract sum RM " + b"9" * 60), "1.00E+60 is too"),
         )
     ),
     (RECONCILE, form(("document_id", None, b"D")), "Nothing to compare"),

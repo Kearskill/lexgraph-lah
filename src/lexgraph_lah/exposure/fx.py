@@ -23,7 +23,7 @@ def quantize_myr(value: Decimal) -> Decimal:
     try:
         return value.quantize(CENT, rounding=ROUND_HALF_UP)
     except InvalidOperation:
-        raise ValueError(f"The amount {value} is too large to work with.") from None
+        raise ValueError(f"The amount {value:.2E} is too large to work with.") from None
 
 
 def resolve_fx_rates(
