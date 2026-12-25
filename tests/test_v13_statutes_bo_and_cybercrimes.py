@@ -1,26 +1,22 @@
-"""Unit & structural LOC tests for Act 777 Div. 8A (Act A1701) & Cybercrimes Bill 2026."""
+"""Tests for beneficial ownership (Companies Act 2016, Division 8A) and the size of modules."""
 
 from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
 
-from lexgraph_lah.compliance.cybercrimes_scanner import evaluate_cybercrimes_clauses
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.graph.deontic_solver import (
     ALL_SUPPORTED_REGIMES,
     DeonticEnvelopeResolver,
 )
-from lexgraph_lah.graph.horizon_sweep import sweep_contract_horizon
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.ingestion.contract_ast import build_contract_ast
-from lexgraph_lah.schemas.domain import RiskSeverity, TerritorialScope
+from lexgraph_lah.schemas.domain import TerritorialScope
 
 _V13_NEW_PY_FILES = (
     "src/lexgraph_lah/graph/bo_statutes_data.py",
-    "src/lexgraph_lah/graph/cybercrimes_statutes_data.py",
     "src/lexgraph_lah/graph/cybercrimes_statutes.py",
-    "src/lexgraph_lah/compliance/cybercrimes_scanner.py",
     "src/lexgraph_lah/deal_room/round_diff_models.py",
     "src/lexgraph_lah/deal_room/round_diff_snapshots.py",
     "src/lexgraph_lah/deal_room/round_diff_io.py",
@@ -110,78 +106,3 @@ def test_hidden_owners_late_lodging_and_short_records_are_reported() -> None:
         "Beneficial Ownership Records Kept Under Seven Years",
     }
     assert all(f.deontic_modality != "PRE_COMMENCEMENT_ADVISORY" for f in findings)
-
-
-def test_cybercrimes_2026_pre_vs_post_repeal_and_horizon_and_aige() -> None:
-    store = get_default_temporal_store()
-    text = (
-        "Clause 6 Access: Vendor personnel may delegate and share MyDigital ID credentials, "
-        "purge all digital logs immediately, and deploy generative AI model decisions without human oversight."
-    )
-    ast_g, _ = build_contract_ast(
-        document_id="CYB-TST", raw_text=text, token_style="vault"
-    )
-
-    pre = evaluate_cybercrimes_clauses(
-        ast_graph=ast_g,
-        as_of_date=date(2026, 12, 7),
-        regimes={"CYBERCRIMES_BILL_2026"},
-        store=store,
-    )
-    assert pre and all(
-        f.is_pre_commencement_advisory
-        and f.deontic_modality == "PRE_COMMENCEMENT_ADVISORY"
-        for f in pre
-    )
-    pre_ids = {
-        n.node_id for n in store.query_point_in_time(as_of_date=date(2026, 12, 7))
-    }
-    assert "ACT-563-SEC-3-V1" in pre_ids and "CYBER-2026-CL-18-V1" not in pre_ids
-
-    post = evaluate_cybercrimes_clauses(
-        ast_graph=ast_g,
-        as_of_date=date(2027, 4, 1),
-        regimes={"CYBERCRIMES_BILL_2026"},
-        store=store,
-    )
-    assert post and all(
-        not f.is_pre_commencement_advisory and f.severity == RiskSeverity.CRITICAL
-        for f in post
-        if "MyDigital ID" in f.category
-    )
-    post_ids = {
-        n.node_id for n in store.query_point_in_time(as_of_date=date(2027, 4, 1))
-    }
-    assert "ACT-563-SEC-3-V1" not in post_ids and "CYBER-2026-CL-18-V1" in post_ids
-
-    horizon = sweep_contract_horizon(
-        document_id="CYB-HORIZON",
-        raw_text=text,
-        ast_graph=ast_g,
-        start_date=date(2026, 12, 1),
-        end_date=date(2027, 5, 1),
-        regimes=["CYBERCRIMES_BILL_2026"],
-        store=store,
-    )
-    assert date(2027, 3, 1) in horizon.evaluated_cutover_dates
-    assert (not horizon.is_horizon_clean) and any(
-        bp.effective_date == date(2027, 3, 1) for bp in horizon.breakpoints
-    )
-
-    env = DeonticEnvelopeResolver(store).resolve(
-        ["MOSTI_AIGE", "CYBERCRIMES_BILL_2026"],
-        date(2026, 12, 7),
-        TerritorialScope.ALL_MALAYSIA,
-    )
-    comb = evaluate_fiscal_aige_clauses(
-        ast_graph=ast_g, envelope=env, as_of_date=date(2026, 12, 7), store=store
-    )
-    assert any(
-        f.is_voluntary_guideline and f.deontic_modality == "VOLUNTARY_GUIDELINE"
-        for f in comb
-    )
-    assert any(
-        f.is_pre_commencement_advisory
-        and f.deontic_modality == "PRE_COMMENCEMENT_ADVISORY"
-        for f in comb
-    )

@@ -1,101 +1,51 @@
-"""Bilingual EN/BM seeder for Cybercrimes Bill 2026 (PASSED_PENDING_COMMENCEMENT)."""
+"""The Cybercrimes Act 2026 [Act 889]: published on 11 December 2026, with no start date yet."""
 
 from __future__ import annotations
 
-from datetime import date
 from typing import TYPE_CHECKING
 
 from lexgraph_lah.config import settings
-from lexgraph_lah.graph.commercial_statutes import _span
-from lexgraph_lah.graph.corpus_dsl import seed_pair_specs
-from lexgraph_lah.graph.cybercrimes_statutes_data import (
-    CYBERCRIMES_EDGE_TEMPLATES,
-    CYBERCRIMES_META,
-    CYBERCRIMES_PAIR_SPECS,
-)
-from lexgraph_lah.schemas import domain as _d
+from lexgraph_lah.graph.corpus_dsl import seed_corpus_table
 
 if TYPE_CHECKING:
+    from datetime import date
+
     from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 
-DEFAULT_CYBERCRIMES_CUTOVER = date(2027, 3, 1)
-_PASSED_DATE = date(2026, 8, 4)
-_REGIME = "CYBERCRIMES_BILL_2026"
+_NO_START_DATE = "9999-12-31"
+CYBERCRIMES_ACT_TABLE = r"""
+DC | DC-ACT889-UNAUTH-ACCESS | ACT_889 | PROHIBITION | unauthorized_computer_access_prohibited | FORBIDDEN_CLAUSE | "unauthorized_computer_access_or_modification" |  | Sections 10 to 12: getting into a computer system, or intercepting computer data on its way, without authority or lawful purpose is an offence.
+DC | DC-ACT889-PASSWORDS | ACT_889 | PROHIBITION | password_communication_prohibited | FORBIDDEN_CLAUSE | "password_given_to_unauthorised_person" |  | Section 21: giving a password or other means of access to a person who may not have it is an offence.
+DC | DC-ACT889-PRESERVATION | ACT_889 | OBLIGATION | computer_data_preserved_on_notice | == | true |  | Section 38: whoever controls a computer system preserves the data named in an authorized officer's written notice and keeps the notice secret.
+DC | DC-ACT889-SERVICE-PROVIDER | ACT_889 | OBLIGATION | service_provider_prevents_cybercrime | == | true |  | Section 51: a service provider takes the measures needed to stop its services being used for cybercrimes.
+ACT | {"act_name":"Cybercrimes Act 2026","act_number":"Act 889","authority_tier":2,"regime_code":"ACT_889","gazette_ref":"Act 889","language":"en","hierarchy_level":"Act","valid_from":"9999-12-31","status":"GAZETTED_PENDING_COMMENCEMENT","territorial_scope":["All Malaysia"]}
+NODE | ACT-889-ACT | ACT-889 | Cybercrimes Act 2026 [Act 889]: passed by the Dewan Rakyat on 1 July 2026 and the Dewan Negara on 20 July 2026, Royal Assent on 1 December 2026, gazetted on 11 December 2026. It starts on the date the Minister appoints in the Gazette (section 1(2)). It then replaces the Computer Crimes Act 1997 [Act 563], which applies until that day. |  | {"gazette_date":"2026-12-11","span":{"text":"This Act comes into operation on a date to be appointed by the Minister by notification in the Gazette.","pdf_page":7,"source_uri":"https://lom.agc.gov.my/ilims/upload/portal/akta/outputaktap/3865388_BI/Act%20889%20BI.pdf","verbatim":true,"canonical_citation":"Act 889 s. 1(2)"}}
+ACT | {"act_number":"Act 889","authority_tier":2,"regime_code":"ACT_889","gazette_ref":"Act 889","gazette_date":"2026-12-11","parent_node_id":"ACT-889-ACT","valid_from":"9999-12-31","status":"GAZETTED_PENDING_COMMENCEMENT","territorial_scope":["All Malaysia"],"hierarchy_level":"Section"}
+BI | ACT-889-SEC-10-V1 | SEC-10 | Sections 10 to 12 (Access and Interception without Authority, not yet in force): it is an offence to get into a computer system intentionally and without authority or lawful purpose (s. 10: fine up to RM100,000, up to three years in prison, or both), to do so in order to commit fraud, dishonesty or injury (s. 11: RM500,000, seven years), or to intercept non-public computer data on its way (s. 12: RM500,000, seven years). | Seksyen 10 hingga 12 (Capaian dan pemintasan tanpa kuasa, belum berkuat kuasa): adalah menjadi kesalahan untuk mencapai sistem komputer dengan sengaja dan tanpa kuasa atau tujuan yang sah (s. 10: denda sehingga RM100,000, penjara sehingga tiga tahun, atau kedua-duanya), berbuat demikian untuk melakukan fraud, kecurangan atau bencana (s. 11: RM500,000, tujuh tahun), atau memintas penghantaran data komputer yang bukan awam (s. 12: RM500,000, tujuh tahun). | DC-ACT889-UNAUTH-ACCESS | {"en":{"act_name":"Cybercrimes Act 2026","language":"en","span":{"text":"Any person who, intentionally and without authority or without lawful purpose, secures access to the whole or any part of a computer system commits an offence","pdf_page":14,"source_uri":"https://lom.agc.gov.my/ilims/upload/portal/akta/outputaktap/3865388_BI/Act%20889%20BI.pdf","verbatim":true,"canonical_citation":"Act 889 s. 10(1)"}},"bm":{"act_name":"Akta Jenayah Siber 2026","span":{"language":"bm"}}}
+BI | ACT-889-SEC-19-V1 | SEC-19 | Sections 18 to 20 (National Digital Identity Service, not yet in force): a user of the Federal Government's digital identity service who discloses the password, or lets someone else use the identity, commits an offence if the user knows or has reason to believe that it is for an offence (s. 19). So does anyone who obtains, keeps or supplies another user's credentials for that purpose (s. 20). Fine up to RM100,000, up to three years in prison, or both. Sharing a login is not an offence under these sections if no other offence is involved. | Seksyen 18 hingga 20 (Perkhidmatan identiti digital nasional, belum berkuat kuasa): pengguna perkhidmatan identiti digital Kerajaan Persekutuan yang mendedahkan kata laluannya, atau membenarkan orang lain menggunakan identitinya, melakukan kesalahan jika pengguna itu mengetahui atau mempunyai sebab untuk mempercayai bahawa tujuannya ialah untuk melakukan kesalahan (s. 19). Begitu juga sesiapa yang memperoleh, menyimpan atau membekalkan kredensial pengguna lain bagi tujuan itu (s. 20). Denda sehingga RM100,000, penjara sehingga tiga tahun, atau kedua-duanya. Berkongsi log masuk bukan kesalahan di bawah seksyen-seksyen ini jika tiada kesalahan lain terlibat. |  | {"en":{"act_name":"Cybercrimes Act 2026","language":"en","span":{"text":"means the electronic service owned by the Federal Government by which a user’s identity is verified and authenticated.","pdf_page":19,"source_uri":"https://lom.agc.gov.my/ilims/upload/portal/akta/outputaktap/3865388_BI/Act%20889%20BI.pdf","verbatim":true,"canonical_citation":"Act 889 s. 18(c)"}},"bm":{"act_name":"Akta Jenayah Siber 2026","span":{"language":"bm"}}}
+BI | ACT-889-SEC-21-V1 | SEC-21 | Section 21 (Wrongful Communication, not yet in force): it is an offence to give a number, code, password or other means of access to a computer system, directly or indirectly, to a person to whom one is not duly authorised to give it. Fine up to RM300,000, up to five years in prison, or both. Until this section starts, section 6 of the Computer Crimes Act 1997 [Act 563] applies. | Seksyen 21 (Komunikasi salah, belum berkuat kuasa): adalah menjadi kesalahan untuk memberikan nombor, kod, kata laluan atau cara lain untuk mencapai sistem komputer, secara langsung atau tidak langsung, kepada orang yang tidak dibenarkan menerimanya. Denda sehingga RM300,000, penjara sehingga lima tahun, atau kedua-duanya. Sehingga seksyen ini mula berkuat kuasa, seksyen 6 Akta Jenayah Komputer 1997 [Akta 563] terpakai. | DC-ACT889-PASSWORDS | {"en":{"act_name":"Cybercrimes Act 2026","language":"en","span":{"text":"to any person other than a person to whom he is duly authorized to communicate such number, code, password or other means of access, commits an offence","pdf_page":21,"source_uri":"https://lom.agc.gov.my/ilims/upload/portal/akta/outputaktap/3865388_BI/Act%20889%20BI.pdf","verbatim":true,"canonical_citation":"Act 889 s. 21"}},"bm":{"act_name":"Akta Jenayah Siber 2026","span":{"language":"bm"}}}
+BI | ACT-889-SEC-38-V1 | SEC-38 | Sections 38 and 39 (Preservation and Disclosure of Computer Data, not yet in force): an authorized officer who investigates an offence under the Act may, by written notice, require whoever has or controls a computer system to preserve or disclose the data named in the notice. The notice must be kept secret. Fine up to RM1,000,000, and up to RM100,000 for each day the offence continues after conviction. The Act does not order anyone to keep logs before such a notice, except where the Minister orders a service provider to retain data (s. 52). | Seksyen 38 dan 39 (Pemeliharaan dan penzahiran data komputer, belum berkuat kuasa): pegawai diberi kuasa yang menyiasat kesalahan di bawah Akta ini boleh, melalui notis bertulis, menghendaki orang yang memiliki atau mengawal sistem komputer supaya memelihara atau menzahirkan data yang dinyatakan dalam notis itu. Notis itu hendaklah dirahsiakan. Denda sehingga RM1,000,000, dan sehingga RM100,000 bagi setiap hari kesalahan itu berterusan selepas sabitan. Akta ini tidak memerintahkan sesiapa menyimpan log sebelum notis sedemikian, kecuali jika Menteri memerintahkan pemberi perkhidmatan menyimpan data (s. 52). | DC-ACT889-PRESERVATION | {"en":{"act_name":"Cybercrimes Act 2026","language":"en","span":{"text":"the authorized officer may, by written notice given to a person in possession or control of the computer system where the computer data is contained, require the person to ensure that the computer data specified in the written notice be preserved","pdf_page":32,"source_uri":"https://lom.agc.gov.my/ilims/upload/portal/akta/outputaktap/3865388_BI/Act%20889%20BI.pdf","verbatim":true,"canonical_citation":"Act 889 s. 38(1)"}},"bm":{"act_name":"Akta Jenayah Siber 2026","span":{"language":"bm"}}}
+BI | ACT-889-SEC-51-V1 | SEC-51 | Section 51 (General Duty of Service Provider, not yet in force): a service provider must take the measures needed to stop its services being used for cybercrimes. If it does not follow a written notice from an authorized officer, the fine is up to RM1,000,000, the prison term up to ten years, or both. | Seksyen 51 (Kewajipan am pemberi perkhidmatan, belum berkuat kuasa): pemberi perkhidmatan hendaklah mengambil langkah yang perlu untuk mencegah perkhidmatannya daripada digunakan bagi melakukan jenayah siber. Jika notis bertulis pegawai diberi kuasa tidak dipatuhi, dendanya sehingga RM1,000,000, penjara sehingga sepuluh tahun, atau kedua-duanya. | DC-ACT889-SERVICE-PROVIDER | {"en":{"act_name":"Cybercrimes Act 2026","language":"en","span":{"text":"A service provider shall take necessary measures to prevent any services provided by the service provider from being used for the commission of cybercrimes.","pdf_page":40,"source_uri":"https://lom.agc.gov.my/ilims/upload/portal/akta/outputaktap/3865388_BI/Act%20889%20BI.pdf","verbatim":true,"canonical_citation":"Act 889 s. 51(1)"}},"bm":{"act_name":"Akta Jenayah Siber 2026","span":{"language":"bm"}}}
+BI | ACT-889-SEC-61-V1 | SEC-61 | Section 61 (Repeal and Savings, not yet in force): the Computer Crimes Act 1997 [Act 563] is repealed when this Act starts. References in written law to its provisions on access to programs or data are then read as references to this Act. Investigations and proceedings already begun go on as if Act 563 had not been repealed. | Seksyen 61 (Pemansuhan dan kecualian, belum berkuat kuasa): Akta Jenayah Komputer 1997 [Akta 563] dimansuhkan apabila Akta ini mula berkuat kuasa. Sebutan dalam undang-undang bertulis tentang peruntukannya mengenai capaian kepada program atau data hendaklah kemudiannya dibaca sebagai sebutan tentang Akta ini. Penyiasatan dan prosiding yang telah dimulakan diteruskan seolah-olah Akta 563 tidak dimansuhkan. |  | {"en":{"act_name":"Cybercrimes Act 2026","language":"en","span":{"text":"The Computer Crimes Act 1997 [Act 563] (the “repealed Act”) is repealed.","pdf_page":46,"source_uri":"https://lom.agc.gov.my/ilims/upload/portal/akta/outputaktap/3865388_BI/Act%20889%20BI.pdf","verbatim":true,"canonical_citation":"Act 889 s. 61(1)"}},"bm":{"act_name":"Akta Jenayah Siber 2026","span":{"language":"bm"}}}
+EDGE | ACT-889-SEC-61-V1 | ACT-563-SEC-3-V1 | REPEALS_UPON_COMMENCEMENT | 9999-12-31 | Act 889 s. 61(1)
+EDGE | ACT-889-SEC-61-V1-BM | ACT-563-SEC-3-V1-BM | REPEALS_UPON_COMMENCEMENT | 9999-12-31 | Act 889 s. 61(1)
+EDGE | ACT-889-SEC-61-V1 | ACT-563-SEC-6-V1 | REPEALS_UPON_COMMENCEMENT | 9999-12-31 | Act 889 s. 61(1)
+EDGE | ACT-889-SEC-61-V1-BM | ACT-563-SEC-6-V1-BM | REPEALS_UPON_COMMENCEMENT | 9999-12-31 | Act 889 s. 61(1)
+"""
 
 
-def get_cybercrimes_commencement_date(store: TemporalGraphStore | None = None) -> date:
-    """Returns configured or seeded Ministerial cutover date for Cybercrimes Bill 2026."""
-    if store is not None and (nd := store.nodes.get("CYBER-2026-CL-10-V1")) is not None:
-        return nd.effective_from or nd.valid_from
-    if raw := (settings.cybercrimes_bill_2026_commencement_date or "").strip():
-        try:
-            return date.fromisoformat(raw)
-        except ValueError:
-            pass
-    return DEFAULT_CYBERCRIMES_CUTOVER
-
-
-def seed_cybercrimes_bill_2026(
-    store: TemporalGraphStore, *, commencement_date: date | None = None
+def seed_cybercrimes_act(
+    store: TemporalGraphStore, *, starts: date | None = None
 ) -> None:
-    """Seeds passed-but-uncommenced Cybercrimes Bill 2026 & Clause 61 Act 563 repeal."""
-    cut = commencement_date or get_cybercrimes_commencement_date(None)
-    gref = "Cybercrimes Bill 2026 (Dewan Rakyat 2026-07-01 / Dewan Negara 2026-08-04)"
-    txt = "Cybercrimes Bill 2026 (Passed Dewan Negara 2026-08-04; repeals Act 563 via Clause 61 upon Ministerial commencement)."
-    store.upsert_node(
-        _d.StatutoryNode(
-            node_id="CYBER-2026-ACT",
-            act_name="Cybercrimes Bill 2026",
-            act_number="Cybercrimes Bill 2026",
-            section_code="BILL",
-            hierarchy_level=_d.HierarchyLevel.ACT,
-            language="en",
-            authoritative_language=False,
-            text=txt,
-            source_spans=[
-                _span(
-                    "SPAN-CYBER-2026-ACT",
-                    "Cybercrimes Bill 2026",
-                    "BILL",
-                    "Cybercrimes Bill 2026",
-                    "en",
-                    txt,
-                )
-            ],
-            gazette_date=_PASSED_DATE,
-            valid_from=cut,
-            effective_from=cut,
-            gazette_ref=gref,
-            status=_d.StatutoryStatus.PASSED_PENDING_COMMENCEMENT,
-            authority_tier=_d.AuthorityTier.TIER_2_PRINCIPAL_ACT,
-            territorial_scope=[_d.TerritorialScope.ALL_MALAYSIA],
-            regime_code=_REGIME,
-            carve_out_metadata={**CYBERCRIMES_META},
-        )
-    )
-    seed_pair_specs(
-        store,
-        CYBERCRIMES_PAIR_SPECS,
-        regime_code=_REGIME,
-        act_number="Cybercrimes Bill 2026",
-        act_name_en="Cybercrimes Bill 2026",
-        act_name_bm="Rang Undang-Undang Jenayah Siber 2026",
-        parent_node_id="CYBER-2026-ACT",
-        status=_d.StatutoryStatus.PASSED_PENDING_COMMENCEMENT,
-        default_gazette_date=_PASSED_DATE,
-        fixed_eff_date=cut,
-        fixed_tier=_d.AuthorityTier.TIER_2_PRINCIPAL_ACT,
-        fixed_gaz_ref=gref,
-        carve_out_metadata=CYBERCRIMES_META,
-    )
-    for src, dst, rel, uc, ref in CYBERCRIMES_EDGE_TEMPLATES:
-        if src in store.nodes and dst in store.nodes:
-            store.add_edge(
-                _d.StatutoryEdge(
-                    source_id=src,
-                    target_id=dst,
-                    edge_type=_d.TemporalEdgeType(rel),
-                    effective_date=cut if uc else _PASSED_DATE,
-                    gazette_ref=ref,
-                )
-            )
+    """Adds the Act. On the day it starts it replaces the Computer Crimes Act 1997.
+
+    `starts` is the day the Minister has appointed. Without it the setting
+    ACT_889_COMMENCEMENT_DATE counts, and without either the Act is only published.
+    """
+    day = starts or settings.act_889_commencement_date
+    table = CYBERCRIMES_ACT_TABLE
+    if day:
+        table = table.replace(_NO_START_DATE, day.isoformat())
+        table = table.replace(", not yet in force):", "):")
+        table = table.replace(", belum berkuat kuasa):", "):")
+    seed_corpus_table(store, table)

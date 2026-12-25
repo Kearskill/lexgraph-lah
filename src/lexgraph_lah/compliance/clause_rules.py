@@ -79,6 +79,22 @@ _CONSUMER = (
     "consumer_contract",
     "This applies only if the customer is a consumer.",
 )
+_NOT_ALLOWED_BY_OWNER = (
+    "This is an offence only if whoever runs the system has not allowed it."
+)
+_ACCESS_WORDING = (
+    "Neither party shall get into a computer system or data of the other party, or of"
+    " anyone else, without authority, or bypass its access controls."
+    " | BM: Mana-mana pihak tidak boleh mencapai sistem komputer atau data pihak yang satu"
+    " lagi, atau orang lain, tanpa kuasa, atau memintas kawalan aksesnya."
+)
+_PASSWORD_WORDING = (
+    "No person shall give a password, digital identity or signing key to anyone who is not"
+    " authorised to have it, or use one that belongs to another person."
+    " | BM: Tiada sesiapa boleh memberikan kata laluan, identiti digital atau kunci"
+    " tandatangan kepada orang yang tidak diberi kuasa untuk memilikinya, atau menggunakan"
+    " milik orang lain."
+)
 _IN_CONSUMER_CASES = (
     "A court or the Tribunal for Consumer Claims may declare an unfair term unenforceable"
     " or void (s. 24G), and using one is an offence (s. 24I)."
@@ -1150,10 +1166,11 @@ RULES: tuple[ClauseRule, ...] = (
         _HIGH,
         _says("cyber_service_unlicensed"),
         rests_on=("CSA-2024-SEC-27-V1",),
-        see_also=("PUA-221-2024-REG-3",),
+        see_also=("PUA-221-2024-REG-2",),
         why=(
             "Has managed security monitoring or penetration testing provided without a licence."
-            " Both need one (Cyber Security Act 2024 s. 27; P.U. (A) 221/2024)."
+            " Both need one (Cyber Security Act 2024 s. 27; P.U. (A) 221/2024), except for a"
+            " related company or for computers outside Malaysia."
         ),
         wording=(
             "Vendor warrants that it holds the cyber security service provider licence required"
@@ -1164,6 +1181,167 @@ RULES: tuple[ClauseRule, ...] = (
             " mengekalkannya sepanjang tempoh Perjanjian ini."
         ),
         modality="OBLIGATION",
+    ),
+    ClauseRule(
+        "ACT854-RECORDS",
+        "ACT_854",
+        "Security Service Records Kept Under Six Years",
+        _HIGH,
+        lambda f: f.under("security_service_record_years", 6),
+        rests_on=("CSA-2024-SEC-32-V1",),
+        why=(
+            "Keeps the records of security services for {security_service_record_years:g} years."
+            " A licensed provider must keep them for at least six years from the date of the"
+            " service (Cyber Security Act 2024 s. 32(2)(b))."
+        ),
+        wording=(
+            "The Service Provider shall keep a record of each cyber security service (customer,"
+            " person who did the work, date and time, type of service) for at least six years"
+            " from the date of the service."
+            " | BM: Pemberi Perkhidmatan hendaklah menyimpan rekod setiap perkhidmatan"
+            " keselamatan siber (pelanggan, orang yang menjalankan kerja, tarikh dan masa, jenis"
+            " perkhidmatan) selama sekurang-kurangnya enam tahun dari tarikh perkhidmatan itu."
+        ),
+        modality="OBLIGATION",
+    ),
+    # --- Computer Crimes Act 1997, and the Act that will replace it ------------------------
+    ClauseRule(
+        "ACT563-ACCESS",
+        "ACT_563",
+        "Access To Computers Without Authority",
+        _CRITICAL,
+        _says("access_without_authority"),
+        rests_on=("ACT-563-SEC-3-V1",),
+        why=(
+            "Lets a party get into a computer, or around its access controls, without the"
+            " authority of whoever runs it. That is an offence (Computer Crimes Act 1997 ss 3"
+            " to 5)."
+        ),
+        wording=_ACCESS_WORDING,
+        depends_on=("access_against_owner", _NOT_ALLOWED_BY_OWNER),
+    ),
+    ClauseRule(
+        "ACT563-PASSWORDS",
+        "ACT_563",
+        "Passwords Passed On Without Authority",
+        _HIGH,
+        _says("password_passed_on"),
+        rests_on=("ACT-563-SEC-6-V1",),
+        why=(
+            "Lets people pass on or share a login. Giving a password or other means of access to"
+            " someone who is not authorised to have it is an offence (Computer Crimes Act 1997"
+            " s. 6(1)). A digital identity or signing key stands for one person only."
+        ),
+        wording=_PASSWORD_WORDING,
+        depends_on=("personal_login_present", _NOT_ALLOWED_BY_OWNER),
+    ),
+    ClauseRule(
+        "ACT889-ACCESS",
+        "ACT_889",
+        "Access To Computers Without Authority",
+        _CRITICAL,
+        _says("access_without_authority"),
+        rests_on=("ACT-889-SEC-10-V1",),
+        why=(
+            "Lets a party get into a computer, around its access controls or at data on its way"
+            " without the authority of whoever runs it. That is an offence (Cybercrimes Act 2026"
+            " ss 10 to 12)."
+        ),
+        wording=_ACCESS_WORDING,
+        depends_on=("access_against_owner", _NOT_ALLOWED_BY_OWNER),
+    ),
+    ClauseRule(
+        "ACT889-PASSWORDS",
+        "ACT_889",
+        "Passwords Passed On Without Authority",
+        _HIGH,
+        _says("password_passed_on"),
+        rests_on=("ACT-889-SEC-21-V1",),
+        why=(
+            "Lets people pass on or share a login. Giving a password or other means of access to"
+            " someone who is not authorised to have it is an offence (Cybercrimes Act 2026"
+            " s. 21). A digital identity or signing key stands for one person only."
+        ),
+        wording=_PASSWORD_WORDING,
+        depends_on=("personal_login_present", _NOT_ALLOWED_BY_OWNER),
+    ),
+    ClauseRule(
+        "ACT889-PRESERVATION",
+        "ACT_889",
+        "Evidence Destroyed Or Kept From Investigators",
+        _HIGH,
+        _says("evidence_destroyed"),
+        rests_on=("ACT-889-SEC-38-V1",),
+        why=(
+            "Has evidence of an incident destroyed, or does not keep it for the authorities. An"
+            " officer who investigates a cybercrime may order computer data to be preserved by"
+            " written notice. Breaking that order costs up to RM1,000,000 (Cybercrimes Act 2026"
+            " s. 38)."
+        ),
+        wording=(
+            "Each party shall keep the logs and other evidence of a security incident until the"
+            " investigation has ended, and shall preserve any computer data that an authorised"
+            " officer names in a written notice."
+            " | BM: Setiap pihak hendaklah menyimpan log dan bukti lain mengenai sesuatu insiden"
+            " keselamatan sehingga siasatannya selesai, dan hendaklah memelihara apa-apa data"
+            " komputer yang dinyatakan oleh pegawai diberi kuasa dalam notis bertulis."
+        ),
+        modality="OBLIGATION",
+    ),
+    # --- Online Safety Act 2025 --------------------------------------------------------------
+    ClauseRule(
+        "ACT866-AGE",
+        "ACT_866",
+        "Social Media Open To Children Under 16",
+        _HIGH,
+        lambda f: f.under("social_media_min_age", 16) or f.says("age_not_checked"),
+        rests_on=("ACT-866-CPC-2026-V1",),
+        see_also=("ACT-866-SEC-39-2-V1",),
+        why=(
+            "Lets children under 16 register, or does not check ages. A licensed social media"
+            " service that children are likely to use may register only users whose age of 16 or"
+            " above has been verified against official records (Child Protection Code paras 3.1"
+            " and 3.2)."
+        ),
+        wording=(
+            "The Platform shall register only users whose age of 16 or above has been verified"
+            " against government records or equivalent foreign records."
+            " | BM: Platform hendaklah mendaftarkan hanya pengguna yang umurnya 16 tahun ke atas"
+            " telah disahkan dengan rekod Kerajaan atau rekod asing yang setara."
+        ),
+        modality="OBLIGATION",
+        depends_on=(
+            "licensed_online_service",
+            "This applies only to a licensed service that children are likely to use.",
+        ),
+    ),
+    ClauseRule(
+        "ACT866-HARMFUL",
+        "ACT_866",
+        "Reports Of Harmful Content Ignored",
+        _HIGH,
+        _says("harmful_content_ignored"),
+        rests_on=("ACT-866-SEC-13-V1",),
+        see_also=("ACT-866-SEC-22-V1", "PUA-465-2025-SCH-V1"),
+        why=(
+            "Does not act on reports of harmful content, or removes it only when a court orders"
+            " so. A licensed provider must let users report harmful content, assess each report"
+            " in time and block priority harmful content (Online Safety Act 2025 ss 16, 19, 21"
+            " and 22; P.U. (A) 465/2025)."
+        ),
+        wording=(
+            "The Platform shall let users report harmful content, acknowledge each report within"
+            " 1 hour, assess it within the next 12 hours and block priority harmful content at"
+            " once."
+            " | BM: Platform hendaklah membolehkan pengguna melaporkan kandungan memudaratkan,"
+            " mengaku terima setiap laporan dalam masa 1 jam, menilainya dalam masa 12 jam"
+            " berikutnya dan menyekat kandungan memudaratkan keutamaan dengan serta-merta."
+        ),
+        modality="OBLIGATION",
+        depends_on=(
+            "licensed_online_service",
+            "This applies only to a licensed online service provider.",
+        ),
     ),
 )
 

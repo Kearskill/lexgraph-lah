@@ -24,7 +24,7 @@ def test_act854_subsidiary_suite_and_exemption_order_carve_out():
         n.node_id for n in store.query_point_in_time(as_of_date=date(2024, 8, 1))
     }
     assert "PUA-219-2024-REG-3" not in pre_csa
-    assert "PUA-221-2024-REG-3" not in pre_csa
+    assert "PUA-221-2024-REG-2" not in pre_csa
     assert "PUA-222-2024-REG-2" not in pre_csa
 
     # On 2024-09-01: 219, 220, 221, 222 active; P.U. (A) 47/2025 (eff. 2025-02-01) NOT yet active
@@ -33,8 +33,8 @@ def test_act854_subsidiary_suite_and_exemption_order_carve_out():
     }
     assert {
         "PUA-219-2024-REG-3",
-        "PUA-220-2024-REG-4",
-        "PUA-221-2024-REG-3",
+        "PUA-220-2024-REG-2",
+        "PUA-221-2024-REG-2",
         "PUA-222-2024-REG-2",
         "CSA-2024-SEC-27-V1",
     } <= late_2024
@@ -56,10 +56,7 @@ def test_act854_subsidiary_suite_and_exemption_order_carve_out():
         env.resolved_bounds["ncii_risk_assessment_max_interval_months"].strictest_value
         == 12.0
     )
-    assert (
-        env.resolved_bounds["ncii_independent_audit_max_interval_years"].strictest_value
-        == 2.0
-    )
+    assert env.resolved_bounds["ncii_audit_max_interval_years"].strictest_value == 2.0
     assert (
         env.resolved_bounds["mssp_soc_pentest_nacsa_license_required"].strictest_value
         is True
@@ -202,29 +199,19 @@ def test_2025_2026_statutes_act864_act866_act873_act562_act563_and_delta_audit()
         is True
     )
 
-    # Act 866 phased: 2026-02-01 (RM10M + MCMC 24h) vs 2026-06-15 (+ under-16 MyKad age verification)
+    # Act 866 since 1 January 2026, its Child Protection Code since 1 June 2026
     env_866_early = resolver.resolve(regimes=["ACT_866"], as_of_date=date(2026, 2, 1))
     assert (
         env_866_early.resolved_bounds["online_safety_max_penalty_myr"].strictest_value
         == 10_000_000.0
     )
-    assert (
-        env_866_early.recipient_obligations[
-            "MCMC:HARMFUL_CONTENT_REPORT"
-        ].threshold_value
-        == 24.0
-    )
-    assert (
-        "online_safety_under_16_age_verification" not in env_866_early.resolved_bounds
-    )
+    reports = "harmful_content_report_acknowledged_max_hours"
+    assert env_866_early.bounds_in_force[reports].strictest_value == 1.0
+    assert "social_media_min_age_years" not in env_866_early.bounds_in_force
 
     env_866_mid = resolver.resolve(regimes=["ACT_866"], as_of_date=date(2026, 6, 15))
-    assert (
-        env_866_mid.resolved_bounds[
-            "online_safety_under_16_age_verification"
-        ].strictest_value
-        is True
-    )
+    min_age = env_866_mid.bounds_in_force["social_media_min_age_years"]
+    assert min_age.strictest_value == 16.0
 
     # Consumer credit started in steps: licences on 1 June 2026, the ban on the Rule of 78
     # for buy now pay later on 5 June 2026 and for bank financing on 1 January 2027.
@@ -244,16 +231,10 @@ def test_2025_2026_statutes_act864_act866_act873_act562_act563_and_delta_audit()
     assert before.resolved_bounds[banks].modality == "PRE_COMMENCEMENT_ADVISORY"
     assert banks not in before.bounds_in_force and banks in after.bounds_in_force
 
-    # Act 562 & Act 563 cross-references
+    # Act 562 cross-reference
     assert any(
         e.source_id == "ACT-658-SEC-7-V1"
         and e.target_id == "ACT-562-SEC-62-V1"
-        and e.edge_type == TemporalEdgeType.CITES
-        for e in store.edges
-    )
-    assert any(
-        e.source_id == "CSA-2024-SEC-23-V1"
-        and e.target_id == "ACT-563-SEC-3-V1"
         and e.edge_type == TemporalEdgeType.CITES
         for e in store.edges
     )

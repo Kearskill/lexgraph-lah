@@ -145,3 +145,18 @@ def test_search_survives_an_embedding_service_that_is_down(
     retriever.explain(query="breach notification deadline", as_of_date=AFTER)
     assert len(calls) == 2  # tried again once the pause is over
     assert "HTTPStatusError" in caplog.text and "secret-key" not in caplog.text
+
+
+def test_a_search_lists_each_provision_once_in_the_language_of_the_question() -> None:
+    def ids(question: str) -> list[str]:
+        found = HybridStatutoryRetriever().explain(
+            query=question, as_of_date=date(2026, 9, 15), top_k=5
+        )
+        return [c.node_id for c in found.candidates]
+
+    english = ids("What is the minimum age to open a social media account?")
+    malay = ids("Berapakah umur minimum untuk mendaftar akaun media sosial?")
+    assert english[0] == "ACT-866-CPC-2026-V1"
+    assert malay[0] == "ACT-866-CPC-2026-V1-BM"
+    assert not any(i.endswith("-BM") for i in english)
+    assert all(i.endswith("-BM") for i in malay)

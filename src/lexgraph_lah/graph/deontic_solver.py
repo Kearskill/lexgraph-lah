@@ -13,7 +13,7 @@ _REGIMES_RAW = (
     "ACT_709 ACT_854 BNM_RMIT ACT_265 SABAH_CAP67 SARAWAK_CAP76 ACT_704 ACT_136 "
     "ACT_658 ACT_864 ACT_866 ACT_872 ACT_873 ACT_877 ACT_882 ACT_562 ACT_563 "
     "ACT_378 ACT_53 MOSTI_AIGE ACT_694 ACT_712 ACT_758 ACT_599 ACT_777_BO "
-    "CYBERCRIMES_BILL_2026"
+    "ACT_889"
 )
 ALL_SUPPORTED_REGIMES: tuple[str, ...] = tuple(_REGIMES_RAW.split())
 _REGIME_ALIAS_TABLE = """
@@ -42,7 +42,7 @@ ACT_712|act_712;act 712;act712;akta 712;competition act;competition act 2010;akt
 ACT_758|act_758;act 758;act758;akta 758;fsa;fsa 2013;financial services act;financial services act 2013;akta perkhidmatan kewangan 2013;banking secrecy;schedule 11
 ACT_599|act_599;act 599;act599;akta 599;cpa;cpa 1999;consumer protection act;consumer protection act 1999;akta perlindungan pengguna 1999;part iiia;unfair contract terms
 ACT_777_BO|act_777_bo;act_777;act 777;act777;akta 777;act a1701;a1701;companies act 2016;akta syarikat 2016;division 8a;beneficial ownership;beneficial owner;pemunya benefisial;e-bos;ebos;pd 7/2021
-CYBERCRIMES_BILL_2026|cybercrimes_bill_2026;cybercrimes bill 2026;cybercrimes bill;cybercrime bill;cybercrimes 2026;ruu jenayah siber;jenayah siber 2026;mydigital id
+ACT_889|act_889;act 889;act889;akta 889;cybercrimes act;cybercrimes act 2026;akta jenayah siber;akta jenayah siber 2026;cybercrimes_bill_2026;cybercrimes bill 2026;cybercrimes bill;cybercrime bill;cybercrimes 2026;ruu jenayah siber;jenayah siber 2026;mydigital id
 """
 _REGIME_ALIASES = {
     a: c
@@ -59,7 +59,7 @@ ACT_864|864;data sharing;perkongsian data
 ACT_866|866;online safety;keselamatan dalam talian;onsa
 ACT_873|873;consumer credit;kredit pengguna;bnpl;skp;act 212;akta 212;hire-purchase;hire purchase;sewa beli;a1783;028-130
 ACT_562|562;digital signature;tandatangan digital
-CYBERCRIMES_BILL_2026|cybercrimes_bill_2026;cybercrimes bill;cybercrime bill;cybercrimes 2026;ruu jenayah siber;jenayah siber 2026;mydigital id
+ACT_889|889;cybercrime;jenayah siber;mydigital id
 ACT_777_BO|777;a1701;companies act;akta syarikat;division 8a;beneficial owner;pemunya benefisial;e-bos;ebos;pd 7/2021;pd 9/2024;118/2024
 ACT_563|563;computer crimes;jenayah komputer
 ACT_378|378;stamp act;akta setem;stsds;sdsas;stamp duty

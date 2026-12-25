@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from lexgraph_lah.compliance.cybercrimes_scanner import evaluate_cybercrimes_clauses
+
 from lexgraph_lah.compliance.deal_room_verifier import (
     get_fintech_5doc_deal_room_packet,
     verify_deal_room_coherence,
@@ -249,7 +250,7 @@ def build_benchmarks() -> list[tuple[str, Callable[[], Any], int, int]]:
         "ACT_53",
         "ACT_378",
         "ACT_777_BO",
-        "CYBERCRIMES_BILL_2026",
+        "ACT_889",
         "MOSTI_AIGE",
     ]
     audit_reg_set = set(audit_regs)

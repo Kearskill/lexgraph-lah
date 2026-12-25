@@ -548,9 +548,6 @@ def extract_clause_metrics(
             low
         ):
             m["foreign_venue_detected"] = fm.group(1).upper()
-    from lexgraph_lah.compliance.cybercrimes_scanner import extract_cybercrimes_metrics
-
-    m.update(extract_cybercrimes_metrics(low))
     return m
 
 

@@ -577,7 +577,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             expected_active_statute_ids={
                 "PDPA-2010-SEC-9-V2",
                 "CSA-2024-SEC-23-V1",
-                "PUA-220-2024-REG-4",
+                "PUA-220-2024-REG-2",
             },
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
             expected_clause_ids={"SEC-11.1"},
@@ -594,7 +594,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
                             severity=RiskSeverity.HIGH,
                             rationale="Under Act 854 P.U. (A) 220/2024, 72h exceeds the 6-hour limit.",
                             recommended_redline="Vendor shall report cyber security incidents within 24 hours.",
-                            violated_statute_ids=["PUA-220-2024-REG-4"],
+                            violated_statute_ids=["PUA-220-2024-REG-2"],
                             proposed_notice_hours=24.0,
                         )
                     ],
@@ -617,7 +617,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
                                 "and submit a full report within 14 days."
                             ),
                             violated_statute_ids=[
-                                "PUA-220-2024-REG-4",
+                                "PUA-220-2024-REG-2",
                                 "CSA-2024-SEC-23-V1",
                             ],
                             proposed_notice_hours=4.0,
@@ -642,7 +642,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             expected_overall_risk=RiskSeverity.CRITICAL,
             expected_active_statute_ids={
                 "PDPA-2010-SEC-9-V2",
-                "PUA-220-2024-REG-4",
+                "PUA-220-2024-REG-2",
                 "BNM-BCM-10-5-V1",
             },
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
@@ -853,7 +853,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
             expected_active_statute_ids={
                 "PDPA-2010-SEC-9-V1",
                 "CSA-2024-SEC-23-V1",
-                "PUA-220-2024-REG-4",
+                "PUA-220-2024-REG-2",
             },
             forbidden_statute_ids={
                 "PDPA-2010-SEC-9-V2",
@@ -879,7 +879,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
                                 "and submit a full report within 14 days."
                             ),
                             violated_statute_ids=[
-                                "PUA-220-2024-REG-4",
+                                "PUA-220-2024-REG-2",
                                 "CSA-2024-SEC-23-V1",
                             ],
                             proposed_notice_hours=4.0,
@@ -1024,7 +1024,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
                 "and penetration testing services without a NACSA licence under Act 854."
             ),
             expected_overall_risk=RiskSeverity.HIGH,
-            expected_active_statute_ids={"CSA-2024-SEC-27-V1", "PUA-221-2024-REG-3"},
+            expected_active_statute_ids={"CSA-2024-SEC-27-V1", "PUA-221-2024-REG-2"},
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
             expected_clause_ids={"SEC-27.1"},
             mock_attempts=[
@@ -1044,7 +1044,7 @@ def get_benchmark_dataset() -> list[BenchmarkCase]:
                                 "under P.U. (A) 221/2024 throughout the contract term."
                             ),
                             violated_statute_ids=[
-                                "PUA-221-2024-REG-3",
+                                "PUA-221-2024-REG-2",
                                 "CSA-2024-SEC-27-V1",
                             ],
                         )

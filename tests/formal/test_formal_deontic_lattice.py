@@ -116,9 +116,9 @@ def test_real_deontic_and_penalty_modality_correspondence() -> None:
         "PDPA_COMMISSIONER:INITIAL_NOTICE",
     } <= set(env_all.recipient_obligations.keys())
 
-    # Pre-commencement Cybercrimes Bill 2026 on 2026-09-15 -> active fine == RM 0.00
+    # The Cybercrimes Act 2026 has not started: no fine yet
     penalties = evaluate_penalty_lattice(
-        regimes=["CYBERCRIMES_BILL_2026"],
+        regimes=["ACT_889"],
         as_of_date=date(2026, 9, 15),
     )
     assert ExposureCalculationRequest(document_id="Z3-EXP-MOD").regimes

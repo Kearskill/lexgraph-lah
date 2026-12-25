@@ -32,6 +32,7 @@ from lexgraph_lah.graph.reranker import (
     content_tokens,
     filter_by_territorial_scope,
 )
+from lexgraph_lah.ingestion.text_canonicalizer import is_malay
 from lexgraph_lah.schemas import domain as _d
 
 if TYPE_CHECKING:
@@ -158,19 +159,19 @@ CONCEPT_BNM_OUTSOURCING_BYOK|BNM-OUTSOURCING,BNM-RMIT|cryptographic key ownershi
 CONCEPT_STAMP_DUTY|ACT-378|stamp duty;duti setem;unstamped agreement;tidak bersetem;admissibility in court;self-assessment stamp;stsds;sdsas;30 days stamping;rm3,000 monthly salary;rm300 employment threshold;taksir sendiri setem|stamp act 1949 act 378 self-assessment 30 days section 35A section 52 inadmissibility employment rm3000
 CONCEPT_MYINVOIS_EINVOICE|ACT-53-MYINVOIS-10K,ACT-53-SEC-82C,ACT-53-EINV-72H|consolidated e-invoice;monthly consolidated;lump sum monthly;lump sum receipt;bundling single invoices;bundle single transactions;exceeding rm10,000;over rm10,000;lebih rm10,000;rm10,000;rm 10,000;rm10000;gabung invois;gabung semua invois;invois bulanan;e-invois disatukan;bil bulanan;self-billed import;myinvois;lhdn;72-hour cancellation|income tax act 53 section 82c myinvois lhdn consolidated e-invoice over rm10000 72 hours invois bulanan
 CONCEPT_PUBLIC_VENDOR_DATA_SHARING|ACT-864|public sector vendor;government agency dataset;ministry portal contractor;data sharing act;akta perkongsian data;vendor agensi awam|data sharing act 2025 act 864 section 17 public sector contractor vendor
-CONCEPT_ONLINE_SAFETY_CHILD|ACT-866|under-16;minor age verification;harmful content takedown;online safety;keselamatan dalam talian;pengesahan umur bawah 16|online safety act 2025 act 866 child protection under-16 age verification
+CONCEPT_ONLINE_SAFETY|ACT-866,PUA-465,PUA-244|online safety;keselamatan dalam talian;act 866;akta 866;under-16;under 16;bawah 16;age verification;pengesahan umur;harmful content;kandungan memudaratkan;social media;media sosial;child protection code;kod perlindungan kanak-kanak|online safety act 2025 act 866 licensed applications service provider harmful content report child protection code age verification 16 online safety plan
 CONCEPT_LABOUR_TERRITORIAL|EA-1955,SABAH-CAP67,SARAWAK-CAP76,LABUAN-FSA|overtime multiplier;working hours;shift hours;kerja lebih masa;waktu bekerja;sabah labour;sarawak labour;labuan offshore|employment working hours overtime rates sabah cap 67 sarawak cap 76 labuan act 704 peninsular act 265
 CONCEPT_GIG_WORKERS_ACT872|ACT-872|gig workers;pekerja gig;act 872;akta 872;perkeso;algorithmic deactivation;penyahaktifan algoritma;gig workers tribunal;tribunal pekerja gig;service agreement schedule;jadual perjanjian perkhidmatan|gig workers act 872 perkeso remittance algorithmic deactivation tribunal waiver service agreement schedule
 CONCEPT_GOVERNMENT_PROCUREMENT_ACT882|ACT-882|government procurement;perolehan kerajaan;act 882;akta 882;procurement appeal tribunal;tribunal rayuan perolehan|government procurement act 882 transfer of contract approval procurement appeal tribunal
 CONCEPT_BILINGUAL_ACT388|ACT-388|act 388;akta 388;section 63;seksyen 63;national language text;authoritative text;language version;versi bahasa;teks bahasa kebangsaan;interpretation acts 1948 and 1967|interpretation acts 1948 and 1967 act 388 section 63 national language bahasa melayu authoritative text prevails
 CONCEPT_ACT777_BO|ACT-777,SSM-BO,SSM-PD-7,SSM-PD-9|beneficial owner;pemunya benefisial;act 777;akta 777;act a1701;e-bos;ebos;nominee shield;penama korporat;mbrs;pd 7/2021|companies act 2016 act 777 division 8a act a1701 beneficial ownership ssm e-bos 14 days 7 years retention nominee disclosure
-CONCEPT_CYBERCRIMES_2026|CYBER-2026|cybercrimes bill 2026;jenayah siber 2026;mydigital id;clause 61;digital evidence preservation;bukti digital|cybercrimes bill 2026 clauses 10 12 18 19 61 mydigital id credential delegation digital evidence repeals act 563
+CONCEPT_COMPUTER_CRIMES|ACT-563,ACT-889|computer crimes act;act 563;akta 563;jenayah komputer;cybercrimes act;cybercrimes bill;cybercrimes 2026;act 889;akta 889;jenayah siber;mydigital id;hacking;hacked;menggodam;shared password;sharing passwords;share passwords;kongsi kata laluan;access without authority;unauthorised access to a computer;unauthorized access to a computer;capaian tanpa kuasa;digital evidence;bukti digital|computer crimes act 1997 act 563 sections 3 6 access without authority password wrongful communication cybercrimes act 2026 act 889
 """,
         4,
     )
 )
 _FOREIGN_RAW = "state of delaware|delaware llc|delaware law|laws of new york|aaa arbitration|united kingdom residents|uk gdpr|uk information commissioner|data protection act 2018|california consumer privacy act|ccpa|eu gdpr|irish data protection commission|tokyo weather|weather forecast for tokyo|nasi lemak sambal|office pantry|espresso beans|singapore employment act|laws of singapore|courts of singapore|raffles place|sgd|european union|eu ai act|brussels|gdpr|uk ico|united kingdom|england and wales|australian privacy act|japan appi|hong kong pdpo|french labour|german federal data protection|state of california|tokyo|pcpd|app 8"
-_MY_NEXUS_RAW = "malaysia|kuala lumpur|putrajaya|cyberjaya|penang|johor|sabah|sarawak|labuan|peninsular|ringgit|myr|mykad|nric|ssm|lhdn|myinvois|bnm|bank negara|nacsa|pdpd|mcmc|skp|mosti|aige|act 709|akta 709|act 854|akta 854|act 873|akta 873|act 378|akta 378|act 53|akta 53|act 265|cap. 67|cap. 76|pdpa|rmit|rm |rm10|rm3|perkeso|pekerja gig|gig workers|act 872|act 882|perolehan kerajaan|government procurement|procurement appeal tribunal|act 777|akta 777|a1701|e-bos|pemunya benefisial|beneficial owner|mydigital id|cybercrimes bill|jenayah siber"
+_MY_NEXUS_RAW = "malaysia|kuala lumpur|putrajaya|cyberjaya|penang|johor|sabah|sarawak|labuan|peninsular|ringgit|myr|mykad|nric|ssm|lhdn|myinvois|bnm|bank negara|nacsa|pdpd|mcmc|skp|mosti|aige|act 709|akta 709|act 854|akta 854|act 873|akta 873|act 378|akta 378|act 53|akta 53|act 265|cap. 67|cap. 76|pdpa|rmit|rm |rm10|rm3|perkeso|pekerja gig|gig workers|act 872|act 882|perolehan kerajaan|government procurement|procurement appeal tribunal|act 777|akta 777|a1701|e-bos|pemunya benefisial|beneficial owner|mydigital id|cybercrimes act|cybercrimes bill|jenayah siber|act 889|akta 889|act 563|akta 563|act 866|akta 866"
 _FOREIGN_LAW_MARKERS = tuple(_FOREIGN_RAW.split("|"))
 _MALAYSIAN_NEXUS_MARKERS = tuple(_MY_NEXUS_RAW.split("|"))
 _LIGATURE_MAP = str.maketrans(
@@ -936,11 +937,13 @@ class HybridStatutoryRetriever:
         enable_temporal_filter: bool = True,
         enable_rrf_dense: bool = True,
         is_question: bool = True,
+        both_languages: bool = False,
     ) -> _d.RetrievalExplainResponse:
         """Ranks the provisions in force on a date against a question or a passage.
 
         A question that cites an Act or a section is answered from that Act or section only.
         Pass is_question=False for contract text, which may cite one law and concern another.
+        A question gets each provision once, in its own language, unless both_languages is set.
         With enable_rrf_dense=False it is a plain BM25 baseline, used to measure the rest.
         """
         st, ed = store or self._get_store(), as_of_date or today()
@@ -984,6 +987,7 @@ class HybridStatutoryRetriever:
                 enable_temporal_filter,
                 enable_rrf_dense,
                 is_question,
+                both_languages,
             )
             with _EXPLAIN_CACHE_LOCK:
                 if (ehit := _EXPLAIN_CACHE.get(eck)) is not None:
@@ -1314,6 +1318,16 @@ class HybridStatutoryRetriever:
         top = ranked[: max(1, top_k)]
         msc = max((c.calibrated_score for c in top), default=0.0)
         ab = not top or msc < thr
+        if is_question and not both_languages:
+            malay = is_malay(clean_query)
+            found: dict[str, list[_d.RetrievalExplainCandidate]] = {}
+            for c in ranked:
+                found.setdefault(c.node_id.removesuffix("-BM"), []).append(c)
+            for versions in found.values():
+                versions.sort(key=lambda c: c.node_id.endswith("-BM") != malay)
+            others = [c for versions in found.values() for c in versions[1:]]
+            top = [versions[0] for versions in found.values()] + others
+            top = top[: max(1, top_k)]
         if citation.acts and not cands:
             reason = f"ABSTAINED: The corpus holds no provision in force on {ed.isoformat()} that matches the Act or section cited."
         else:

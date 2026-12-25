@@ -565,7 +565,8 @@ def evaluate_oblique_stress_suite(
             top_k=top_k,
             abstention_threshold=operating_threshold,
         )
-        ranked_ids = [c.node_id for c in resp.candidates]
+        # The Malay version of a provision is the same provision.
+        ranked_ids = [c.node_id.removesuffix("-BM") for c in resp.candidates]
         max_sc = float(resp.max_score)
         pred_in_scope = max_sc >= operating_threshold and not resp.is_abstained
 

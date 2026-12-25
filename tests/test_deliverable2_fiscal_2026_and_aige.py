@@ -254,4 +254,4 @@ def test_aige_voluntary_modality_bnm_outsourcing_and_cypher_bilingual():
     assert "$regime_code" in cypher_str
     assert "$carve_out_metadata_json" in cypher_str
     assert params["regime_code"] == "ACT_854"
-    assert "SEC-27" in params["carve_out_metadata_json"]
+    assert "Amazon Web Services Malaysia" in params["carve_out_metadata_json"]

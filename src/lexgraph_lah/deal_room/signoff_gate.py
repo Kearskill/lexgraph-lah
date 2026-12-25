@@ -35,7 +35,7 @@ _HARD_CLS = frozenset(
 _AUTH_SPECS: tuple[tuple[str, SignOffAuthority], ...] = (
     (r"\b(?:ACT[\s_-]*709|AKTA[\s_-]*709|PDPA|DPA)\b", "DPO_ACT_709"),
     (
-        r"\b(?:ACT[\s_-]*854|AKTA[\s_-]*854|NACSA|CYBER-2026|CYBERCRIMES)\b",
+        r"\b(?:ACT|AKTA)[\s_-]*(?:854|563|889)\b|\bNACSA\b|\bCYBERCRIMES\b",
         "CISO_ACT_854",
     ),
     (r"\b(?:BNM|RMIT|ACT[\s_-]*758|AKTA[\s_-]*758|BYOK)\b", "BNM_RMIT_RISK"),

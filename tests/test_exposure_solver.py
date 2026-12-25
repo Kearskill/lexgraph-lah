@@ -291,7 +291,7 @@ def test_exposure_edge_boundaries_fx_weekly_lad_and_pre2026() -> None:
                 "capped at 10% of contract value."
             ),
             as_of_date=date(2026, 9, 15),
-            regimes=["ACT_709", "CYBERCRIMES_BILL_2026", "MOSTI_AIGE"],
+            regimes=["ACT_709", "ACT_889", "MOSTI_AIGE"],
             total_contract_value_myr=Decimal("100000.00"),
             fx_overrides={"SGD": Decimal("3.50")},
         )
@@ -301,8 +301,8 @@ def test_exposure_edge_boundaries_fx_weekly_lad_and_pre2026() -> None:
     assert rep_wk.act_136_s75_lad_risk.lad_daily_equivalent_myr == Decimal("3500.00")
     assert rep_wk.act_136_s75_lad_risk.flagged is True
     by_reg = {p.regime_code: p for p in rep_wk.regime_penalties}
-    assert by_reg["CYBERCRIMES_BILL_2026"].modality == "PRE_COMMENCEMENT_ADVISORY"
-    assert by_reg["CYBERCRIMES_BILL_2026"].active_fine_ceiling_myr == Decimal("0.00")
+    assert by_reg["ACT_889"].modality == "PRE_COMMENCEMENT_ADVISORY"
+    assert by_reg["ACT_889"].active_fine_ceiling_myr == Decimal("0.00")
     assert by_reg["MOSTI_AIGE"].modality == "VOLUNTARY_GUIDELINE"
     assert by_reg["MOSTI_AIGE"].active_fine_ceiling_myr == Decimal("0.00")
 

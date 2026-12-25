@@ -153,6 +153,7 @@ class _AblatedHybridRetriever(HybridStatutoryRetriever):
         enable_temporal_filter: bool = True,
         enable_rrf_dense: bool = True,
         is_question: bool = True,
+        both_languages: bool = False,
     ) -> RetrievalExplainResponse:
         return super().explain(
             query=query,
@@ -166,6 +167,7 @@ class _AblatedHybridRetriever(HybridStatutoryRetriever):
             enable_temporal_filter=self._enable_temporal_filter,
             enable_rrf_dense=self._enable_rrf_dense,
             is_question=is_question,
+            both_languages=both_languages,
         )
 
 

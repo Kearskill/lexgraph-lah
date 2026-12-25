@@ -51,7 +51,6 @@ _LAWS_WITHOUT_NUMBER = {
     "SABAH_CAP67": ("the Sabah Labour Ordinance", "Ordinan Buruh Sabah"),
     "SARAWAK_CAP76": ("the Sarawak Labour Ordinance", "Ordinan Buruh Sarawak"),
     "MOSTI_AIGE": ("the MOSTI AI guidelines", "garis panduan AI MOSTI"),
-    "CYBERCRIMES_BILL_2026": ("the Cybercrimes Act 2026", "Akta Jenayah Siber 2026"),
 }
 
 

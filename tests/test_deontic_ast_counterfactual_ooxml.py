@@ -230,7 +230,7 @@ async def test_counterfactual_critic_rejects_under_strict_24h_redline_and_passes
             severity=RiskSeverity.HIGH,
             rationale="Under PDPA 72h rule, 10 days is too slow.",
             recommended_redline="Vendor shall notify Client within 24 hours.",
-            violated_statute_ids=["PUA-220-2024-REG-4"],
+            violated_statute_ids=["PUA-220-2024-REG-2"],
             overriding_clause_id="SEC-14.1",
             overriding_clause_quote=scrubbed_quote_14_1,
             addresses_shadow_override=False,
@@ -248,7 +248,7 @@ async def test_counterfactual_critic_rejects_under_strict_24h_redline_and_passes
                 "Notwithstanding anything to the contrary in SEC-14.1, Vendor shall notify Client "
                 "and NACSA within 4 hours with initial particulars and submit a full report within 14 days."
             ),
-            violated_statute_ids=["PUA-220-2024-REG-4", "PDPA-2010-SEC-9-V2"],
+            violated_statute_ids=["PUA-220-2024-REG-2", "PDPA-2010-SEC-9-V2"],
             overriding_clause_id="SEC-14.1",
             overriding_clause_quote=scrubbed_quote_14_1,
             addresses_shadow_override=True,

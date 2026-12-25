@@ -29,7 +29,7 @@ _FINES_DSL = """
 ACT_709|2013-11-15|300000.00|Personal Data Protection Act 2010 [Act 709] s. 5(2)|PDPA-2010-SEC-9-V1|data users
 ACT_709|2025-04-01|1000000.00|Personal Data Protection Act 2010 [Act 709] s. 5(2)|PDPA-2010-SEC-9-P2-PROC|data controllers and data processors
 ACT_854|2024-08-26|500000.00|Cyber Security Act 2024 [Act 854] s. 23(2)|CSA-2024-SEC-23-V1|designated NCII entities
-ACT_866|2026-01-01|10000000.00|Online Safety Act 2025 [Act 866] s. 39(2)|ACT-866-SEC-15-V1|licensed online platforms
+ACT_866|2026-01-01|10000000.00|Online Safety Act 2025 [Act 866] s. 39(2)|ACT-866-SEC-39-2-V1|licensed online platforms
 ACT_758|2013-06-30|10000000.00|Financial Services Act 2013 [Act 758] s. 133(4)|ACT-758-SEC-133-4-V1|anyone with access to a financial institution's customer information
 ACT_873|2026-06-01|5000000.00|Consumer Credit Act 2025 [Act 873] s. 40(2)|ACT-873-SEC-40-V1|credit businesses without the licence they need
 """
@@ -86,9 +86,9 @@ def _not_started(
         node_id = "ACT-882-SEC-35-V1"
     else:
         amount = Decimal("1000000.00")
-        cite = "Cybercrimes Act 2026 [Act 889]"
+        cite = "Cybercrimes Act 2026 [Act 889] s. 51(3)"
         note = "Up to RM 1,000,000 for service providers"
-        node_id = "CYBER-2026-CL-61-V1"
+        node_id = "ACT-889-SEC-51-V1"
     return RegimePenaltyEntry(
         regime_code=regime,
         statute_citation=cite,
@@ -125,7 +125,7 @@ def _eval_one(
         return _of_turnover(as_of, quantize_myr(max(ZERO, turnover or ZERO)))
     if reg == "ACT_53":
         return _of_invoices(as_of, max(0, invoices), invoice_mode)
-    if reg in {"ACT_882", "CYBERCRIMES_BILL_2026"}:
+    if reg in {"ACT_882", "ACT_889"}:
         return _not_started(reg, contract_value)
     if reg == "MOSTI_AIGE":
         return RegimePenaltyEntry(

@@ -306,10 +306,8 @@ def test_hist42_cutover_pending_repeal_upon_commencement_and_aliases(
         assert canon == "ACT_712"
     elif "563" in alias:
         assert canon == "ACT_563"
-    elif "cybercrimes" == alias.lower():
-        assert canon == "ACT_854"
     else:
-        assert canon == "CYBERCRIMES_BILL_2026"
+        assert canon == "ACT_889"
 
     # Act 712 2026-12-01 cutover on real corpus
     pre = {n.node_id for n in default_store.query_point_in_time(date(2026, 11, 30))}
@@ -974,9 +972,7 @@ def test_hist68_validate_env_example_fuzz(
     )
     assert validate_env_example_text(base_ok) == []
     assert (
-        validate_env_example_text(
-            base_ok + f"CYBERCRIMES_BILL_2026_COMMENCEMENT_DATE={bad_date}\n"
-        )
+        validate_env_example_text(base_ok + f"ACT_889_COMMENCEMENT_DATE={bad_date}\n")
         != []
     )
     assert validate_env_example_text(base_ok.replace("postgres", bad_backend)) != []

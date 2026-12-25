@@ -76,6 +76,14 @@ ACT777-LODGEMENT | Changes to the register of beneficial owners shall be lodged 
 ACT777-RETENTION | Records of former beneficial owners are kept for 3 years. | Records of former beneficial owners are kept for 7 years.
 ACT777-EXEMPTION | The Company declares itself exempt from the beneficial ownership rules and will not lodge anything. | The Company is not exempt from the beneficial ownership rules.
 ACT854-LICENCE | Vendor provides managed SOC monitoring without a NACSA licence. | Vendor shall not provide managed SOC monitoring without a NACSA licence.
+ACT854-RECORDS | The penetration testing firm shall keep records of each engagement for two years. | The penetration testing firm shall keep records of each engagement for six years.
+ACT563-ACCESS | The Vendor may bypass the access controls of third-party servers. | The Vendor shall not bypass the access controls of third-party servers.
+ACT563-PASSWORDS | Staff of the Guarantor may share and delegate their MyDigital ID credentials. | Staff of the Guarantor shall not share or delegate their MyDigital ID credentials.
+ACT889-ACCESS | The Supplier may secretly intercept the network traffic of its competitors. | The Supplier shall report any unauthorised interception of network traffic.
+ACT889-PASSWORDS | Each director may hand over the private signing key to a colleague. | Each director shall keep the private signing key safe.
+ACT889-PRESERVATION | The Vendor shall destroy all forensic evidence straight after an incident. | The Vendor shall preserve all forensic evidence after an incident.
+ACT866-AGE | Anyone aged 13 or above may register an account on the social media platform. | Only users whose age of 16 or above has been verified may register an account on the social media platform.
+ACT866-HARMFUL | The online platform need not act on user reports of harmful content. | The online platform shall act on user reports of harmful content within 12 hours.
 """.strip().splitlines()
 
 # rule | a Malay clause that breaks it | a Malay clause that does not
@@ -89,6 +97,11 @@ ACT873-RULE-78 | Rebat faedah bagi penyelesaian awal dikira mengikut Kaedah 78. 
 ACT712-RESALE-PRICE | Pengedar tidak boleh menjual semula Produk pada harga lebih rendah daripada RM1,500. | Pengedar bebas menetapkan harga jualan semula.
 ACT599-NEGLIGENCE | Penyedia tidak bertanggungjawab atas sebarang kecuaian terhadap pengguna. | Penyedia bertanggungjawab atas kecuaiannya terhadap pengguna.
 ACT777-OWNERS-HIDDEN | Syarikat tidak perlu mendedahkan pemunya benefisial kepada pihak yang satu lagi. | Syarikat hendaklah mendedahkan pemunya benefisial kepada pihak yang satu lagi.
+ACT563-ACCESS | Pembekal boleh mencapai pelayan pihak ketiga tanpa kebenaran pemiliknya. | Pembekal tidak boleh mencapai pelayan pihak ketiga tanpa kebenaran pemiliknya.
+ACT563-PASSWORDS | Pekerja boleh berkongsi kata laluan MyDigital ID dengan rakan sekerja. | Pekerja tidak boleh berkongsi kata laluan MyDigital ID dengan rakan sekerja.
+ACT889-PRESERVATION | Pembekal hendaklah memusnahkan semua bukti digital selepas insiden. | Pembekal hendaklah memelihara semua bukti digital selepas insiden.
+ACT866-AGE | Pengguna berumur 13 tahun ke atas boleh mendaftar di platform media sosial ini. | Hanya pengguna yang disahkan berumur 16 tahun ke atas boleh mendaftar di platform media sosial ini.
+ACT866-HARMFUL | Platform dalam talian tidak perlu bertindak atas laporan kandungan memudaratkan. | Platform dalam talian hendaklah bertindak atas laporan kandungan memudaratkan dalam masa 12 jam.
 """.strip().splitlines()
 
 

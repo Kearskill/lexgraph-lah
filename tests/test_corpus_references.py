@@ -138,7 +138,6 @@ def test_the_full_citation_names_the_act_once() -> None:
 # Summaries that still differ between the languages. Remove each one as it is corrected.
 _KNOWN_TO_DIFFER = {
     "ACT-574-SEC-420-V1",
-    "ACT-866-CODE-2026-V1",
     "EA-1955-SEC-60A-V1",
     "FC-ART-8-V1",
 }

@@ -150,9 +150,9 @@ EDGE | ACT-599-ACT | ACT-873-ACT | APPLIES | 2026-03-01 | Act 873 s. 2(3)
 
 def seed_commercial_statutes(store: TemporalGraphStore) -> None:
     """Adds the commercial statutes, in English and Malay, and the links between them."""
-    from lexgraph_lah.graph.cybercrimes_statutes import seed_cybercrimes_bill_2026
+    from lexgraph_lah.graph.cybercrimes_statutes import seed_cybercrimes_act
 
     seed_corpus_table(store, BUSINESS_LAW_TABLE)
     seed_corpus_table(store, _COMMERCIAL_CORPUS_TABLE)
     seed_corpus_table(store, BENEFICIAL_OWNERSHIP_TABLE)
-    seed_cybercrimes_bill_2026(store)
+    seed_cybercrimes_act(store)

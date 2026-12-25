@@ -112,7 +112,7 @@ _CLAUSES = (
     ),
     LibraryClause(
         "SH-CYBER-CREDENTIALS",
-        ("ACT_563", "CYBERCRIMES_BILL_2026"),
+        ("ACT_563", "ACT_889"),
         "Passwords and digital identities",
         "Act 563 s. 6(1); Cybercrimes Act 2026 [Act 889] s. 21 (gazetted, not yet in force)",
         "Passing on a password without authority is already an offence under Act 563, which stays in force until Act 889 starts.",

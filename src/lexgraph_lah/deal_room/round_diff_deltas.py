@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from lexgraph_lah.deal_room.round_diff_analysis import ClauseBreach
+from lexgraph_lah.deal_room.round_diff_analysis import ClauseBreach, as_one
 from lexgraph_lah.deal_room.round_diff_delta_helpers import (
     mk_delta,
     within_floor_concession,
@@ -50,7 +50,7 @@ def _pair_delta(
             wid=ew.witness_id,
         )
     if same and ib:
-        br0 = next(iter(ib.values()))
+        br0 = as_one(ib)
         return mk_delta(
             did,
             "STALLED_UNRESOLVED",
@@ -66,7 +66,7 @@ def _pair_delta(
             bm=br0.redline_bm,
         )
     if bb and not ib:
-        br0 = next(iter(bb.values()))
+        br0 = as_one(bb)
         return mk_delta(
             did,
             "CONVERGED_COMPLIANT",
@@ -79,7 +79,7 @@ def _pair_delta(
             list(br0.statutory_node_ids),
         )
     if ib:
-        br0 = next(iter(ib.values()))
+        br0 = as_one(ib)
         cls: RoundDeltaClassification = (
             "DIRECT_DEONTIC_REGRESSION"
             if (set(ib) - set(bb) or not same)
@@ -151,7 +151,7 @@ def build_clause_deltas(
             ib = i_breach.get((inc_s.doc_id, inc_s.clause_id), {})
             ew_i = w_by_dc.get((inc_s.doc_id, inc_s.clause_id))
             if ew_i is not None or ib:
-                br0: ClauseBreach | None = next(iter(ib.values())) if ib else None
+                br0 = as_one(ib) if ib else None
                 cls2: RoundDeltaClassification = (
                     "CROSS_DOCUMENT_EVASION" if ew_i else "DIRECT_DEONTIC_REGRESSION"
                 )

@@ -95,10 +95,20 @@ class _Checker:
     def breaches(
         self, laws: Collection[str]
     ) -> Iterator[tuple[ClauseRule, _d.ClauseAudit]]:
-        """Every rule that a clause breaks, clause by clause."""
+        """Every rule that a clause breaks, clause by clause.
+
+        An Act that will replace another repeats its rules. While the old one is in force,
+        the notice about the new one would say the same thing twice.
+        """
         for clause in self.clauses:
+            told: set[str] = set()
             for rule in RULES:
-                if rule.law in laws and (finding := self.judge(rule, clause)):
+                if (
+                    rule.law in laws
+                    and rule.title not in told
+                    and (finding := self.judge(rule, clause))
+                ):
+                    told.add(rule.title)
                     yield rule, finding
 
     def judge(self, rule: ClauseRule, clause: _Clause) -> _d.ClauseAudit | None:
@@ -298,13 +308,6 @@ def evaluate_fiscal_aige_clauses(
     if "MOSTI_AIGE" in laws:
         found.extend(checker.on_ai())
 
-    from lexgraph_lah.compliance.cybercrimes_scanner import evaluate_cybercrimes_clauses
-
-    found.extend(
-        evaluate_cybercrimes_clauses(
-            ast_graph=ast_graph, as_of_date=as_of_date, regimes=laws, store=store
-        )
-    )
     return [f for f in found if f]
 
 

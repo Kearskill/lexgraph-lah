@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
-from lexgraph_lah.core.rules import span_ids_for
+from lexgraph_lah.core.rules import SEVERITY_RANK, span_ids_for
 from lexgraph_lah.deal_room.round_diff_models import PersistedClauseSnapshot
 from lexgraph_lah.graph.temporal_store import TemporalGraphStore
 from lexgraph_lah.schemas import domain as _d
@@ -23,6 +24,25 @@ class ClauseBreach:
     redline_en: str
     redline_bm: str
     modality: str = "OBLIGATION"
+
+
+def as_one(breaches: Mapping[str, ClauseBreach]) -> ClauseBreach:
+    """Joins the breaches of one clause: the gravest leads and none is left out."""
+    found = sorted(breaches.values(), key=lambda b: -SEVERITY_RANK[b.severity])
+
+    def distinct(items: Iterable[str]) -> list[str]:
+        return list(dict.fromkeys(i for i in items if i))
+
+    return ClauseBreach(
+        breach_key=found[0].breach_key,
+        severity=found[0].severity,
+        statutory_node_ids=distinct(i for b in found for i in b.statutory_node_ids),
+        source_span_ids=distinct(i for b in found for i in b.source_span_ids),
+        rationale=" ".join(distinct(b.rationale for b in found)),
+        redline_en=" ".join(distinct(b.redline_en for b in found)),
+        redline_bm=" ".join(distinct(b.redline_bm for b in found)),
+        modality=found[0].modality,
+    )
 
 
 def _mini_ast(snap: PersistedClauseSnapshot) -> _d.ContractASTGraph:
@@ -156,14 +176,15 @@ def extract_snapshot_breaches(
         bkey = (
             "STATUTE:" + re.sub(r"[^A-Z0-9]+", "_", fa.category.upper()).strip("_")[:64]
         )
+        english, _, malay = fa.recommended_redline.partition(" | BM: ")
         breaches[bkey] = ClauseBreach(
             bkey,
             fa.severity,
             list(fa.violated_statute_ids),
             list(fa.source_span_ids),
             fa.rationale,
-            fa.recommended_redline,
-            fa.recommended_redline,
+            english,
+            malay or english,
             fa.deontic_modality or "OBLIGATION",
         )
     return breaches, advisories

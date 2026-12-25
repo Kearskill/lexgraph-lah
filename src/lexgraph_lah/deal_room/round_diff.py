@@ -42,7 +42,8 @@ _DEFAULT_REGIMES = (
     "ACT_854",
     "BNM_RMIT",
     "ACT_777_BO",
-    "CYBERCRIMES_BILL_2026",
+    "ACT_563",
+    "ACT_889",
     "ACT_53",
 )
 

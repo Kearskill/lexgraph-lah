@@ -44,9 +44,8 @@ def test_fintech_corguar_preset_evasion_regression_and_ablation() -> None:
         w.remediated_doc_id == "FIN-2-DPA" and w.evading_doc_id == "FIN-4-SIDE-LETTER"
         for w in rep1.evasion_witnesses
     )
-    assert any(
-        a.deontic_modality == "PRE_COMMENCEMENT_ADVISORY" for a in rep1.advisories
-    )
+    # Shared MyDigital ID logins break the Computer Crimes Act 1997, which is in force.
+    assert any("ACT-563-SEC-6-V1" in d.statutory_node_ids for d in rep1.clause_deltas)
     assert rep1.signoff_matrix.is_hard_blocked is True
     assert not rep1.signoff_matrix.can_execute
     assert "HARD_BLOCK_STATUTORY_FLOOR" in rep1.signoff_matrix.required_authorities

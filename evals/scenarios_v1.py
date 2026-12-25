@@ -789,7 +789,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             check_kind="deal_room_scenario",
             contract_text="Upstream bank DPA requires 1h notice for BNM's 2h rule; downstream subprocessor has 48h window.",
             expected_overall_risk=RiskSeverity.CRITICAL,
-            expected_active_statute_ids={"BNM-BCM-10-5-V1", "PUA-220-2024-REG-4"},
+            expected_active_statute_ids={"BNM-BCM-10-5-V1", "PUA-220-2024-REG-2"},
             forbidden_statute_ids={"ACT-882-SEC-35-V1"},
             metadata={
                 "expected_conflict_classes": ["CROSS_CONTRACT_FLOWDOWN_GAP"],
@@ -1052,7 +1052,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
                 "age verification MyKad harmful content takedown duties."
             ),
             expected_overall_risk=RiskSeverity.LOW,
-            expected_active_statute_ids={"ACT-866-CODE-2026-V1", "ACT-866-SEC-15-V1"},
+            expected_active_statute_ids={"ACT-866-CPC-2026-V1", "ACT-866-SEC-13-V1"},
             forbidden_statute_ids={"PDPA-2010-SEC-9-V1"},
             metadata={"expect_node_hit": True},
         ),
@@ -1263,7 +1263,7 @@ def get_v1_expansion_scenarios() -> list[BenchmarkCase]:
             expected_overall_risk=RiskSeverity.LOW,
             expected_active_statute_ids={
                 "BNM-BCM-10-5-V1",
-                "PUA-220-2024-REG-4",
+                "PUA-220-2024-REG-2",
                 "PDPA-2010-SEC-12B-V1",
                 "ACT-694-SEC-17A-1-V1",
                 "ACT-758-SEC-133-1-V1",

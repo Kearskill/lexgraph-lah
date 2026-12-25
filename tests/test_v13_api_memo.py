@@ -145,6 +145,6 @@ async def test_rest_round_history_diff_memo_and_safe_harbor(
             )
         ).status_code == 404
 
-        for reg in ("ACT_777_BO", "CYBERCRIMES_BILL_2026", "ACT_53"):
+        for reg in ("ACT_777_BO", "ACT_889", "ACT_53"):
             sh = await client.get(f"/word-addin/safe-harbor-clauses?regime={reg}")
             assert sh.status_code == 200 and sh.json()["count"] >= 1

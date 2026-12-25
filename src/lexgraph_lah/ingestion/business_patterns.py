@@ -94,7 +94,7 @@ def _not_done(does: str, what: str) -> str:
 # "Vendor shall not ...", "no party may ...", "each party undertakes to refrain from ..."
 FORBIDS_RE = _rx(
     r"""(?:shall|must|may|will|can|could|should|do|does|did|would|has|have|had|is|are) not|cannot|never|neither|nor
-    |no (?:party|person|one|member|employee|agent|supplier|vendor|contractor|sub-?contractor|provider
+    |nobody|no (?:party|person|one|member|employee|agent|supplier|vendor|contractor|sub-?contractor|provider
         |platform|assignment|transfer|worker|account|competitor|bidder)
     |not (?:to|be permitted to|be entitled to|be allowed to|permitted to|entitled to|allowed to)
     |refrain\w*|abstain\w*|prohibit\w*|forbid\w*|forbidden|free (?:of|from)|prevent\w*|avoid\w*
@@ -141,6 +141,33 @@ _WITHOUT_PROCESS = r"""without (?:\w+ ){0,4}?(?:notice|warning|reasons?|cause|ex
     |automatically by (?:the |an |its )?(?:algorithm|system)|algorithmic(?:ally)?
     |tanpa (?:\w+ ){0,3}?(?:notis|amaran|sebab|alasan|penjelasan|pendengaran|semakan|rayuan)
     |secara sepihak|bila-bila masa|serta-merta|budi bicara (?:mutlak|tunggal)"""
+
+# --- Computers and online services ----------------------------------------------------
+
+_LETS = r"""(?:may|can|shall|will|must|is|are|entitled to|right to|free to|permit(?:s|ted)?|allow(?:s|ed)?|lets?|authori[sz]e[sd]?
+    |(?<!tidak )(?:boleh|berhak|dibenarkan|membenarkan|hendaklah|akan))"""
+# What may stand between "may" and the wrong: nothing that forbids, stops or reports it.
+_NOT_NOT = r"""(?:(?!\b(?:not|never|nor|neither|prohibited|forbidden|barred|prevent\w*|refrain\w*|abstain\w*|avoid\w*|stop\w*|detect\w*|report\w*
+    |tidak|jangan|dilarang|ditegah|mencegah|menghalang|mengelak\w*|mengesan|melaporkan)\b)[^.;])"""
+_GUARDS = r"""(?:access (?:controls?|restrictions?)|authentication|multi-?factor|mfa|two-factor|log-?ins?|firewalls?|security (?:controls?|measures?|settings?|features?|mechanisms?)
+    |kawalan (?:akses|capaian|keselamatan)|pengesahan (?:identiti|pengguna|berbilang faktor)|kata laluan|tembok api|langkah keselamatan)"""
+_COMPUTERS = r"""(?:(?:computer|it|ict|information|internal|production|\w+'s|\w+s') (?:computer |it |ict |information )?(?:systems?|networks?)|servers?|computers?|laptops?|databases?|mailbox(?:es)?|e-?mails?
+    |(?:user|online|cloud|e-?mail|admin\w*|customer) accounts?|sistem|pelayan|rangkaian|komputer|peranti|pangkalan data|peti mel|e-?mel)"""
+_UNASKED = r"""(?:without (?!further|additional|prejudice|the need|need|charge|payment)(?:[\w',/-]+ ){0,6}?(?:approval|consent|permission|leave|authori[sz]ation|authority|knowledge|knowing)
+    |covertly|secretly|tanpa (?!had|sekatan)(?:[\w-]+ ){0,6}?(?:kelulusan|kebenaran|persetujuan|keizinan|kuasa|pengetahuan)|secara (?:rahsia|senyap|sulit|tersembunyi))"""
+_LOGIN = r"""(?:passwords?|passcodes?|log-?ins?(?: details| credentials)?|credentials?|access codes?|one-time (?:codes?|passwords?)|otps?|security tokens?|(?:signing|private) keys?|digital (?:certificates?|identit(?:y|ies))|mydigital ids?
+    |kata laluan|kod (?:akses|laluan)|butiran log masuk|kelayakan (?:log masuk|akses)|kredensial|token keselamatan|sijil digital|identiti digital|kunci (?:peribadi|tandatangan))"""
+_PERSONAL_LOGIN = r"""(?:mydigital ids?|digital (?:certificates?|identit(?:y|ies))|national digital identity|(?:signing|private) keys?|sijil digital|identiti digital|kunci (?:peribadi|tandatangan))"""
+_PASS_ON = r"""(?:(?:shar|pool|lend|lent|delegat|swap|transfer|sell|sold|circulat|kongsi|berkongsi|mengongsi|dikongsi|mewakil|diwakil|memindah|dipindah|menyerah|diserah|meminjam|dipinjam|menjual|dijual)\w*
+    |(?:pass|giv)(?:e|es|en|ed|ing)?(?: (?:on|over|out|around|along))?\b|hand(?:s|ed|ing)? (?:on|over|out|around|the|his|her|their|its)\b)"""
+_ANYONE = r"""(?:anyone|anybody|(?:any|other|unauthori[sz]ed) (?:persons?|people|part(?:y|ies)|compan(?:y|ies)|staff|users?|employees?)|third part(?:y|ies)|others|colleagues?|co-?workers|each other|one another|between shifts
+    |sesiapa|orang lain|pihak ketiga|rakan(?: sekerja)?|sesama|pekerja lain)"""
+# What users say about a post: "reports of harmful content", "complaints from users about posts".
+_USER_REPORT = r"""(?:harmful (?:content|material|posts?)|flagged (?:content|posts?|material)|kandungan (?:yang )?(?:memudaratkan|berbahaya)
+    |(?:users?'?s?|members?'?s?) (?:\w+ ){0,2}?(?:reports?|complaints?)|(?:laporan|aduan) (?:\w+ ){0,2}?(?:pengguna|kandungan)
+    |(?:reports?|complaints?) (?:\w+ ){0,5}?(?:users?|content|posts|bullying|abuse|scams?))"""
+_TICKED = r"(?:self-declar\w*|tick\w* (?:a |the )?box|tick-?box|checkbox|pengisytiharan (?:sendiri|kendiri)|menandakan kotak)"
+_SOCIAL = r"""social (?:media|network\w*)|video-sharing|user-generated|live-?stream\w*|(?:online|content|video|messaging|community) platforms?|online safety act|(?:act|akta) 866|onsa|media sosial|rangkaian sosial|kandungan (?:yang )?(?:dijana )?pengguna|platform (?:dalam talian|kandungan|media)"""
 
 # --- What a clause is about ----------------------------------------------------------
 
@@ -223,6 +250,16 @@ TOPICS: dict[str, re.Pattern[str]] = {
         r"""competitors?|competing|compete|rivals?|horizontal|pesaing|bersaing|competition act|akta persaingan|(?:two|both|our) (?:firms|companies|businesses|contractors)|price war|both (?:supply|sell|make|manufacture|provide|suppliers|sellers|makers|manufacturers|dealers|distributors)
         |tenders?|tenderers?|bid|bids|bidders?|petender|pembida|sebut harga|bida"""
     ),
+    "personal_login_present": _rx(_PERSONAL_LOGIN),
+    "access_against_owner": _rx(
+        r"""without (?:any |proper |due |lawful )?(?:authority|authori[sz]ation)|unauthori[sz]ed|covert\w*|secret(?:ly)?|hidden|back-?doors?|spyware|key-?loggers?|third[- ]part(?:y|ies)(?:'s?)?|competitors?(?:'s?)?|rivals?(?:'s?)?
+        |tanpa kuasa|secara (?:rahsia|senyap|sulit|tersembunyi)|pihak ketiga|pesaing"""
+    ),
+    "social_media_present": _rx(_SOCIAL),
+    "licensed_online_service": _rx(
+        r"""(?:licen[cs]ed|class licen[cs]e\w*|registered) (?:\w+ ){0,3}?(?:applications? service|platform|provider|social media)|(?:content )?applications? service providers?|online safety act|(?:act|akta) 866|onsa
+        |pemberi perkhidmatan aplikasi|akta keselamatan dalam talian|(?:platform|penyedia|pemberi perkhidmatan) (?:\w+ ){0,2}?berlesen"""
+    ),
 }
 
 # One mention of these anywhere tells what the whole contract is about.
@@ -246,6 +283,8 @@ CONTRACT_TOPICS: dict[str, re.Pattern[str]] = {
         |part iiia|bahagian iiia|kontrak pengguna|pengguna (?:boleh|hendaklah|bersetuju|berhak)|(?:personal, )?domestic or household (?:use|purposes?)"""
     ),
     "resale_present": TOPICS["resale_present"],
+    "social_media_present": _rx(_SOCIAL),
+    "licensed_online_service": TOPICS["licensed_online_service"],
 }
 
 # --- Tax -----------------------------------------------------------------------------
@@ -806,6 +845,64 @@ SIGNS: tuple[Sign, ...] = (
         unless=r"unless|except|if (?:you|the customer) (?:cancel|terminate)s? (?:within|less)|pro-?rata|reasonable costs?|melainkan|kecuali",
         penalty_is_harm=True,
     ),
+    # --- Computers and online services -----------------------------------------------------
+    _sign(
+        "access_without_authority",
+        says=rf"""{_LETS}\b {_NOT_NOT}{{0,90}}?(?:
+                (?:bypass|circumvent|defeat|evad|disabl|overrid|get around|work around|memintas|melangkau|mengelak|menyahdaya|mematikan)\w* {_NOT_NOT}{{0,50}}?\b{_GUARDS}
+                |(?:access|log (?:in|on)(?:to)?|connect (?:in)?to|get into|mencapai|mengakses|log masuk)\b{_NOT_NOT}{{0,90}}?\b{_COMPUTERS}\b{_NOT_NOT}{{0,60}}? {_UNASKED}
+                |{_UNASKED}\b{_NOT_NOT}{{0,40}}?\b(?:access|log (?:in|on)(?:to)?|connect (?:in)?to|get into|mencapai|mengakses|log masuk)\b{_NOT_NOT}{{0,60}}?\b{_COMPUTERS}
+                |(?:intercept|eavesdrop|wiretap|memintas)\w* {_NOT_NOT}{{0,80}}? {_UNASKED}|{_UNASKED}\b{_NOT_NOT}{{0,30}}?\b(?:intercept|eavesdrop|wiretap|memintas)\w*
+                |(?:install|leave|keep|embed|plant|insert|build|includ|memasang|menyimpan)\w* {_NOT_NOT}{{0,60}}?(?:back[- ]?doors?|spyware|key-?loggers?|perisian (?:intip|pengintip)|pintu belakang)
+            )""",
+        unless=r"""(?:with|under|upon|after|subject to|dengan|selepas) (?:[\w',/-]+ ){0,6}?(?:consent|approval|permission|authori[sz]ation|instructions?|kebenaran|kelulusan|persetujuan)|its own (?:systems?|servers?|networks?)
+            |penetration test\w*|security (?:tests?|testing|assessments?|audits?)|agreed scope|court order|required by law|ujian penembusan|perintah mahkamah""",
+        not_if=True,
+    ),
+    _sign(
+        "password_passed_on",
+        says=rf"""{_LETS}\b {_NOT_NOT}{{0,60}}?\b(?:
+                {_PASS_ON}\b{_NOT_NOT}{{0,60}}?\b(?:{_PERSONAL_LOGIN}|{_LOGIN}\b{_NOT_NOT}{{0,60}}?\b{_ANYONE})
+                |(?:use|using|menggunakan) (?:a |the |one )?(?:shared|common|pooled|another \w+'s|each other's|someone else's) (?:\w+ ){{0,2}}?{_LOGIN}
+                |(?:shar|berkongsi|kongsi)\w* (?:one|a single|the same|a common|satu) (?:\w+ ){{0,2}}?{_LOGIN}
+            )
+            |{_LOGIN}\b{_NOT_NOT}{{0,60}}?\b(?:may|can|will|shall|boleh|akan)\b {_NOT_NOT}{{0,20}}?(?:be )?{_PASS_ON}\b{_NOT_NOT}{{0,60}}?\b{_ANYONE}
+            |{_PERSONAL_LOGIN}\b{_NOT_NOT}{{0,60}}?\b(?:may|can|will|shall|boleh|akan)\b {_NOT_NOT}{{0,20}}?(?:be )?(?:{_PASS_ON}|used by {_ANYONE}|digunakan oleh {_ANYONE})""",
+        unless=r"""authori[sz]ed (?:users?|persons?|personnel|representatives?|recipients?)|(?:only )?(?:with|to) (?:those|persons?|people|staff|employees|personnel) (?:who|that) (?:\w+ ){0,3}?(?:need|authori[sz]ed)|need-to-know|public keys?
+            |pengguna (?:yang )?(?:dibenarkan|sah|diberi kuasa)|kunci awam|escrow""",
+        not_if=True,
+    ),
+    _sign(
+        "evidence_destroyed",
+        says=rf"""{_LETS}\b {_NOT_NOT}{{0,60}}?\b(?:purg|delet|destroy|eras|wip|shred|overwrit|memadam|memusnah|melupus)\w* {_NOT_NOT}{{0,60}}?\b(?:
+                (?:forensic|digital) (?:logs?|evidence|images?|records?|data)|evidence|bukti|log forensik
+                |(?:logs?|records?|rekod)\b{_NOT_NOT}{{0,60}}?\b(?:after|following|upon|once|selepas|apabila)\b{_NOT_NOT}{{0,40}}?\b(?:incident|breach|attack|intrusion|insiden|pelanggaran|serangan|pencerobohan)
+            )
+            |(?:after|following|upon|once|when(?:ever)?|if|selepas|apabila|jika) [^.;]{{0,40}}?\b(?:incident|breach|attack|intrusion|insiden|pelanggaran|serangan|pencerobohan)\b[^.;]{{0,60}}?\b{_LETS}\b {_NOT_NOT}{{0,30}}?\b(?:purg|delet|destroy|eras|wip|shred|overwrit|memadam|memusnah|melupus)\w* {_NOT_NOT}{{0,60}}?\b(?:logs?|records?|rekod)\b
+            |{NOT} {GAP}(?:preserv|retain|keep|hand over|provid|disclos|memelihara|menyimpan|menyerah)\w* [^.;]{{0,60}}?\b(?:logs?|evidence|records?|data|log|bukti|rekod)\b[^.;]{{0,80}}?\b(?:police|authorit(?:y|ies)|investigat\w*|enforcement|authori[sz]ed officers?|polis|pihak berkuasa|siasatan|penyiasat)""",
+        unless=r"""unless|except|until|retention period|after (?:the |any )?(?:investigation|case|matter)|only with|(?:without|before) (?:first )?(?:informing|notifying|telling|a (?:court order|warrant))|kecuali|melainkan|sehingga|selepas siasatan|tempoh penyimpanan""",
+        may_be_forbidden=True,
+    ),
+    _sign(
+        "harmful_content_ignored",
+        topic="social_media_present",
+        says=rf"""{NOT} {GAP}(?:act|respond|review|assess|investigat|look into|handl|process|tak(?:e|ing) down|remov|block|bertindak|menyemak|menilai|memproses|mengalih|menyekat)\w*\b[^.;]{{0,60}}?\b{_USER_REPORT}
+            |(?:no|{NOT} {GAP}(?:have|hav|provid|offer|menyedia\w*)\w*(?: any| a| an)?|tiada|without (?:any |a )?|offers? no) (?:duty|obligation|way|means|tool|mechanism|channel|button|form|cara|saluran|mekanisme|kewajipan)\b[^.;]{{0,40}}?\b(?:{_USER_REPORT}|(?:report\w*|complain\w*|flag|melapor\w*|mengadu)\b[^.;]{{0,30}}?\b(?:content|posts?|abuse|bullying|kandungan))
+            |(?:remov|tak(?:e|ing) down|block|mengalih keluar|menyekat|memadam)\w*\b[^.;]{{0,60}}?\b(?:content|posts?|material|kandungan)\b[^.;]{{0,40}}?\b(?:only|solely|hanya)\b[^.;]{{0,40}}?\b(?:court order|order of (?:a|the) court|ordered by (?:a|the) court|perintah mahkamah)
+            |\bonly\b[^.;]{{0,40}}?(?:remov|tak(?:e|ing) down|block)\w*\b[^.;]{{0,60}}?\b(?:content|posts?|material)\b[^.;]{{0,40}}?\b(?:court order|order of (?:a|the) court|ordered by (?:a|the) court)""",
+        unless=r"""manifestly unfounded|abusive reports?|unless|without (?:first )?(?:informing|telling|notifying)|personal data|kecuali|data peribadi""",
+        may_be_forbidden=False,
+    ),
+    _sign(
+        "age_not_checked",
+        topic="social_media_present",
+        says=rf"""{NOT} {GAP}(?:verif|check|confirm|ask|requir|mengesah|menyemak|memeriksa|meminta)\w*[^.;]{{0,60}}?\b(?:ages?|dates? of birth|umur|tarikh lahir)
+            |\b(?:ages?|dates? of birth|umur|tarikh lahir)\b[^.;]{{0,60}}? {NOT} {GAP}(?:verif|check|confirm|ask|requir|disah|disemak|diperiksa|diminta)\w*|(?:no|without(?: any)?|tiada|tanpa) (?:age (?:checks?|verification|assurance)|pengesahan umur|semakan umur)
+            |\b(?:ages?|umur)\b[^.;]{{0,60}}?\b{_TICKED}|\b{_TICKED}\b[^.;]{{0,60}}?\b(?:ages?|umur)""",
+        along_with=r"users?|members?|accounts?|sign(?:s|ing)?[- ]?up|regist\w+|join\w*|platform|provider|pengguna|ahli|akaun|mendaftar|penyedia",
+        may_be_forbidden=False,
+        unless=r"unless|except|kecuali|melainkan",
+    ),
 )
 
 # --- Banking secrecy (Financial Services Act 2013) -----------------------------------------
@@ -943,4 +1040,22 @@ SECURITY_SERVICE_RE = _rx(
 )
 NO_NACSA_LICENCE_RE = _rx(
     r"""unlicen[cs]ed|(?:without|no|lacks?|does not (?:hold|have)|need not (?:hold|obtain)|tanpa|tiada) (?:\w+ ){0,3}?(?:nacsa )?(?:licen[cs]e|lesen)(?: nacsa)?|tidak berlesen"""
+)
+# "... keep the records of each engagement", not the event logs of a customer.
+SERVICE_RECORDS_RE = _rx(
+    r"""(?:service|engagement|assignment|job) records?|records? of (?:(?:the|its|their|each|every|all|any) ){0,2}?(?:\w+ ){0,3}?(?:services?|engagements?|assignments?|tests?|work)
+    |rekod (?:\w+ ){0,2}?(?:perkhidmatan|khidmat|kerja|ujian)"""
+)
+
+# --- Who may join a social media service (Child Protection Code, paragraph 3.1) ---------------
+
+JOINS_RE = _rx(
+    r"""regist\w*|sign(?:s|ing)? up|(?:creat|open)\w* (?:an |a )?(?:\w+ )?accounts?|join\w*|become (?:a )?(?:users?|members?)|(?:use|access) the (?:\w+ )?(?:service|app|platform)|users? (?:must|shall|may|can|need)
+    |mendaftar|didaftar\w*|pendaftaran|membuka akaun|menggunakan (?:platform|aplikasi|perkhidmatan)|pengguna (?:mesti|hendaklah|boleh|perlu)"""
+)
+_AGE = r"(?P<{name}>\d{{1,2}}|{words})"
+_AGES_IN_WORDS = "nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|sembilan|sepuluh|sebelas|dua belas|tiga belas|empat belas|lima belas|enam belas"
+MIN_AGE_RE = _rx(
+    rf"""(?:at least|minimum age (?:of|is|:)|aged|age of|over|from(?: the age of)?|sekurang-kurangnya|berumur|umur minimum(?: ialah)?) (?:\w+ of )?{_AGE.format(name="a", words=_AGES_IN_WORDS)}(?: \(\d+\))?(?:(?: years?| tahun)|(?= (?:and|or|and above|or (?:over|older|above)|ke atas|dan ke atas)\b)|\+)
+    |{_AGE.format(name="b", words=_AGES_IN_WORDS)}(?: \(\d+\))? (?:years? (?:old|of age) )?(?:(?:years? )?(?:and|or) (?:above|over|older|up)|tahun (?:dan )?ke atas)"""
 )

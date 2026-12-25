@@ -1,5 +1,7 @@
+from datetime import date
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -118,8 +120,8 @@ class Settings(BaseSettings):
     deal_room_db_path: str = ":memory:"
     deal_room_postgres_dsn: str = ""
 
-    # v1.3.0: Gazette-configurable Ministerial commencement cutover for Cybercrimes Bill 2026
-    cybercrimes_bill_2026_commencement_date: str = "2027-03-01"
+    # The day the Cybercrimes Act 2026 [Act 889] starts. Empty until the Minister appoints one.
+    act_889_commencement_date: date | None = None
 
     # v2.0.0: Post-signing Obligation Automaton Store
     obligation_store_backend: str = "memory"
@@ -127,6 +129,11 @@ class Settings(BaseSettings):
     obligation_postgres_dsn: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("act_889_commencement_date", mode="before")
+    @classmethod
+    def _empty_means_no_date(cls, value: object) -> object:
+        return value or None
 
     @property
     def is_production(self) -> bool:

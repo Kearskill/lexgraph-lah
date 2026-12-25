@@ -231,13 +231,13 @@ def validate_env_example_text(env_text: str) -> list[str]:
             errors.append(
                 f"Forbidden default/weak secret token '{bad_tok}' found in .env.prod.example."
             )
-    comm_val = defined.get("CYBERCRIMES_BILL_2026_COMMENCEMENT_DATE", "")
+    comm_val = defined.get("ACT_889_COMMENCEMENT_DATE", "")
     if comm_val:
         try:
             date.fromisoformat(comm_val)
         except ValueError:
             errors.append(
-                f"CYBERCRIMES_BILL_2026_COMMENCEMENT_DATE='{comm_val}' must be ISO YYYY-MM-DD."
+                f"ACT_889_COMMENCEMENT_DATE='{comm_val}' must be ISO YYYY-MM-DD."
             )
     ob_backend = defined.get("OBLIGATION_STORE_BACKEND", "")
     if ob_backend not in {"memory", "sqlite", "postgres"}:

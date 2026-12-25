@@ -341,13 +341,36 @@ def _read_banking(said: list[str], facts: Facts) -> None:
                 facts["fsa_unauthorized_customer_disclosure"] = True
 
 
-def _read_security_service(whole: str, facts: Facts) -> None:
-    if (
-        _p.SECURITY_SERVICE_RE.search(whole)
-        and (missing := _p.NO_NACSA_LICENCE_RE.search(whole))
-        and not _p.FORBIDS_RE.search(whole, 0, missing.start())
+def _read_security_service(whole: str, plain: list[str], facts: Facts) -> None:
+    """Reads whether security services need no licence, and how long their records last."""
+    if not _p.SECURITY_SERVICE_RE.search(whole):
+        return
+    if (missing := _p.NO_NACSA_LICENCE_RE.search(whole)) and not _p.FORBIDS_RE.search(
+        whole, 0, missing.start()
     ):
         facts["cyber_service_unlicensed"] = True
+    hours = [
+        h
+        for low in plain
+        if _p.SERVICE_RECORDS_RE.search(low) and _p.RETAIN_RE.search(low)
+        for _, h in _hours_in(low)
+    ]
+    if hours:
+        facts["security_service_record_years"] = round(min(hours) / HOURS_IN["year"], 2)
+
+
+def _read_users_age(said: list[str], facts: Facts) -> None:
+    """Reads the age from which people may join a social media service."""
+    ages = [
+        age
+        for low in said
+        if _p.JOINS_RE.search(low)
+        for m in _p.MIN_AGE_RE.finditer(low)
+        if not _p.FORBIDS_RE.search(low, 0, m.start())
+        and (age := parse_word_or_numeric_token(m["a"] or m["b"])) is not None
+    ]
+    if ages:
+        facts["social_media_min_age"] = min(ages)
 
 
 def _subcontracts_without_notice(low_sentences: list[str]) -> bool:
@@ -403,7 +426,9 @@ def _read(text: str, topics: frozenset[str]) -> Mapping[str, float | str | bool]
         for s in plain
     ):
         facts["bnm_crypto_key_owned_by_vendor"] = True
-    _read_security_service(whole, facts)
+    _read_security_service(whole, plain, facts)
+    if "social_media_present" in facts:
+        _read_users_age(said, facts)
     _read_shareholders(
         (ln for ln in plain_words(canon).split("\n") if "|" in ln), facts
     )

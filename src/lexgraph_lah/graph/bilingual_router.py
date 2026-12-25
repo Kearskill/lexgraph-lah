@@ -121,8 +121,8 @@ B2E | akta 777 | act 777;act a1701;companies act 2016;beneficial owner;e-bos
 B2E | akta a1701 | act a1701;act 777;division 8a;beneficial owner
 B2E | pemunya benefisial | beneficial owner;act 777;s. 60a;s. 60b;e-bos
 B2E | penama korporat | corporate nominee;nominee shield;act 777;s. 60a
-B2E | jenayah siber 2026 | cybercrimes bill 2026;clause 61;mydigital id
-B2E | mydigital id | mydigital id;cybercrimes bill 2026;biometric credential;delegation
+B2E | jenayah siber 2026 | cybercrimes act 2026;act 889;access without authority
+B2E | mydigital id | mydigital id;national digital identity service;password;act 563;act 889
 E2B | personal data protection act | akta perlindungan data peribadi;akta 709
 E2B | pdpa | akta perlindungan data peribadi;akta 709
 E2B | act 709 | akta 709;akta perlindungan data peribadi
@@ -223,7 +223,7 @@ E2B | act 777 | akta 777;akta a1701;akta syarikat 2016;pemunya benefisial;e-bos
 E2B | act a1701 | akta a1701;akta 777;bahagian 8a;pemunya benefisial
 E2B | beneficial owner | pemunya benefisial;akta 777;seksyen 60a;e-bos
 E2B | corporate nominee | penama korporat;akta 777;seksyen 60a
-E2B | cybercrimes bill 2026 | rang undang-undang jenayah siber 2026;klausa 61;mydigital id
+E2B | cybercrimes act 2026 | akta jenayah siber 2026;akta 889;capaian tanpa kuasa
 XWK | act 709 | act 709;akta 709;personal data protection act 2010;akta perlindungan data peribadi 2010;pdpa
 XWK | act 854 | act 854;akta 854;cyber security act 2024;akta keselamatan siber 2024 | p.u. (a) 220/2024;ncii;nacsa
 XWK | bnm rmit | bnm rmit;rmit;risk management in technology;pengurusan risiko teknologi;bnm/rh/pd 028-98
@@ -253,7 +253,7 @@ XWK | act 713 | act 713;akta 713;competition commission act 2010;akta suruhanjay
 XWK | act 758 | act 758;akta 758;financial services act 2013;akta perkhidmatan kewangan 2013 | banking secrecy;kerahsiaan perbankan
 XWK | mosti aige | mosti aige;aige;national guidelines on ai governance and ethics;garis panduan tadbir urus dan etika ai
 XWK | act 777 | act 777;akta 777;act a1701;companies act 2016;akta syarikat 2016 | beneficial owner;pemunya benefisial;e-bos
-XWK | cybercrimes bill 2026 | cybercrimes bill 2026;rang undang-undang jenayah siber 2026;jenayah siber 2026 | mydigital id
+XWK | act 889 | act 889;akta 889;cybercrimes act 2026;akta jenayah siber 2026;cybercrimes bill 2026;jenayah siber 2026 | mydigital id
 """
 
 

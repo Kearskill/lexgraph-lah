@@ -11,8 +11,12 @@ from lexgraph_lah.deal_room.round_diff_presets import (
     get_fintech_corguar_round_diff_preset,
 )
 from lexgraph_lah.eval.harness import evaluate_temporal_context
+from lexgraph_lah.graph.cybercrimes_statutes import seed_cybercrimes_act
 from lexgraph_lah.graph.horizon_sweep import sweep_contract_horizon
-from lexgraph_lah.graph.temporal_store import TemporalGraphStore
+from lexgraph_lah.graph.temporal_store import (
+    TemporalGraphStore,
+    get_default_temporal_store,
+)
 from lexgraph_lah.middleware.pii_scrubber import EncryptedPIISessionStore
 from lexgraph_lah.security.attestation_ledger import AttestationLedger
 from lexgraph_lah.telemetry.cost_tracker import compute_telemetry_summary
@@ -30,24 +34,28 @@ def _run_subkind(
 ) -> tuple[bool, str]:
     pii_store = EncryptedPIISessionStore()
     solver = DealRoomRoundDiffSolver(store=store, ledger=ledger, pii_store=pii_store)
-    if subkind == "horizon_2027":
+    if subkind == "act_889_start":
         if ablate_temporal:
             return False, "HORIZON_ABLATED|False"
-        hr = sweep_contract_horizon(
-            document_id=case.case_id,
-            raw_text=case.contract_text,
-            start_date=date(2026, 12, 1),
-            end_date=date(2027, 5, 1),
-            regimes=["CYBERCRIMES_BILL_2026"],
-            store=store,
+        start, started = date(2027, 3, 1), get_default_temporal_store()
+        seed_cybercrimes_act(started, starts=start)
+        without, with_date = (
+            sweep_contract_horizon(
+                document_id=case.case_id,
+                raw_text=case.contract_text,
+                start_date=date(2026, 12, 1),
+                end_date=date(2027, 5, 1),
+                regimes=["ACT_889"],
+                store=s,
+            )
+            for s in (store, started)
         )
-        cut_ok = date(2027, 3, 1) in hr.evaluated_cutover_dates
-        flip_ok = (not hr.is_horizon_clean) and any(
-            bp.effective_date == date(2027, 3, 1)
-            and bp.regime == "CYBERCRIMES_BILL_2026"
-            for bp in hr.breakpoints
+        silent = start not in without.evaluated_cutover_dates
+        shown = any(
+            bp.effective_date == start and bp.regime == "ACT_889"
+            for bp in with_date.breakpoints
         )
-        return cut_ok and flip_ok and hr.token_count == 0, f"H27|{cut_ok}|{flip_ok}"
+        return silent and shown, f"ACT889|{silent}|{shown}"
 
     if subkind == "preset_evasion":
         preset = get_fintech_corguar_round_diff_preset()
