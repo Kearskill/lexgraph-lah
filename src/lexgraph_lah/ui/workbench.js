@@ -172,7 +172,16 @@ function escapeHtml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * A value as an argument in an attribute such as `onclick="show(${jsArg(id)})"`. HTML
+ * escapes alone do not protect there: the browser undoes them before it runs the script.
+ */
+function jsArg(value) {
+  return escapeHtml(JSON.stringify(String(value ?? '')));
 }
 
 function escapeHtmlDash(s) {
@@ -1255,7 +1264,7 @@ function renderAuditResponse(data) {
     card.className = `finding-card severity-${escapeHtml(c.severity)}`;
 
     const violatedPills = (c.violated_statute_ids || []).map(id =>
-      `<button type="button" onclick="inspectFindingInDrawer(${fIdx}, '${escapeHtml(id)}')" class="status-badge status-breach" style="cursor:pointer;">${escapeHtml(id)}</button>`
+      `<button type="button" onclick="inspectFindingInDrawer(${fIdx}, ${jsArg(id)})" class="status-badge status-breach" style="cursor:pointer;">${escapeHtml(id)}</button>`
     ).join(' ');
     const spanPills = (c.source_span_ids || []).map(sid =>
       `<span class="status-badge status-accent">${escapeHtml(sid)}</span>`
@@ -1607,7 +1616,7 @@ function renderCounterpartyDiff(data) {
   box.innerHTML = deltas.map((d, idx) => {
     const breached = (d.breached_bounds || []).map(b => `<span class="status-badge status-breach">${escapeHtml(b)}</span>`).join(' ');
     const statBtns = (d.violated_statute_ids || []).map(sid =>
-      `<button type="button" class="status-badge status-accent" style="cursor:pointer;" onclick="inspectNegDelta(${idx}, '${escapeHtml(sid)}')">${escapeHtml(sid)}</button>`
+      `<button type="button" class="status-badge status-accent" style="cursor:pointer;" onclick="inspectNegDelta(${idx}, ${jsArg(sid)})">${escapeHtml(sid)}</button>`
     ).join(' ');
     const selectedDisp = NEG_DISPOSITIONS[d.clause_id] || d.suggested_disposition || 'ESCALATE_COMMENT_ONLY';
     NEG_DISPOSITIONS[d.clause_id] = selectedDisp;
@@ -1933,7 +1942,7 @@ function renderDealRoomReport(rep) {
             ${witnessChain ? `<span class="status-badge status-accent mono">MUS: ${escapeHtml(witnessChain)}</span>` : ''}
           </div>
           <div class="btn-toolbar">
-            ${(c.statutory_node_ids || []).slice(0, 2).map(sid => `<button type="button" class="btn btn-secondary btn-sm mono" onclick="openBilingualDrawer('${escapeHtml(sid)}')">${escapeHtml(sid)}</button>`).join('')}
+            ${(c.statutory_node_ids || []).slice(0, 2).map(sid => `<button type="button" class="btn btn-secondary btn-sm mono" onclick="openBilingualDrawer(${jsArg(sid)})">${escapeHtml(sid)}</button>`).join('')}
             <span class="${statusBadgeClass(c.severity)}">${escapeHtml(c.severity)}</span>
           </div>
         </div>
@@ -3100,7 +3109,7 @@ function renderAmendmentTimeline(entries, asOfDate) {
           </div>
           <div class="btn-toolbar">
             ${statusBadge}
-            <button type="button" onclick="inspectProvisionLineage('${escapeHtml(entry.node_id)}')" class="btn btn-secondary btn-sm mono">Lineage</button>
+            <button type="button" onclick="inspectProvisionLineage(${jsArg(entry.node_id)})" class="btn btn-secondary btn-sm mono">Lineage</button>
           </div>
         </div>
         <div class="mono caption-text">
@@ -3174,7 +3183,7 @@ function renderPointInTimeResearch(data) {
 
   claimsEl.innerHTML = (data.claims || []).map(c => {
     const spanBtns = (c.source_span_ids || []).map(sid =>
-      `<button type="button" onclick="highlightSourceSpan('${escapeHtml(sid)}')" class="status-badge status-accent" style="cursor:pointer;">${escapeHtml(sid)}</button>`
+      `<button type="button" onclick="highlightSourceSpan(${jsArg(sid)})" class="status-badge status-accent" style="cursor:pointer;">${escapeHtml(sid)}</button>`
     ).join(' ');
     return `
       <div class="subpanel" style="display:flex;flex-direction:column;gap:var(--space-1);">
@@ -3203,7 +3212,7 @@ function renderPointInTimeResearch(data) {
         <div style="font-size:var(--text-xs);font-weight:var(--weight-semibold);">${escapeHtml(a.title)}</div>
         <div class="kv-row mono caption-text">
           <span>${escapeHtml(a.canonical_citation)} &middot; ${escapeHtml(startDay(a.effective_from))}</span>
-          ${firstSpan ? `<button type="button" onclick="highlightSourceSpan('${escapeHtml(firstSpan)}')" class="btn btn-ghost btn-sm">Inspect</button>` : ''}
+          ${firstSpan ? `<button type="button" onclick="highlightSourceSpan(${jsArg(firstSpan)})" class="btn btn-ghost btn-sm">Inspect</button>` : ''}
         </div>
       </div>
     `;
@@ -3262,7 +3271,7 @@ async function runBilingualSearch() {
             <span class="status-badge status-neutral" style="margin-left:var(--space-1);">${escapeHtml(r.authority_label)}</span>
             <div class="mono caption-text">Span: ${escapeHtml(r.span.span_id)} &middot; p.${r.span.pdf_page} &middot; Score ${r.final_score.toFixed(3)}</div>
           </div>
-          <button type="button" onclick="openBilingualDrawer('${escapeHtml(r.node_id)}')" class="btn btn-secondary btn-sm mono">BM/EN</button>
+          <button type="button" onclick="openBilingualDrawer(${jsArg(r.node_id)})" class="btn btn-secondary btn-sm mono">BM/EN</button>
         </div>
       </div>
     `).join('');
@@ -3531,7 +3540,7 @@ async function loadPortfolioDlq() {
         <td><span class="${statusBadgeClass(j.status)}">${escapeHtml(j.status)}</span></td>
         <td class="mono">${j.attempt_count}/${j.max_attempts}</td>
         <td class="mono caption-text">${escapeHtml(j.lease_expires_at || 'EXPIRED')}</td>
-        <td><button type="button" class="btn btn-secondary btn-sm" onclick="requeueDlqJob('${escapeHtml(j.job_id)}')">Requeue</button></td>
+        <td><button type="button" class="btn btn-secondary btn-sm" onclick="requeueDlqJob(${jsArg(j.job_id)})">Requeue</button></td>
       </tr>
     `).join('');
   } catch (err) {
