@@ -11,6 +11,7 @@ from lexgraph_lah.compliance.pdpa_scanner import scan_pdpa_compliance
 from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.compliance.sectors import laws_to_check
 from lexgraph_lah.compliance.sla_cascade import compile_incident_playbook
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.deal_room.round_diff_snapshots import build_clause_snapshots
 from lexgraph_lah.deal_room.store import default_deal_room_store
 from lexgraph_lah.drafting.omnibus_addendum import compile_omnibus_addendum
@@ -164,7 +165,7 @@ def _h_search(args: dict[str, Any]) -> dict[str, Any]:
         get_default_temporal_store()
         .search_with_abstention(
             query=args["query"],
-            as_of_date=_d_opt(args, "as_of_date") or date.today(),
+            as_of_date=_d_opt(args, "as_of_date") or today(),
             territorial_scope=args.get("territorial_scope"),
             abstention_threshold=float(args.get("abstention_threshold", 0.78)),
         )
@@ -177,7 +178,7 @@ def _h_envelope(args: dict[str, Any]) -> dict[str, Any]:
         DeonticEnvelopeResolver(get_default_temporal_store())
         .resolve(
             regimes=args.get("regimes"),
-            as_of_date=_d_opt(args, "as_of_date") or date.today(),
+            as_of_date=_d_opt(args, "as_of_date") or today(),
             territorial_scope=args.get(
                 "territorial_scope", _d.TerritorialScope.ALL_MALAYSIA.value
             ),
@@ -510,7 +511,7 @@ async def dispatch_mcp_tool_async(
     if tool_name != "audit_and_redline_contract":
         raise ValueError(f"Unknown MCP tool: {tool_name}")
 
-    as_of = _d_opt(arguments, "as_of_date") or date.today()
+    as_of = _d_opt(arguments, "as_of_date") or today()
     regimes = laws_to_check(arguments["raw_text"], arguments.get("regimes"))
     initial_state: AgentState = {
         "document_id": arguments.get("document_id", "MCP-REDLINE-001"),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +25,13 @@ from lexgraph_lah.runtime import (
     compile_obligations,
     export_obligations_ics,
 )
+from lexgraph_lah.runtime.calendar_my import to_myt
 from lexgraph_lah.schemas.domain import RiskSeverity
 from lexgraph_lah.spreadsheet import compile_review_workbook, scan_xlsx_schedule
 
 _XLSX_ARGS = """
 file|pos|-|None|-|-
---as-of|opt|as_of|2026-09-15|-|-
+--as-of|date|as_of|today|-|check against the law of this day (default: today)
 --regimes|opt|-|None|-|laws to check, separated by commas (default: those that fit the workbook)
 --review-out,--remediate-out|path|review_out|None|-|write a copy with findings and actions beside the unchanged figures
 --rehydrate-pii|flag|rehydrate_pii|-|-|-
@@ -47,7 +48,7 @@ _OBL_ARGS = """
 --weekend-override|opt|weekend_override|auto|-|-
 --regimes|opt|-|None|-|laws whose duties to list, separated by commas
 --event-type|opt|event_type|CONTRACT_SIGNED|-|-
---occurred-at|opt|occurred_at|2026-08-24T10:00:00+08:00|-|-
+--occurred-at|opt|occurred_at|None|-|when the event happened, in Malaysian time unless an offset is given (default: now)
 --format|opt|fmt|json|json,ics,table|-
 --output|path|-|None|-|-
 """
@@ -60,7 +61,7 @@ def run_xlsx_audit_cli(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     fp = Path(args.file)
     raw_bytes = fp.read_bytes()
-    eff_d = date.fromisoformat(args.as_of)
+    eff_d = args.as_of
     rep = scan_xlsx_schedule(
         raw_bytes,
         document_id=fp.stem,
@@ -135,7 +136,9 @@ def run_obligations_cli(argv: list[str] | None = None) -> int:
             ObligationEvent(
                 event_id=f"CLI-{ev_t}",
                 event_type=ev_t,
-                occurred_at=datetime.fromisoformat(args.occurred_at).astimezone(MYT_TZ),
+                occurred_at=to_myt(datetime.fromisoformat(args.occurred_at))
+                if args.occurred_at
+                else datetime.now(MYT_TZ),
             ),
             tenant_id="default-tenant",
         )

@@ -6,7 +6,6 @@ import argparse
 import base64
 import json
 import sys
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -106,8 +105,8 @@ def _load_doc_input(fp: Path) -> DealRoomDocumentInput:
 _DR_ARGS = """
 paths|pos|-|+|-|Deal-room .zip archive, directory, or 2..15 .docx/.pdf/.txt files.
 --packet-id|opt|packet_id|CLI-DEAL-PACKET|-|-
---as-of|opt|as_of|2026-09-15|-|-
---territory|opt|-|@t|-|-
+--as-of|date|as_of|today|-|Check against the law of this day (YYYY-MM-DD). Default: today.
+--territory|territory|-|All Malaysia|-|-
 --regimes|opt|-|None|-|Comma-separated codes of the laws to check. Default: the laws that fit the documents.
 --roles-json|opt|roles_json|None|-|Optional JSON object or path overriding document roles.
 --rehydrate-pii|flag|rehydrate_pii|-|-|Re-hydrate vaulted PII locally in compiled artifacts.
@@ -119,18 +118,18 @@ paths|pos|-|+|-|Deal-room .zip archive, directory, or 2..15 .docx/.pdf/.txt file
 """
 _DIFF_ARGS = """
 --act|req|-|-|-|Statutory provision ID or regime/act code.
---from|req|from_date|-|-|Start date (YYYY-MM-DD).
---to|req|to_date|-|-|End date (YYYY-MM-DD).
+--from|req_date|from_date|-|-|Start date (YYYY-MM-DD).
+--to|req_date|to_date|-|-|End date (YYYY-MM-DD).
 --format|opt|output_format|table|table,json,markdown|-
 --output|path|-|None|-|-
 """
 _RP_ARGS = """
 --doc-id|opt|doc_id|CLI-REGPACK-001|-|-
 --discovery|req|-|-|-|ISO-8601 discovery timestamp.
---execution-date|opt|execution_date|None|-|Signing date (YYYY-MM-DD). Adds the stamping checklist.
+--execution-date|date|execution_date|None|-|Signing date (YYYY-MM-DD). Adds the stamping checklist.
 --role|opt|-|DATA_USER_CONTROLLER|DATA_USER_CONTROLLER,NCII_ENTITY,BNM_FINANCIAL_INSTITUTION,PUBLIC_SECTOR_AGENCY_ACT_864|-
 --regimes|opt|-|None|-|Comma-separated codes of the laws to check. Default: the laws that bind the role.
---territory|opt|-|@t|-|-
+--territory|territory|-|All Malaysia|-|-
 --summary|opt|-||-|What happened, for the drafts.
 --organization|opt|-||-|Name of the organisation, for the drafts.
 --contact|opt|-||-|Contact person, for the drafts.
@@ -139,10 +138,10 @@ _RP_ARGS = """
 --output|path|-|None|-|-
 """
 _HZ_ARGS = """
---start-date|opt|start_date|@s|-|Contract baseline date YYYY-MM-DD.
---end-date|req|end_date|-|-|Horizon end / contract expiry date YYYY-MM-DD.
+--start-date|date|start_date|today|-|First day to check (YYYY-MM-DD). Default: today.
+--end-date|req_date|end_date|-|-|Last day to check, such as the contract's expiry (YYYY-MM-DD).
 --regimes|opt|-|None|-|Comma-separated codes of the laws to check. Default: the laws that fit the contract.
---territory|opt|-|@t|-|-
+--territory|territory|-|All Malaysia|-|-
 --format|opt|output_format|json|json,text|-
 --output|path|-|None|-|-
 """
@@ -153,7 +152,7 @@ def run_deal_room_cli(argv: list[str] | None = None) -> int:
         prog="lexgraph-lah deal-room",
         description="Verify Deal-Room coherence & compile Omnibus Addendum / .lexpack.zip offline.",
     )
-    add_args_dsl(p, _DR_ARGS, {"t": _d.TerritorialScope.ALL_MALAYSIA.value})
+    add_args_dsl(p, _DR_ARGS)
     a = p.parse_args(argv)
     rov, p0 = _parse_roles_json_arg(a.roles_json), Path(a.paths[0])
     if len(a.paths) == 1 and p0.is_file() and p0.suffix.lower() == ".zip":
@@ -176,7 +175,7 @@ def run_deal_room_cli(argv: list[str] | None = None) -> int:
                 d.doc_role = ov
         bd = Path.cwd()
         uris = {fp.stem: _to_sarif_uri(fp, bd) for fp in tfiles}
-    eff_d, sc = date.fromisoformat(a.as_of), _d.TerritorialScope(a.territory)
+    eff_d, sc = a.as_of, a.territory
     req = DealRoomVerifyRequest(
         packet_id=a.packet_id,
         documents=docs,
@@ -301,11 +300,7 @@ def run_diff_statute_cli(argv: list[str] | None = None) -> int:
     )
     add_args_dsl(p, _DIFF_ARGS)
     a = p.parse_args(argv)
-    fd, td, st = (
-        date.fromisoformat(a.from_date),
-        date.fromisoformat(a.to_date),
-        get_default_temporal_store(),
-    )
+    fd, td, st = a.from_date, a.to_date, get_default_temporal_store()
     diffs = [
         diff_statute_lineage(pid, fd, td, store=st)
         for pid in _resolve_diff_targets(a.act)
@@ -351,17 +346,15 @@ def run_regulatory_pack_cli(argv: list[str] | None = None) -> int:
         prog="lexgraph-lah regulatory-pack",
         description="Draft the notices an incident calls for, and the checklists for a signed agreement.",
     )
-    add_args_dsl(p, _RP_ARGS, {"t": _d.TerritorialScope.ALL_MALAYSIA.value})
+    add_args_dsl(p, _RP_ARGS)
     a = p.parse_args(argv)
     req = _d.RegulatoryPackRequest(
         document_id=a.doc_id,
         discovery_timestamp=a.discovery,
-        execution_date=date.fromisoformat(a.execution_date)
-        if a.execution_date
-        else None,
+        execution_date=a.execution_date,
         party_role=a.role,
         triggered_regimes=parse_regimes(a.regimes) or [],
-        territorial_scope=_d.TerritorialScope(a.territory),
+        territorial_scope=a.territory,
         incident_summary=a.summary,
         organization_name=a.organization,
         dpo_contact=a.contact,
@@ -407,14 +400,7 @@ def run_horizon_cli(argv: list[str] | None = None) -> int:
     sg = p.add_mutually_exclusive_group(required=True)
     sg.add_argument("--file", type=Path, help="Contract file (.docx, .pdf, .txt)")
     sg.add_argument("--text", type=str, help="Inline contract clause text")
-    add_args_dsl(
-        p,
-        _HZ_ARGS,
-        {
-            "s": date.today().isoformat(),
-            "t": _d.TerritorialScope.ALL_MALAYSIA.value,
-        },
-    )
+    add_args_dsl(p, _HZ_ARGS)
     a = p.parse_args(argv)
     rb, rt, fn, did = None, a.text, None, "HORIZON-CLI-001"
     if a.file is not None:
@@ -426,10 +412,10 @@ def run_horizon_cli(argv: list[str] | None = None) -> int:
         raw_text=rt,
         file_bytes=rb,
         filename=fn,
-        start_date=date.fromisoformat(a.start_date),
-        end_date=date.fromisoformat(a.end_date),
+        start_date=a.start_date,
+        end_date=a.end_date,
         regimes=parse_regimes(a.regimes),
-        territorial_scope=_d.TerritorialScope(a.territory),
+        territorial_scope=a.territory,
     )
     out = (
         "\n".join(
@@ -492,6 +478,8 @@ def run_cli(argv: list[str]) -> int:
         return 2
     try:
         return dispatch_cli_subcommand(command, args)
-    except FileNotFoundError as exc:
-        print(f"lexgraph-lah {command}: error: {exc}", file=sys.stderr)
+    except (OSError, KeyError, ValueError) as exc:
+        # Exit code 1 is for findings; input that cannot be used is an error.
+        reason = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
+        print(f"lexgraph-lah {command}: error: {reason}", file=sys.stderr)
         return 2

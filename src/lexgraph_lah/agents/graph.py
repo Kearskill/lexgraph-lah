@@ -20,6 +20,7 @@ from lexgraph_lah.compliance.clause_checks import (
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.graph.deontic_solver import (
     DeonticEnvelopeResolver,
     normalize_regimes,
@@ -185,9 +186,7 @@ def _offline_deterministic_assess(state: AgentState, safe_text: str) -> dict[str
     )
     notice = notice_target(env, aids)
     ph, pd, dom = notice.hours, notice.report_days, notice.node_id
-    eff_d = (
-        date.fromisoformat(r) if (r := state.get("reference_date")) else date.today()
-    )
+    eff_d = date.fromisoformat(r) if (r := state.get("reference_date")) else today()
     clauses, cov = list[_d.ClauseAudit](), set[str]()
     # The problems behind each finding (clause and category), with what settles them.
     parts: dict[tuple[str, str], list[tuple[str, str]]] = {}
@@ -578,7 +577,7 @@ def _compute_text_relevance(
 
         hr = default_hybrid_retriever.explain(
             query=safe_text,
-            as_of_date=as_of_date or date.today(),
+            as_of_date=as_of_date or today(),
             territorial_scope=territorial_scope,
             top_k=5,
             abstention_threshold=threshold,
@@ -590,9 +589,7 @@ def _compute_text_relevance(
 
 
 async def deontic_temporal_retriever_node(state: AgentState) -> dict[str, Any]:
-    as_of = (
-        date.fromisoformat(r) if (r := state.get("reference_date")) else date.today()
-    )
+    as_of = date.fromisoformat(r) if (r := state.get("reference_date")) else today()
     af, regs, ts = (
         state.get("act_filter"),
         state.get("regimes"),
@@ -900,9 +897,7 @@ async def citation_auditor_node(state: AgentState) -> dict[str, Any]:
 async def redline_manifest_node(state: AgentState) -> dict[str, Any]:
     isha = _rl.sha256_hex(state["raw_text"])
     ret, ed = state.get("retrieved_statutes") or [], state.get("deontic_envelope") or {}
-    as_of = (
-        date.fromisoformat(rr) if (rr := state.get("reference_date")) else date.today()
-    )
+    as_of = date.fromisoformat(rr) if (rr := state.get("reference_date")) else today()
     regs = (
         normalize_regimes(state.get("regimes")) if state.get("regimes") else ["ACT_709"]
     )

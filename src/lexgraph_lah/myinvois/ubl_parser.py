@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +12,7 @@ from lexgraph_lah.myinvois.models import MyInvoisLineItem, MyInvoisUBLDocument
 from lexgraph_lah.myinvois.ubl_helpers import (
     SELF_BILLED_CODES,
     dec,
+    issue_date,
     mask_tin,
     parse_dt,
     unwrap_ubl,
@@ -63,8 +63,8 @@ def _parse_json_ubl(
     tcode = str(
         unwrap_ubl(root.get("InvoiceTypeCode") or root.get("invoice_type_code")) or "01"
     )
-    d_raw = str(
-        unwrap_ubl(root.get("IssueDate") or root.get("issue_date")) or "2026-09-15"
+    issued = issue_date(
+        str(unwrap_ubl(root.get("IssueDate") or root.get("issue_date")) or ""), inv_id
     )
     cur = str(
         unwrap_ubl(root.get("DocumentCurrencyCode") or root.get("currency_code"))
@@ -108,7 +108,7 @@ def _parse_json_ubl(
     return MyInvoisUBLDocument(
         invoice_id=inv_id,
         invoice_type_code=tcode,
-        issue_date=date.fromisoformat(d_raw[:10]),
+        issue_date=issued,
         issue_time_myt=parse_dt(root.get("issue_time_myt") or root.get("IssueTime")),
         validation_timestamp_myt=parse_dt(root.get("validation_timestamp_myt")),
         cancellation_timestamp_myt=parse_dt(root.get("cancellation_timestamp_myt")),

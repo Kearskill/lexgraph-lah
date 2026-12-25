@@ -15,13 +15,13 @@ import binascii
 import io
 import re
 import zipfile
-from datetime import date
 from pathlib import Path
 from typing import Literal
 
 from lexgraph_lah.compliance.sla_cascade import vendor_windows
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.deal_room.models import AnalyzedDealDoc
 from lexgraph_lah.deal_room.precedence_dag import is_statutory_remediation_addendum
 from lexgraph_lah.ingestion.clause_facts import read_incident_notice
@@ -400,7 +400,7 @@ def ingest_deal_room_packet(
             xlsx_rep = scan_xlsx_schedule(
                 file_bytes,
                 document_id=raw_doc.doc_id,
-                as_of_date=req.as_of_date or date(2026, 9, 15),
+                as_of_date=req.as_of_date or today(),
                 regimes=req.regimes,
                 tenant_id=tenant_id,
                 audit_session_id=session_id,

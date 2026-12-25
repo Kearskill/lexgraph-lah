@@ -13,6 +13,23 @@ function detVisualVal(actualVal, lockedFallback) {
   return window.__LEXGRAPH_VISUAL_TEST__ ? lockedFallback : actualVal;
 }
 
+/** Today in Malaysia (YYYY-MM-DD). Screenshots keep one date, so that they can be compared. */
+function todayInMalaysia() {
+  const now = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return detVisualVal(now, '2026-03-15');
+}
+
+const TODAY_INPUT_IDS = ['refDateInput', 'asOfDate', 'pitAsOfDateInput', 'diffToDate', 'portfolioToDate'];
+
+function fillTodaysDate() {
+  TODAY_INPUT_IDS.forEach(id => {
+    const input = document.getElementById(id);
+    if (input) input.value = todayInMalaysia();
+  });
+  const discovery = document.getElementById('pbDiscoveryInput');
+  if (discovery) discovery.value = `${todayInMalaysia()}T09:00:00+08:00`;
+}
+
 let CURRENT_SCOPE = 'All Malaysia';
 let CURRENT_PERSONA = 'PRACTITIONER';
 let CURRENT_LANG_MODE = 'bilingual';
@@ -621,6 +638,8 @@ function onFixtureSelect() {
   const sel = document.getElementById('fixtureSelect').value;
   if (sel === 'custom') {
     document.getElementById('fixtureDesc').textContent = 'Custom input mode: edit Document ID, Reference Date, or Contract Clauses below.';
+    fillTodaysDate();
+    updateEnvelopePreview();
     return;
   }
   const f = FIXTURES_MAP[sel];
@@ -694,7 +713,7 @@ async function uploadContractFile(file) {
   formData.append('file', file);
   formData.append('document_id', file.name.replace(/\.[^.]+$/, ''));
   formData.append('regimes', CURRENT_REGIMES.join(','));
-  formData.append('as_of_date', document.getElementById('refDateInput').value || '2026-03-15');
+  formData.append('as_of_date', document.getElementById('refDateInput').value || todayInMalaysia());
   formData.append('territorial_scope', CURRENT_SCOPE);
   formData.append('persona', CURRENT_PERSONA);
   formData.append('language', CURRENT_LANG_MODE);
@@ -722,7 +741,7 @@ async function downloadRemediatedXlsx() {
   const formData = new FormData();
   formData.append('file', LAST_UPLOADED_XLSX_FILE);
   formData.append('document_id', LAST_UPLOADED_XLSX_FILE.name.replace(/\.[^.]+$/, ''));
-  formData.append('as_of_date', document.getElementById('refDateInput').value || '2026-09-15');
+  formData.append('as_of_date', document.getElementById('refDateInput').value || todayInMalaysia());
   formData.append('regimes', (CURRENT_REGIMES.length ? CURRENT_REGIMES : ['ACT_709', 'ACT_53']).join(','));
   formData.append('total_contract_value_myr', (document.getElementById('expTcvInput') || {}).value || '500000.00');
   try {
@@ -896,7 +915,7 @@ async function runDemoPortfolioBlast() {
 
   const activeText = document.getElementById('rawTextInput').value.trim() || 'Section 9: Vendor bears zero statutory liability and notifies within 30 days.';
   const activeId = document.getElementById('docIdInput').value.trim() || 'ACTIVE-CONTRACT';
-  const toDate = document.getElementById('refDateInput').value || '2026-03-15';
+  const toDate = document.getElementById('refDateInput').value || todayInMalaysia();
   const fromDate = toDate > '2024-06-15' ? '2024-06-15' : '2020-01-01';
 
   try {
@@ -1440,7 +1459,7 @@ async function uploadCounterpartyDocx(evt) {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('document_id', file.name.replace(/\.[^.]+$/, ''));
-  formData.append('as_of_date', document.getElementById('refDateInput').value || '2026-03-15');
+  formData.append('as_of_date', document.getElementById('refDateInput').value || todayInMalaysia());
   formData.append('regimes', CURRENT_REGIMES.join(','));
   formData.append('territorial_scope', CURRENT_SCOPE);
   try {
@@ -1467,7 +1486,7 @@ async function runCounterpartyDiff() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         document_id: 'NEG-COUNTERPARTY-01',
-        as_of_date: document.getElementById('refDateInput').value || '2026-03-15',
+        as_of_date: document.getElementById('refDateInput').value || todayInMalaysia(),
         regimes: CURRENT_REGIMES,
         territorial_scope: CURRENT_SCOPE,
         baseline_text: document.getElementById('negBaselineInput').value.trim(),
@@ -1562,7 +1581,7 @@ async function compileCounterRedlineDocx() {
       dispositions: NEG_DISPOSITIONS,
       counsel_author: (authorEl && authorEl.value.trim()) ? authorEl.value.trim() : 'LexGraph Counsel',
       counsel_initials: 'LGC',
-      as_of_date: document.getElementById('refDateInput').value || '2026-03-15',
+      as_of_date: document.getElementById('refDateInput').value || todayInMalaysia(),
       regimes: CURRENT_REGIMES,
       territorial_scope: CURRENT_SCOPE,
       rehydrate_pii: rehydEl ? rehydEl.checked : true,
@@ -1875,7 +1894,7 @@ async function uploadDealRoomZip(file) {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('packet_id', pktId);
-  formData.append('as_of_date', (refEl && refEl.value) ? refEl.value : '2026-09-15');
+  formData.append('as_of_date', (refEl && refEl.value) || todayInMalaysia());
   formData.append('territorial_scope', CURRENT_SCOPE || 'All Malaysia');
   if (Array.isArray(CURRENT_REGIMES) && CURRENT_REGIMES.length) {
     formData.append('regimes', CURRENT_REGIMES.join(','));
@@ -1904,7 +1923,7 @@ async function uploadDealRoomZip(file) {
       const lpForm = new FormData();
       lpForm.append('file', file);
       lpForm.append('packet_id', rep.packet_id);
-      lpForm.append('as_of_date', rep.as_of_date || '2026-09-15');
+      lpForm.append('as_of_date', rep.as_of_date || todayInMalaysia());
       lpForm.append('territorial_scope', CURRENT_SCOPE || 'All Malaysia');
       if (Array.isArray(CURRENT_REGIMES) && CURRENT_REGIMES.length) {
         lpForm.append('regimes', CURRENT_REGIMES.join(','));
@@ -2184,7 +2203,7 @@ async function exportRegulatoryPack() {
   const fmtEl = document.getElementById('regPackFormatSelect');
   const receiptBox = document.getElementById('regPackReceiptBox');
   const fmt = fmtEl ? fmtEl.value : 'json';
-  const discovery = document.getElementById('pbDiscoveryInput').value.trim() || '2026-03-15T09:00:00+08:00';
+  const discovery = document.getElementById('pbDiscoveryInput').value.trim() || `${todayInMalaysia()}T09:00:00+08:00`;
   const role = document.getElementById('pbRoleSelect').value;
   const docId = document.getElementById('pbDocIdInput').value.trim() || 'INCIDENT-MY-2026-01';
   const contractText = document.getElementById('pbContractTextInput').value.trim();
@@ -2196,7 +2215,7 @@ async function exportRegulatoryPack() {
       discovery_timestamp: discovery,
       party_role: role,
       territorial_scope: CURRENT_SCOPE,
-      as_of_date: document.getElementById('refDateInput').value || '2026-03-15',
+      as_of_date: document.getElementById('refDateInput').value || todayInMalaysia(),
       contract_text: contractText,
       format: fmt
     };
@@ -2297,7 +2316,7 @@ async function openBilingualDrawer(nodeId) {
   if (!content) return;
   renderSkeleton(content, 2);
 
-  const asOf = document.getElementById('refDateInput').value || '2026-03-15';
+  const asOf = document.getElementById('refDateInput').value || todayInMalaysia();
   let pairs = [];
   if (nodeId) {
     try {
@@ -2448,7 +2467,7 @@ async function loadRetrievalExplainability() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query,
-        as_of_date: (refBox && refBox.value) ? refBox.value : '2026-03-15',
+        as_of_date: (refBox && refBox.value) || todayInMalaysia(),
         territorial_scope: CURRENT_SCOPE,
         top_k: 5
       })
@@ -2550,7 +2569,7 @@ async function refreshAll(useDateFilter) {
   LAST_USE_DATE = useDateFilter;
   const dateEl = document.getElementById('asOfDate');
   const focusEl = document.getElementById('graphActFocusSelect');
-  const dateVal = dateEl ? dateEl.value : '2026-03-15';
+  const dateVal = (dateEl && dateEl.value) || todayInMalaysia();
   const focusVal = focusEl ? focusEl.value : 'Personal Data Protection Act 2010';
 
   const params = new URLSearchParams();
@@ -2914,7 +2933,7 @@ async function runContractDeltaAudit() {
   const btn = document.getElementById('runDeltaAuditBtn');
   const box = document.getElementById('contractDeltaAuditBox');
   const fromD = document.getElementById('diffFromDate').value || '2024-06-15';
-  const toD = document.getElementById('diffToDate').value || '2026-03-15';
+  const toD = document.getElementById('diffToDate').value || todayInMalaysia();
   const rawText = (document.getElementById('rawTextInput') && document.getElementById('rawTextInput').value.trim()) ||
     'SEC-8.1 Processor bears zero statutory liability. SEC-8.2 Breach notice within 14 days.';
 
@@ -3211,7 +3230,7 @@ async function runBilingualSearch() {
    ========================================================================== */
 
 async function updateEnvelopePreview() {
-  const asOf = document.getElementById('refDateInput').value || '2026-03-15';
+  const asOf = document.getElementById('refDateInput').value || todayInMalaysia();
   const params = new URLSearchParams({
     regimes: CURRENT_REGIMES.join(','),
     as_of_date: asOf,
@@ -3305,7 +3324,7 @@ async function runIncidentPlaybook() {
   const btn = document.getElementById('runIncidentPlaybookBtn');
   setButtonLoading(btn, true, 'Compiling Playbook...');
 
-  const discovery = document.getElementById('pbDiscoveryInput').value.trim() || '2026-03-15T09:00:00+08:00';
+  const discovery = document.getElementById('pbDiscoveryInput').value.trim() || `${todayInMalaysia()}T09:00:00+08:00`;
   const role = document.getElementById('pbRoleSelect').value;
   const docId = document.getElementById('pbDocIdInput').value.trim() || 'INCIDENT-MY-2026-01';
   const contractText = document.getElementById('pbContractTextInput').value.trim();
@@ -3319,7 +3338,7 @@ async function runIncidentPlaybook() {
         discovery_timestamp: discovery,
         party_role: role,
         territorial_scope: CURRENT_SCOPE,
-        as_of_date: document.getElementById('refDateInput').value || '2026-03-15',
+        as_of_date: document.getElementById('refDateInput').value || todayInMalaysia(),
         contract_text: contractText
       })
     });
@@ -3607,7 +3626,7 @@ async function submitAsyncPortfolioJob() {
   const btn = document.getElementById('submitAsyncPortfolioJobBtn');
   const box = document.getElementById('asyncJobStatusBox');
   const fromD = document.getElementById('portfolioFromDate').value || '2024-06-15';
-  const toD = document.getElementById('portfolioToDate').value || '2026-03-15';
+  const toD = document.getElementById('portfolioToDate').value || todayInMalaysia();
   const regimesRaw = document.getElementById('portfolioRegimesSelect').value;
   const regimes = regimesRaw.split(',').map(s => s.trim()).filter(Boolean);
 
@@ -3774,6 +3793,7 @@ async function runSecurityFirewallScan() {
 
 async function initWorkbench() {
   FIXTURES_MAP = { ...FALLBACK_FIXTURES };
+  fillTodaysDate();
   try {
     const res = await apiFetch('/fixtures');
     if (res.ok) {
@@ -3826,7 +3846,7 @@ async function calculateQuantitativeExposure() {
   const payload = {
     document_id: (document.getElementById('docIdInput') || {}).value || 'EXP-WORKBENCH-01',
     raw_text: (document.getElementById('rawTextInput') || {}).value || '',
-    as_of_date: (document.getElementById('refDateInput') || {}).value || '2026-03-15',
+    as_of_date: (document.getElementById('refDateInput') || {}).value || todayInMalaysia(),
     regimes,
     total_contract_value_myr: (document.getElementById('expTcvInput') || {}).value || '500000.00',
     instrument_type: (document.getElementById('expInstrumentSelect') || {}).value || 'service_agreement',
@@ -3915,7 +3935,7 @@ async function compileObligationLedger() {
     regimes: [...new Set([...CURRENT_REGIMES, 'ACT_378', 'ACT_53'])],
     territory,
     weekend_override: wk,
-    as_of_date: (document.getElementById('refDateInput') || {}).value || '2026-09-15',
+    as_of_date: (document.getElementById('refDateInput') || {}).value || todayInMalaysia(),
     ledger_id: window.__LEXGRAPH_VISUAL_TEST__ ? 'DEMO-OBL-VISUAL' : null
   };
   try {
@@ -3985,7 +4005,7 @@ async function runParetoPreset() {
       body: JSON.stringify({
         document_id: 'UI-PARETO-BNM-CLOUD',
         raw_text: 'Aggregate liability capped at RM 100,000. Vendor notifies incidents within 24 hours.',
-        as_of_date: (document.getElementById('refDateInput') && document.getElementById('refDateInput').value) || '2026-09-15',
+        as_of_date: (document.getElementById('refDateInput') && document.getElementById('refDateInput').value) || todayInMalaysia(),
         regimes: ['ACT_709', 'ACT_854', 'BNM_RMIT'],
         total_contract_value_myr: '1000000.00'
       })
@@ -4034,7 +4054,7 @@ async function runMyInvoisPreset() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         document_id: 'UI-MYINVOIS-15K',
-        as_of_date: (document.getElementById('refDateInput') && document.getElementById('refDateInput').value) || '2026-09-15',
+        as_of_date: (document.getElementById('refDateInput') && document.getElementById('refDateInput').value) || todayInMalaysia(),
         contract_raw_text: 'Total Contract Value: RM 18,000.00 payable in MYR.',
         invoices_raw: [inv],
         sow_prohibits_consolidated: true

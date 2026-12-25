@@ -45,6 +45,8 @@ All notable changes to `lexgraph-lah` are documented in this file using [Keep a 
 - **Regime labels:** The Penal Code, the Federal Constitution and *Cubic Electronics* are no longer labelled as PDPA provisions.
 
 ### Changed
+- **Default date:** Without a date, everything is checked against the law of today in Malaysia. Commands, endpoints, the editor, the GitHub Action and both interfaces used fixed dates in March, June or September 2026.
+- **Usage errors:** A mistyped date, amount or territory, and input that cannot be read, end with a one-line message and exit code `2`. They ended with a traceback and `1`, which means "findings". An e-invoice without an issue date is refused.
 - **Laws checked by default:** Commands and endpoints that are given no laws check every supported law that fits the contract, or the laws of the party's role. `regulatory-pack` needs `--discovery`.
 - **Renamed identifiers:** Provisions, duties and pack items for BNM, the FSA and the PDPA have new ids, for example `BNM-BCM-10-5-V1`, `INCIDENT_BNM_2H` and `PDPD-72H-COMMISSIONER-NOTICE`. Stored ledgers that use the old duty names still load.
 - **Finding names:** The `audit` command reports "Data Breach Notification" and "Statutory Liability Exclusion", as the contract check does. The editor has new codes such as `LEX-PDPA-CONSENT` and `LEX-PDPA-RETENTION`, and the PDPA scanner reports transfers abroad as `ACT709-SEC129-TRANSFER`.

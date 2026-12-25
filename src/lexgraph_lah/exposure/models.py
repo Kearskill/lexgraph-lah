@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.schemas.domain import TelemetrySummary, TerritorialScope
 
 CurrencyCode = Literal["MYR", "USD", "SGD", "EUR", "GBP"]
@@ -127,7 +128,7 @@ class ExposureCalculationRequest(BaseModel):
 
     document_id: str = "EXPOSURE-DOC-001"
     raw_text: str = ""
-    as_of_date: date = Field(default_factory=lambda: date(2026, 9, 15))
+    as_of_date: date = Field(default_factory=today)
     territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA
     scrub_pii: bool = True
     regimes: list[str] = Field(

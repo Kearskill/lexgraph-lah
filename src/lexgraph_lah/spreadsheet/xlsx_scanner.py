@@ -10,6 +10,7 @@ from typing import Any
 
 from lexgraph_lah.compliance.sectors import laws_to_check
 from lexgraph_lah.compliance.sla_cascade import incident_deadlines
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.exposure.models import ExposureCalculationRequest
 from lexgraph_lah.exposure.solver import solve_quantitative_exposure
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
@@ -48,7 +49,7 @@ def audit_workbook(
     total_contract_value_myr: Decimal | None = None,
 ) -> tuple[XlsxAuditReport, EvaluatedWorkbook]:
     """Audits a schedule; also returns the calculated workbook the audit is based on."""
-    eff_date = as_of_date or date(2026, 9, 15)
+    eff_date = as_of_date or today()
     sid = audit_session_id or f"xlsx-{uuid.uuid4().hex[:8]}"
     vault_store = pii_store or default_pii_session_store
 

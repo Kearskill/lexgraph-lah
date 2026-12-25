@@ -12,6 +12,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from pydantic import BaseModel, Field
 
 from lexgraph_lah.config import settings
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.graph.bilingual_critic import (
     audit_bilingual_divergence,
     audit_bilingual_pair,
@@ -1171,7 +1172,7 @@ class TemporalGraphStore:
         act_name: str | None = None,
     ) -> RetrievalSearchResponse:
         """Hybrid bi-temporal + bilingual + 5-tier authority reranked retrieval with Abstention Gate."""
-        eff_d = as_of_date or date.today()
+        eff_d = as_of_date or today()
         active = self.query_point_in_time(
             as_of_date=eff_d,
             act_name=act_name,
@@ -1406,7 +1407,7 @@ class TemporalGraphStore:
         """Returns chronological amendment history, linked BM/EN counterpart, judicial treatments, and edges."""
         if not (seed := self._nodes.get(provision_id)):
             raise KeyError(f"Provision '{provision_id}' not found.")
-        eff_d = as_of_date or date.today()
+        eff_d = as_of_date or today()
         l_ids = self._collect_lineage_node_ids(provision_id)
         timeline: list[AmendmentTimelineEntry] = []
         active_id: str | None = None
@@ -1444,7 +1445,7 @@ class TemporalGraphStore:
         self, req: PointInTimeResearchRequest
     ) -> PointInTimeResearchResponse:
         """Executes 4-stage Point-in-Time Graph-First Retrieval & Zero-Hallucination Guardrail."""
-        eff_d = req.as_of_date or date.today()
+        eff_d = req.as_of_date or today()
         rm = req.language_mode.lower()
         lang_mode: Literal["ms", "en", "bilingual"] = (
             "ms" if rm in {"ms", "bm"} else ("en" if rm == "en" else "bilingual")

@@ -6,7 +6,6 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
-from datetime import date
 from pathlib import Path
 from typing import cast
 
@@ -17,7 +16,6 @@ from lexgraph_lah.deal_room.round_diff import DealRoomRoundDiffSolver
 from lexgraph_lah.deal_room.round_diff_models import DealRoomRoundDiffReport
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.middleware.pii_scrubber import default_pii_session_store
-from lexgraph_lah.schemas.domain import TerritorialScope
 from lexgraph_lah.security.attestation_ledger import default_attestation_ledger
 from lexgraph_lah.security.doc_firewall import ZipBombError
 
@@ -29,8 +27,8 @@ _BREACH_EQUIV = {
 _DIFF_ARGS = """
 --baseline|req_path|-|-|-|Round t-1 dir, .zip, or .docx
 --incoming|req_path|-|-|-|Round t dir, .zip, or .docx
---as-of|opt|as_of|None|-|Point-in-time ISO date (YYYY-MM-DD)
---territory|opt|-|@t|-|-
+--as-of|date|as_of|today|-|Check against the law of this day (YYYY-MM-DD). Default: today.
+--territory|territory|-|All Malaysia|-|-
 --regimes|opt|-|-|-|Comma-separated regime IDs
 --roles-json|opt|roles_json|None|-|Inline JSON or path mapping filenames to roles
 --format|opt|output_format|table|table,json,sarif,junit,lexpack|-
@@ -55,7 +53,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="lexgraph-lah diff-rounds",
         description="Zero-token multi-round deal-room convergence & evasion diff gate.",
     )
-    add_args_dsl(ap, _DIFF_ARGS, {"t": TerritorialScope.ALL_MALAYSIA.value})
+    add_args_dsl(ap, _DIFF_ARGS)
     return ap
 
 
@@ -87,7 +85,6 @@ def run_diff_rounds_cli(argv: Sequence[str] | None = None) -> int:
             print(f"Error: {lbl} path not found: {p}", file=sys.stderr)
             return 2
     try:
-        eff_d = date.fromisoformat(args.as_of) if args.as_of else date.today()
         regs = (
             [r.strip() for r in (args.regimes or "").split(",") if r.strip()]
             if (args.regimes or "").strip()
@@ -101,8 +98,8 @@ def run_diff_rounds_cli(argv: Sequence[str] | None = None) -> int:
         ).diff(
             args.baseline,
             args.incoming,
-            as_of_date=eff_d,
-            territory=TerritorialScope(args.territory),
+            as_of_date=args.as_of,
+            territory=args.territory,
             regimes=regs,
             tenant_id="cli-offline",
             baseline_label=args.baseline.name,

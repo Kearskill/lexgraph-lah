@@ -13,6 +13,7 @@ from typing import Any, NamedTuple, Protocol, TypeGuard
 
 from lexgraph_lah.compliance.clause_checks import clause_issues
 from lexgraph_lah.config import settings
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.core.rules import has_any, parse_dsl_rows
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.temporal_store import (
@@ -643,9 +644,7 @@ class PrecedentPlaybookStore:
             or (review.territorial_scope if review else None)
             or _d.TerritorialScope.ALL_MALAYSIA.value
         )
-        as_of = request.as_of_date or (
-            review.as_of_date if review else date(2026, 6, 15)
-        )
+        as_of = request.as_of_date or (review.as_of_date if review else today())
         src = (
             request.original_clause_text
             or (review.scrubbed_clause_text if review else None)

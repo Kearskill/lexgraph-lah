@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-from datetime import date
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -17,14 +15,14 @@ from lexgraph_lah.myinvois import (
     reconcile_myinvois_artifacts,
 )
 from lexgraph_lah.pareto import ParetoSynthesisRequest, synthesize_pareto_frontier
-from lexgraph_lah.schemas.domain import RiskSeverity, TerritorialScope
+from lexgraph_lah.schemas.domain import RiskSeverity
 
 _PARETO_ARGS = """
 --file|path|-|None|-|-
---as-of|opt|as_of|2026-09-15|-|-
---tcv-myr|opt|tcv_myr|1000000.00|-|-
+--as-of|date|as_of|today|-|check against the law of this day (default: today)
+--tcv-myr|amount|tcv_myr|1000000.00|-|-
 --regimes|opt|-|None|-|laws to respect, separated by commas (default: those that fit the contract)
---territory|opt|-|All Malaysia|-|-
+--territory|territory|-|All Malaysia|-|-
 --format|opt|fmt|json|table,json,markdown,docx|-
 --output|path|-|None|-|-
 """
@@ -32,8 +30,8 @@ _MYINVOIS_ARGS = """
 --invoice|path|-|None|-|-
 --contract|path|-|None|-|-
 --schedule|path|-|None|-|-
---as-of|opt|as_of|2026-09-15|-|-
---turnover-myr|opt|turnover_myr|None|-|-
+--as-of|date|as_of|today|-|check against the law of this day (default: today)
+--turnover-myr|amount|turnover_myr|None|-|-
 --related-company|flag|related_company|-|-|-
 --format|opt|fmt|json|table,json,sarif,junit|-
 --fail-on|opt|fail_on|BREACH|BREACH,WARNING,NONE|-
@@ -52,10 +50,10 @@ def run_pareto_cli(argv: list[str] | None = None) -> int:
         ParetoSynthesisRequest(
             document_id=doc_id,
             raw_text=text,
-            as_of_date=date.fromisoformat(args.as_of),
+            as_of_date=args.as_of,
             regimes=parse_regimes(args.regimes) or [],
-            territorial_scope=TerritorialScope(args.territory),
-            total_contract_value_myr=Decimal(args.tcv_myr),
+            territorial_scope=args.territory,
+            total_contract_value_myr=args.tcv_myr,
             compile_docx=args.fmt == "docx",
         )
     )
@@ -105,7 +103,7 @@ def run_myinvois_audit_cli(argv: list[str] | None = None) -> int:
             c_txt = cp.read_text(encoding="utf-8")
     if args.schedule is not None:
         s_b64 = base64.b64encode(Path(args.schedule).read_bytes()).decode("ascii")
-    eff_d = date.fromisoformat(args.as_of)
+    eff_d = args.as_of
     rep = reconcile_myinvois_artifacts(
         MyInvoisReconciliationRequest(
             document_id=Path(args.invoice).stem,
@@ -114,9 +112,7 @@ def run_myinvois_audit_cli(argv: list[str] | None = None) -> int:
             contract_docx_base64=c_b64,
             schedule_xlsx_base64=s_b64,
             invoices_raw=[inv_raw],
-            annual_turnover_myr=Decimal(args.turnover_myr)
-            if args.turnover_myr
-            else None,
+            annual_turnover_myr=args.turnover_myr,
             is_related_company=bool(args.related_company),
         )
     )

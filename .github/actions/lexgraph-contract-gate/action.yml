@@ -19,9 +19,9 @@ inputs:
     required: false
     default: ""
   as-of:
-    description: "Point-in-time statutory evaluation date (YYYY-MM-DD)"
+    description: "Check against the law of this day (YYYY-MM-DD; empty means today)"
     required: false
-    default: "2026-09-15"
+    default: ""
   territory:
     description: "Malaysian territorial scope"
     required: false
@@ -116,7 +116,10 @@ runs:
             ARGS+=(--baseline-sarif "$INPUT_BASELINE_SARIF")
           fi
         fi
-        ARGS+=(--as-of "$INPUT_AS_OF" --territory "$INPUT_TERRITORY")
+        ARGS+=(--territory "$INPUT_TERRITORY")
+        if [ -n "$INPUT_AS_OF" ]; then
+          ARGS+=(--as-of "$INPUT_AS_OF")
+        fi
         if [ -n "$INPUT_REGIMES" ]; then
           ARGS+=(--regimes "$INPUT_REGIMES")
         fi

@@ -20,6 +20,7 @@ import httpx
 
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.graph.bilingual_router import (
     normalize_and_expand_query,
     phrase_re,
@@ -941,7 +942,7 @@ class HybridStatutoryRetriever:
         Pass is_question=False for contract text, which may cite one law and concern another.
         With enable_rrf_dense=False it is a plain BM25 baseline, used to measure the rest.
         """
-        st, ed = store or self._get_store(), as_of_date or date.today()
+        st, ed = store or self._get_store(), as_of_date or today()
         clean_query = normalize_ocr_text(query) if enable_rrf_dense else query
         # "The Singapore Employment Act" is not Act 265, although the title matches.
         is_for = _has_exclusive_foreign_law_signal(query)

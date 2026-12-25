@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
+from lexgraph_lah.cli.audit_cli import _amount, _day
 from lexgraph_lah.cli.junit import build_junit_xml
 from lexgraph_lah.cli.sarif import CLIAuditFinding, build_sarif_210_log
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.exposure import (
     ExposureCalculationRequest,
     InstrumentType,
@@ -67,9 +68,9 @@ def run_exposure_cli(argv: list[str] | None = None) -> int:
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--file", type=Path)
     src.add_argument("--text", type=str)
-    p.add_argument("--as-of", dest="as_of", default="2026-09-15")
+    p.add_argument("--as-of", dest="as_of", type=_day, default=today())
     p.add_argument("--regimes", default="ACT_709,ACT_854,ACT_378,ACT_53")
-    p.add_argument("--tcv-myr", dest="tcv_myr", default="500000.00")
+    p.add_argument("--tcv-myr", dest="tcv_myr", type=_amount, default="500000.00")
     p.add_argument("--instrument", default="service_agreement")
     p.add_argument("--days-late", dest="days_late", type=int, default=0)
     p.add_argument(
@@ -86,7 +87,7 @@ def run_exposure_cli(argv: list[str] | None = None) -> int:
         if args.file
         else args.text
     )
-    eff_d = date.fromisoformat(args.as_of)
+    eff_d = args.as_of
     regs = normalize_regimes([r.strip() for r in args.regimes.split(",") if r.strip()])
     inst: InstrumentType = args.instrument
     rep = solve_quantitative_exposure(
@@ -95,7 +96,7 @@ def run_exposure_cli(argv: list[str] | None = None) -> int:
             raw_text=raw,
             as_of_date=eff_d,
             regimes=regs,
-            total_contract_value_myr=Decimal(args.tcv_myr),
+            total_contract_value_myr=args.tcv_myr,
             instrument_type=inst,
             days_late=args.days_late,
         )

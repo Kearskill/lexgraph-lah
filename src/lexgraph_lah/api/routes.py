@@ -48,6 +48,7 @@ from lexgraph_lah.compliance.regulatory_pack import compile_regulatory_pack
 from lexgraph_lah.compliance.sectors import laws_to_check
 from lexgraph_lah.compliance.sla_cascade import compile_incident_playbook
 from lexgraph_lah.config import settings
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.deal_room.concession_margins import compute_clause_concession_headroom
 from lexgraph_lah.deal_room.ingestor import extract_deal_room_docs_from_zip
 from lexgraph_lah.deal_room.round_diff_models import (
@@ -567,7 +568,7 @@ async def _execute_compliance_check(
 ) -> _d.ContractAuditResponse:
     sid, eff_d = (
         pl.audit_session_id or f"sess-{uuid.uuid4().hex[:12]}",
-        pl.as_of_date or pl.reference_date or date.today(),
+        pl.as_of_date or pl.reference_date or today(),
     )
     sc, use_c = (
         pl.territorial_scope or _d.TerritorialScope.ALL_MALAYSIA,
@@ -694,7 +695,7 @@ async def stream_compliance(
     payload: _d.ComplianceCheckRequest, request: Request
 ) -> StreamingResponse:
     eff_d, sc = (
-        payload.as_of_date or payload.reference_date or date.today(),
+        payload.as_of_date or payload.reference_date or today(),
         payload.territorial_scope or _d.TerritorialScope.ALL_MALAYSIA,
     )
     init = _build_initial_agent_state(
@@ -805,7 +806,7 @@ async def upload_compliance_contract(request: Request) -> _d.ContractAuditRespon
     did, eff_d = (
         fields.get("document_id") or fn or f"UPLOAD-{uuid.uuid4().hex[:6]}",
         _tr.parse_date_opt(fields.get("as_of_date") or fields.get("reference_date"))
-        or date.today(),
+        or today(),
     )
     regs, sc, pers, lang = (
         _tr.parse_regimes_field(fields.get("regimes")),
@@ -891,7 +892,7 @@ async def upload_compliance_contract(request: Request) -> _d.ContractAuditRespon
 async def export_redline_docx(payload: ExportDocxRequest) -> Response:
     tid, eff_d = (
         get_request_tenant_id(),
-        payload.as_of_date or payload.reference_date or date.today(),
+        payload.as_of_date or payload.reference_date or today(),
     )
     sc, regs = (
         payload.territorial_scope or _d.TerritorialScope.ALL_MALAYSIA,
@@ -960,7 +961,7 @@ async def api_v1_deontic_envelope(
 ) -> _d.CompositeDeonticEnvelope:
     return DeonticEnvelopeResolver(_DEFAULT_TEMPORAL_STORE).resolve(
         regimes=_tr.parse_regimes_field(regimes),
-        as_of_date=as_of_date or date.today(),
+        as_of_date=as_of_date or today(),
         territorial_scope=territorial_scope,
     )
 
@@ -986,7 +987,7 @@ async def api_v1_retrieval_search(
 ) -> _d.RetrievalSearchResponse:
     return _DEFAULT_TEMPORAL_STORE.search_with_abstention(
         query=q,
-        as_of_date=as_of_date or date.today(),
+        as_of_date=as_of_date or today(),
         territorial_scope=territorial_scope,
         abstention_threshold=threshold
         if threshold is not None
@@ -1000,7 +1001,7 @@ async def api_v1_retrieval_explain(
 ) -> _d.RetrievalExplainResponse:
     return default_hybrid_retriever.explain(
         query=payload.query,
-        as_of_date=payload.as_of_date or date.today(),
+        as_of_date=payload.as_of_date or today(),
         territorial_scope=payload.territorial_scope,
         top_k=payload.top_k,
         abstention_threshold=payload.abstention_threshold,
@@ -1103,7 +1104,7 @@ async def api_v1_crosswalk_divergence_post(
             en_node=None,
             bm_node=None,
             authoritative_language=payload.authoritative_language,
-            as_of_date=payload.as_of_date or date.today(),
+            as_of_date=payload.as_of_date or today(),
             provision_id=payload.node_id,
             act_name=payload.act_name,
             act_number=payload.act_number,
@@ -1971,7 +1972,7 @@ async def get_graph_nodes(
         )
     )
     cb = build_point_in_time_cypher(
-        as_of_date=as_of_date or date.today(),
+        as_of_date=as_of_date or today(),
         act_name=act_name,
         territorial_scope=territorial_scope,
     )
@@ -1988,7 +1989,7 @@ async def get_graph_nodes(
             regimes=laws_to_check(
                 contract, _tr.parse_regimes_field(regimes, default=())
             ),
-            as_of_date=as_of_date or date.today(),
+            as_of_date=as_of_date or today(),
             territorial_scope=territorial_scope,
         )
         ag, _ = build_contract_ast(

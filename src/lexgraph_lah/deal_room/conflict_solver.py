@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.deal_room.ingestor import ingest_deal_room_packet
 from lexgraph_lah.deal_room.models import AnalyzedDealDoc
 from lexgraph_lah.deal_room.precedence_dag import (
@@ -232,7 +233,7 @@ def verify_deal_room_coherence(
 ) -> _d.DealRoomCoherenceReport:
     """Zero-token cross-document Deal-Room coherence verification across 2..15 instruments."""
     graph_store = store or get_default_temporal_store()
-    eff_date = req.as_of_date or date.today()
+    eff_date = req.as_of_date or today()
     session_id = req.audit_session_id or f"deal-{uuid.uuid4().hex[:10]}"
 
     with measure_latency_ms() as elapsed_holder:

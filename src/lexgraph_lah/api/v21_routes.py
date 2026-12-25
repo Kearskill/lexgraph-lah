@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-from datetime import date
 from decimal import Decimal
 from email import policy
 from email.parser import BytesParser
@@ -11,6 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
+from lexgraph_lah.api import transport as _tr
 from lexgraph_lah.attestation.merkle import (
     MerkleInclusionProof,
     SignedTreeHead,
@@ -18,6 +18,7 @@ from lexgraph_lah.attestation.merkle import (
     canonical_ledger_leaf_bytes,
     sign_tree_head,
 )
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.myinvois import (
     MyInvoisReconciliationReport,
     MyInvoisReconciliationRequest,
@@ -66,7 +67,7 @@ async def _parse_myinvois_multipart(
     t_raw = fields.get("annual_turnover_myr", "")
     return MyInvoisReconciliationRequest(
         document_id=fields.get("document_id") or "MYINVOIS-UPLOAD",
-        as_of_date=date.fromisoformat(fields.get("as_of_date") or "2026-09-15"),
+        as_of_date=_tr.parse_date_opt(fields.get("as_of_date")) or today(),
         contract_raw_text=c_txt,
         contract_docx_base64=c_b64,
         schedule_xlsx_base64=s_b64,

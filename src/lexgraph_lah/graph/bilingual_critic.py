@@ -7,6 +7,7 @@ from datetime import date
 from typing import TYPE_CHECKING, Any, Literal
 
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.ingestion.text_canonicalizer import (
     SLA_WORD_NUM_REGEX_ALT,
     canonicalize_legal_text,
@@ -184,7 +185,7 @@ def audit_bilingual_pair(
     bm_text: str | None = None,
 ) -> _d.BilingualDivergenceReport:
     """Deterministic zero-token Act 388 s. 63 Bilingual Divergence Critic."""
-    eff_d = as_of_date or date.today()
+    eff_d = as_of_date or today()
     bck: tuple[Any, ...] | None = (
         (
             en_node.node_id if en_node else "",
@@ -483,7 +484,7 @@ def audit_bilingual_divergence(
             pair.bm_node,
             pair.authoritative_node_id,
             authoritative_language,
-            as_of_date or date.today(),
+            as_of_date or today(),
             tid,
             pair.act_name,
             pair.act_number,
@@ -496,7 +497,7 @@ def audit_bilingual_divergence(
         None,
         None,
         authoritative_language,
-        as_of_date or date.today(),
+        as_of_date or today(),
         f"{act_number or 'INLINE'}-{section_code or 'SEC-1'}",
         act_name or "Inline Bilingual Comparison",
         act_number or "ACT-388-CHECK",

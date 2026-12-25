@@ -28,8 +28,8 @@
         },
         "lexgraphLah.asOfDate": {
           "type": "string",
-          "default": "2026-09-15",
-          "description": "Point-in-time statutory evaluation date (YYYY-MM-DD)."
+          "default": "",
+          "description": "Check against the law of this day (YYYY-MM-DD). Empty means today."
         },
         "lexgraphLah.territory": {
           "type": "string",

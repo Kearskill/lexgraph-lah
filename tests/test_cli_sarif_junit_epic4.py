@@ -333,7 +333,8 @@ def test_github_action_accepts_several_paths_and_reports_the_gate_result(
     )
     assert code == 1
     start = audit.index("audit")
-    assert audit[start : start + 5] == ["audit", "a.docx", "b", "c.txt", "--as-of"]
+    assert audit[start : start + 5] == ["audit", "a.docx", "b", "c.txt", "--territory"]
+    assert "--as-of" not in audit  # no date given: the law of today
     assert audit[audit.index("--fail-on") + 1] == "BREACH"
     assert junit[junit.index("--fail-on") + 1] == "NONE"
     assert junit[-2:] == ["--output", "junit.xml"]

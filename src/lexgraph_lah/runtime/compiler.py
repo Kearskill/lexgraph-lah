@@ -9,6 +9,7 @@ from datetime import date
 from typing import Literal
 
 from lexgraph_lah.compliance.sectors import laws_to_check
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.core.rules import span_ids_for
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.runtime.catalog import OBLIGATION_CATALOG
@@ -74,7 +75,7 @@ def compile_obligations(
         document_id=document_id,
         territory=normalize_territory(territory),
         weekend_override=weekend_override,
-        as_of_date=as_of_date or date(2026, 9, 15),
+        as_of_date=as_of_date or today(),
         version=1,
         state_hash=compute_obligations_state_hash(nodes),
         chain_tip_hash=GENESIS_CHAIN_HASH,

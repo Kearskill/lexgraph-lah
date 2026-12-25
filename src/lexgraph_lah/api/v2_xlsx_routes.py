@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from lexgraph_lah.agents.graph import _DEFAULT_TEMPORAL_STORE
 from lexgraph_lah.api import transport as _tr
 from lexgraph_lah.attestation.bundle import build_lexpack_bundle
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.graph.deontic_solver import normalize_regimes
 from lexgraph_lah.middleware.pii_scrubber import default_pii_session_store
 from lexgraph_lah.security.attestation_ledger import default_attestation_ledger
@@ -76,7 +77,7 @@ async def api_v1_remediate_xlsx(
         eff_fmt = fields.get("format", format).strip().lower()
         if eff_fmt not in {"json", "xlsx", "lexpack"}:
             raise ValueError(f"Unsupported format '{eff_fmt}'.")
-        eff_d = _tr.parse_date_opt(fields.get("as_of_date")) or date(2026, 9, 15)
+        eff_d = _tr.parse_date_opt(fields.get("as_of_date")) or today()
         named = [r.strip() for r in fields.get("regimes", "").split(",") if r.strip()]
         regs = normalize_regimes(named) if named else None
         tcv = fields.get("total_contract_value_myr", "").strip()

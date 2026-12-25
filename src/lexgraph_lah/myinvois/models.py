@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.schemas.domain import RiskSeverity, TelemetrySummary
 
 DiscrepancyCode = Literal[
@@ -83,7 +84,7 @@ class MyInvoisReconciliationRequest(BaseModel):
     """3-way cross-artifact MyInvois reconciliation request payload."""
 
     document_id: str = "MYINVOIS-RECON-001"
-    as_of_date: date = Field(default_factory=lambda: date(2026, 9, 15))
+    as_of_date: date = Field(default_factory=today)
     contract_raw_text: str = ""
     contract_docx_base64: str | None = None
     schedule_xlsx_base64: str | None = None

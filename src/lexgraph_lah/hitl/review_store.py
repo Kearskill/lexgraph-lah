@@ -5,11 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from lexgraph_lah.config import settings
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.graph.deontic_solver import normalize_regimes
 from lexgraph_lah.middleware.pii_scrubber import scrub_malaysian_pii
 from lexgraph_lah.schemas import domain as _d
@@ -70,7 +71,7 @@ class HITLReviewLedger:
         rec_t, rec_n = _scrub_opt(req.recommended_redline)
         mod_t, mod_n = _scrub_opt(req.counsel_modified_text)
         eff_d, eff_reg = (
-            req.as_of_date or date.today(),
+            req.as_of_date or today(),
             normalize_regimes(req.regimes or ["ACT_709"]),
         )
         eff_risk = req.expected_overall_risk or _RISK_BY_DECISION.get(

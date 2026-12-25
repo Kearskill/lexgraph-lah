@@ -8,6 +8,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.exposure.models import (
     ExposureCalculationRequest,
     QuantitativeExposureReport,
@@ -88,7 +89,7 @@ def analyze_document(
     Without `regimes`, a contract is checked against the PDPA and the rules of the
     sectors that it mentions.
     """
-    eff_date = as_of_date or date(2026, 9, 15)
+    eff_date = as_of_date or today()
     applicable = regimes or relevant_regimes(text)
     exposure = solve_quantitative_exposure(
         ExposureCalculationRequest(

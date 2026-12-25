@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -29,6 +29,16 @@ def parse_dt(raw: Any) -> datetime | None:
         return dt.replace(tzinfo=MYT_TZ) if dt.tzinfo is None else dt.astimezone(MYT_TZ)
     except ValueError:
         return None
+
+
+def issue_date(raw: str, invoice_id: str) -> date:
+    """The day an invoice was issued, which decides the rules that apply to it."""
+    try:
+        return date.fromisoformat(raw.strip()[:10])
+    except ValueError:
+        raise ValueError(
+            f"E-invoice {invoice_id} has no valid IssueDate (YYYY-MM-DD)."
+        ) from None
 
 
 def unwrap_ubl(obj: Any) -> Any:

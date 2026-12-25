@@ -18,6 +18,12 @@
   let safeHarborClauses = [];
   let activeTab = 'findings';
 
+  // Today in Malaysia. Screenshots keep one date, so that they can be compared.
+  function todayInMalaysia() {
+    if (IS_VISUAL_TEST) return '2026-03-15';
+    return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  }
+
   function esc(val) {
     return String(val == null ? '' : val)
       .replace(/&/g, '&amp;')
@@ -381,7 +387,7 @@
         body: JSON.stringify({
           document_id: 'WORD-TP-EXPOSURE',
           raw_text: rawText || '',
-          as_of_date: asOfDate || '2026-03-15',
+          as_of_date: asOfDate || todayInMalaysia(),
           regimes: Array.isArray(regimes) && regimes.length ? regimes : ['ACT_709', 'ACT_378'],
           total_contract_value_myr: '500000.00'
         })
@@ -414,7 +420,7 @@
         scopeMode === 'document'
           ? await window.LexGraphWordBridge.getFullDocumentText()
           : activeSelectionText;
-      const dateVal = (document.getElementById('tpAsOfDate') || {}).value || '2026-03-15';
+      const dateVal = (document.getElementById('tpAsOfDate') || {}).value || todayInMalaysia();
       const scopeVal = (document.getElementById('tpTerritory') || {}).value || 'All Malaysia';
 
       const payload = {
@@ -529,6 +535,8 @@
   };
 
   window.addEventListener('DOMContentLoaded', async () => {
+    const dateInput = document.getElementById('tpAsOfDate');
+    if (dateInput) dateInput.value = todayInMalaysia();
     const info = await window.LexGraphWordBridge.init(sel => updateSelectionDisplay(sel));
     const badge = document.getElementById('tpHostBadge');
     if (badge) {

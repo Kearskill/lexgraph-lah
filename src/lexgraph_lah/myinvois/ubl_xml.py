@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from datetime import date
 from decimal import Decimal
 
 from lxml import etree
@@ -11,7 +10,12 @@ from lxml import etree
 from lexgraph_lah.exposure.fx import DEFAULT_FX_RATES_TO_MYR, quantize_myr
 from lexgraph_lah.middleware.pii_scrubber import ReversiblePIIVault
 from lexgraph_lah.myinvois.models import MyInvoisLineItem, MyInvoisUBLDocument
-from lexgraph_lah.myinvois.ubl_helpers import SELF_BILLED_CODES, dec, mask_tin
+from lexgraph_lah.myinvois.ubl_helpers import (
+    SELF_BILLED_CODES,
+    dec,
+    issue_date,
+    mask_tin,
+)
 
 _XXE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _SAFE_XML_PARSER = etree.XMLParser(
@@ -34,6 +38,7 @@ def parse_xml_ubl(raw: str, vault: ReversiblePIIVault) -> MyInvoisUBLDocument:
     if _XXE_RE.search(raw):
         raise ValueError("XXE / DTD entity declarations are forbidden in UBL XML.")
     root = etree.fromstring(raw.encode("utf-8"), parser=_SAFE_XML_PARSER)
+    inv_id = _xt(root, "./*[local-name()='ID']", "INV-XML")
     tcode = _xt(root, "./*[local-name()='InvoiceTypeCode']", "01")
     cur = _xt(root, "./*[local-name()='DocumentCurrencyCode']", "MYR").upper()
     fx = DEFAULT_FX_RATES_TO_MYR.get(cur, Decimal("1.0000"))
@@ -92,11 +97,9 @@ def parse_xml_ubl(raw: str, vault: ReversiblePIIVault) -> MyInvoisUBLDocument:
         )
     )
     return MyInvoisUBLDocument(
-        invoice_id=_xt(root, "./*[local-name()='ID']", "INV-XML"),
+        invoice_id=inv_id,
         invoice_type_code=tcode,
-        issue_date=date.fromisoformat(
-            _xt(root, "./*[local-name()='IssueDate']", "2026-09-15")[:10]
-        ),
+        issue_date=issue_date(_xt(root, "./*[local-name()='IssueDate']", ""), inv_id),
         currency_code=cur,
         fx_rate_to_myr=fx,
         supplier_tin_masked=sup_m,

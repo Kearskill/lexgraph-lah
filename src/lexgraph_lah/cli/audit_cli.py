@@ -7,6 +7,7 @@ import json
 import sys
 from collections.abc import Mapping
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,6 +22,7 @@ from lexgraph_lah.compliance.clause_checks import clause_issues
 from lexgraph_lah.compliance.deal_room_verifier import verify_deal_room_coherence
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.compliance.sectors import applicable_regimes
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.graph.deontic_solver import (
     ALL_SUPPORTED_REGIMES,
     DeonticEnvelopeResolver,
@@ -39,7 +41,45 @@ from lexgraph_lah.schemas import domain as _d
 from lexgraph_lah.security.doc_firewall import scan_document_security
 
 _SUPPORTED_EXTS = frozenset({".docx", ".pdf", ".txt"})
-_TYPES: dict[str, Any] = {"path": Path, "float": float, "int": int, "str": str}
+
+
+def _day(raw: str) -> date:
+    try:
+        return date.fromisoformat(raw.strip())
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"'{raw}' is not a date like 2026-12-31"
+        ) from None
+
+
+def _territory(raw: str) -> _d.TerritorialScope:
+    for scope in _d.TerritorialScope:
+        if scope.value.lower() == raw.strip().lower():
+            return scope
+    raise argparse.ArgumentTypeError(
+        f"'{raw}' is not one of: {', '.join(s.value for s in _d.TerritorialScope)}"
+    )
+
+
+def _amount(raw: str) -> Decimal:
+    try:
+        amount = Decimal(raw.replace(",", ""))
+    except InvalidOperation:
+        amount = Decimal("NaN")
+    if not amount.is_finite() or amount < 0:
+        raise argparse.ArgumentTypeError(f"'{raw}' is not an amount in RM")
+    return amount
+
+
+_TYPES: dict[str, Any] = {
+    "amount": _amount,
+    "date": _day,
+    "float": float,
+    "int": int,
+    "path": Path,
+    "str": str,
+    "territory": _territory,
+}
 _PROHIBITED_BY_METRIC = frozenset(
     {
         "processor_direct_liability",
@@ -56,7 +96,10 @@ def add_args_dsl(
     defaults: Mapping[str, Any] | None = None,
     choices: Mapping[str, tuple[str, ...]] | None = None,
 ) -> None:
-    """Adds CLI arguments from pipe-delimited rows: `flags|kind|dest|default_or_key|choices_or_nargs|help`."""
+    """Adds CLI arguments from pipe-delimited rows: `flags|kind|dest|default_or_key|choices_or_nargs|help`.
+
+    A kind that starts with `req` makes the option required, as in `req_date`.
+    """
     dm, cm = defaults or {}, choices or {}
     for raw in spec.splitlines():
         if not (ln := raw.strip()) or ln.startswith("#"):
@@ -74,13 +117,13 @@ def add_args_dsl(
             if dval not in ("-", "None"):
                 kw["nargs"] = dval
         else:
-            if kind == "req":
+            if kind.startswith("req"):
                 kw["required"] = True
-            elif kind in _TYPES:
-                kw["type"] = _TYPES[kind]
-            elif kind == "req_path":
-                kw["type"], kw["required"] = Path, True
-            if dval != "-":
+            if (value_type := kind.removeprefix("req_")) in _TYPES:
+                kw["type"] = _TYPES[value_type]
+            if dval == "today":
+                kw["default"] = today()
+            elif dval != "-":
                 kw["default"] = (
                     dm[dval[1:]]
                     if dval.startswith("@")
@@ -477,9 +520,9 @@ def run_cli_audit(
 
 _AUDIT_ARGS_DSL = """
 paths|pos|-|+|-|Contract file(s) or directory (.docx, .pdf, .txt) to audit.
---as-of|opt|as_of|2026-03-15|-|Point-in-time Malaysian statutory evaluation date (YYYY-MM-DD).
---horizon-until,--horizon-end|opt|horizon_until|None|-|Optional contract expiry date (YYYY-MM-DD) for cutover sweep.
---territory|opt|-|@t|-|Malaysian territorial scope.
+--as-of|date|as_of|today|-|Check against the law of this day (YYYY-MM-DD). Default: today.
+--horizon-until,--horizon-end|date|horizon_until|None|-|Optional contract expiry date (YYYY-MM-DD) for cutover sweep.
+--territory|territory|-|All Malaysia|-|Malaysian territorial scope.
 --regimes|opt|-|None|-|Comma-separated codes of the laws to check. Default: the laws that fit each contract.
 --deal-room|flag|-|-|-|Run cross-document Deal-Room coherence checks across scanned files.
 --baseline-sarif|path|baseline_sarif|None|-|Prior SARIF 2.1.0 baseline file to suppress pre-existing findings.
@@ -495,12 +538,12 @@ def main(argv: list[str] | None = None) -> int:
         prog="lexgraph-lah audit",
         description="Zero-server Contract-as-Code compliance scanner with OASIS SARIF 2.1.0 & JUnit output ($0.00 USD).",
     )
-    add_args_dsl(p, _AUDIT_ARGS_DSL, {"t": _d.TerritorialScope.ALL_MALAYSIA.value})
+    add_args_dsl(p, _AUDIT_ARGS_DSL)
     a = p.parse_args(argv)
     code, out = run_cli_audit(
         paths=a.paths,
-        as_of_date=date.fromisoformat(a.as_of),
-        territorial_scope=_d.TerritorialScope(a.territory),
+        as_of_date=a.as_of,
+        territorial_scope=a.territory,
         regimes=parse_regimes(a.regimes),
         deal_room=bool(a.deal_room),
         output_format=a.output_format,
@@ -508,7 +551,7 @@ def main(argv: list[str] | None = None) -> int:
         baseline_sarif=a.baseline_sarif,
         persona=a.persona,
         fail_on=a.fail_on,
-        horizon_until=date.fromisoformat(a.horizon_until) if a.horizon_until else None,
+        horizon_until=a.horizon_until,
     )
     print(out) if a.output is None else print(
         f"Wrote {a.output_format.upper()} report -> {a.output} (exit={code})",

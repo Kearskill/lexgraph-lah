@@ -16,6 +16,7 @@ from lexgraph_lah.compliance.clause_checks import clause_issues
 from lexgraph_lah.compliance.fiscal_aige_scanner import evaluate_fiscal_aige_clauses
 from lexgraph_lah.compliance.sectors import applicable_regimes
 from lexgraph_lah.core import ooxml as _ox
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.core.rules import (
     compute_envelope_state_hash,
     has_any,
@@ -596,7 +597,7 @@ def analyze_counterparty_docx_redlines(
         ledger or default_attestation_ledger,
         pii_store or default_pii_session_store,
     )
-    eff_d = as_of_date or date.today()
+    eff_d = as_of_date or today()
     scope = (
         territorial_scope
         if isinstance(territorial_scope, _d.TerritorialScope)

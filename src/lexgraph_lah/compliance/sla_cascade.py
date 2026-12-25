@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver, normalize_regimes
 from lexgraph_lah.graph.temporal_store import get_default_temporal_store
 from lexgraph_lah.ingestion.clause_facts import read_clause, read_incident_notice
@@ -223,7 +224,7 @@ def verify_sla_cascade(
 ) -> _d.SLACascadeReport:
     """Zero-token upstream-vs-downstream SLA Cascade Verifier comparing vendor windows against DeonticEnvelope."""
     gs = store or get_default_temporal_store()
-    eff_d = as_of_date or date.today()
+    eff_d = as_of_date or today()
     eff_r = (
         normalize_regimes(regimes)
         if regimes

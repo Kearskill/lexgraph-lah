@@ -20,6 +20,7 @@ from lexgraph_lah.compliance.clause_checks import (
 )
 from lexgraph_lah.config import settings
 from lexgraph_lah.core import rules as _rl
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.graph.bilingual_critic import audit_bilingual_pair
 from lexgraph_lah.graph.deontic_solver import DeonticEnvelopeResolver
 from lexgraph_lah.graph.reranker import rerank_statutes_and_spans
@@ -430,7 +431,7 @@ def scan_pdpa_compliance(
 ) -> _d.PDPAComplianceScanResponse:
     """Scans a document, with personal details masked, for conflicts with Act 709."""
     gs = store or get_default_temporal_store()
-    eff_d = req.as_of_date or date.today()
+    eff_d = req.as_of_date or today()
     thr = (
         req.abstention_threshold
         if req.abstention_threshold is not None

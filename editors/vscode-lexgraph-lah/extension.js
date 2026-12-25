@@ -11,7 +11,7 @@ function readConfig() {
   return {
     command: cfg.get("command", "uv run lexgraph-lah lsp --stdio"),
     initializationOptions: {
-      asOfDate: cfg.get("asOfDate", "2026-09-15"),
+      asOfDate: cfg.get("asOfDate", ""),
       territory: cfg.get("territory", "All Malaysia"),
       tcvMyr: cfg.get("tcvMyr", "500000.00"),
     },

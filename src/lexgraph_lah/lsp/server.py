@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import sys
+from contextlib import suppress
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, BinaryIO
 
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.exposure.models import QuantitativeExposureReport
 from lexgraph_lah.lsp.actions import build_code_actions, build_hover_response
 from lexgraph_lah.lsp.clauses import notice_limit_hours, relevant_regimes
@@ -34,7 +36,7 @@ class ContractLSPServer:
     """Stateful incremental Language Server publishing zero-token legal diagnostics."""
 
     def __init__(self, *, as_of_date: date | None = None) -> None:
-        self.as_of_date = as_of_date or date(2026, 9, 15)
+        self.as_of_date = as_of_date  # None follows the calendar
         self.territory = TerritorialScope.ALL_MALAYSIA
         self.regimes: list[str] | None = None
         self.tcv_myr = Decimal("500000.00")
@@ -45,20 +47,17 @@ class ContractLSPServer:
         self.shutdown_requested = False
 
     def _apply_options(self, opts: dict[str, Any]) -> None:
-        if isinstance(raw_d := opts.get("asOfDate"), str) and raw_d.strip():
-            try:
-                self.as_of_date = date.fromisoformat(raw_d.strip())
-            except ValueError:
-                pass
+        if isinstance(raw_d := opts.get("asOfDate"), str):
+            day = raw_d.strip()
+            with suppress(ValueError):
+                self.as_of_date = date.fromisoformat(day) if day else None
         if opts.get("territory"):
             self.territory = parse_lsp_scope(opts["territory"])
         if isinstance(opts.get("regimes"), list) and opts["regimes"]:
             self.regimes = [str(r) for r in opts["regimes"]]
         if opts.get("tcvMyr") is not None:
-            try:
+            with suppress(InvalidOperation, ValueError):
                 self.tcv_myr = max(Decimal("0.00"), Decimal(str(opts["tcvMyr"])))
-            except (InvalidOperation, ValueError):
-                pass
 
     def _refresh_doc(self, uri: str) -> dict[str, Any]:
         d, syms, exp = analyze_document(
@@ -81,7 +80,9 @@ class ContractLSPServer:
             return []
         text = self.docs.get(uri, "")
         limit = notice_limit_hours(
-            self.regimes or relevant_regimes(text), self.as_of_date, self.territory
+            self.regimes or relevant_regimes(text),
+            self.as_of_date or today(),
+            self.territory,
         )
         return build_code_lenses(
             uri, text, self.diags.get(uri, []), exposure, notice_limit_hours=limit

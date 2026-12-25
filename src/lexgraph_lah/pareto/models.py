@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.schemas.domain import TelemetrySummary, TerritorialScope
 
 ParetoProfile = Literal[
@@ -37,7 +38,7 @@ class ParetoSynthesisRequest(BaseModel):
 
     document_id: str = "PARETO-DOC-001"
     raw_text: str = ""
-    as_of_date: date = Field(default_factory=lambda: date(2026, 9, 15))
+    as_of_date: date = Field(default_factory=today)
     # Empty means the PDPA and the rules of the sectors that the text mentions.
     regimes: list[str] = Field(default_factory=list)
     territorial_scope: TerritorialScope = TerritorialScope.ALL_MALAYSIA

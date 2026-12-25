@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from lexgraph_lah.api.transport import binary_download
 from lexgraph_lah.api.v2_xlsx_routes import record_v2_span, v2_xlsx_router
+from lexgraph_lah.core.clock import today
 from lexgraph_lah.exposure import (
     ExposureCalculationRequest,
     QuantitativeExposureReport,
@@ -49,7 +50,7 @@ class CompileObligationsRequest(BaseModel):
     regimes: list[str] = Field(default_factory=list)
     territory: str = "W.P. Kuala Lumpur"
     weekend_override: Literal["auto", "fri_sat", "sat_sun"] = "auto"
-    as_of_date: date = Field(default_factory=lambda: date(2026, 9, 15))
+    as_of_date: date = Field(default_factory=today)
     ledger_id: str | None = None
     include_all_12: bool = False
 
