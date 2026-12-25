@@ -36,7 +36,7 @@ from lexgraph_lah.security.attestation_ledger import (
 from lexgraph_lah.storage.sql import SQLAdapter, SQLModelBackend
 
 _WEEKLY_HOURS_RE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*[-\s]*(hours?|hrs?|jam)\s*(?:per\s+week|weekly|a\s+week|seminggu)",
+    r"(?<![\d.])(\d{1,4}(?:\.\d{1,2})?)[-\s]*(hours?|hrs?|jam)\s*(?:per\s+week|weekly|a\s+week|seminggu)",
     re.IGNORECASE,
 )
 _UNSORTED = "general_commercial_clause"

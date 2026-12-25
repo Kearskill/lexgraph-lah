@@ -184,10 +184,10 @@ _NOTICE_TITLE_RE = re.compile(
     r"(?i:privacy\s+(?:notice|policy|statement)|(?:personal\s+)?data\s+protection\s+(?:notice|policy)"
     r"|(?:notis|dasar|penyata|polisi)\s+(?:privasi|perlindungan\s+data))\b"
 )
-_BOTH_LANGUAGES_RE = re.compile(
-    r"(?=.*\b(?:bahasa\s+(?:melayu|malaysia)|malay)\b)(?=.*\b(?:english|(?:bahasa\s+)?inggeris)\b)",
-    re.IGNORECASE | re.DOTALL,
+_NAMES_MALAY_RE = re.compile(
+    r"\b(?:bahasa\s+(?:melayu|malaysia)|malay)\b", re.IGNORECASE
 )
+_NAMES_ENGLISH_RE = re.compile(r"\b(?:english|inggeris)\b", re.IGNORECASE)
 
 
 def _relevance(
@@ -411,7 +411,9 @@ class _Scan:
             True,
             False,
         }
-        if not in_both and not _BOTH_LANGUAGES_RE.search(text):
+        if not in_both and not (
+            _NAMES_MALAY_RE.search(text) and _NAMES_ENGLISH_RE.search(text)
+        ):
             self._add(_NOTICE_RULE, _NOTICE_ISSUE, quote, text, "PARTIAL_GAP")
         officer = self._in_force("PDPA-2010-SEC-12A-V1", "JPDP-CIRC-01-2025")
         if titled and officer and not mentions_dpo(text):

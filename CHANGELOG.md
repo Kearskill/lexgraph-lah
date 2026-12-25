@@ -62,6 +62,7 @@ All notable changes to `lexgraph-lah` are documented in this file using [Keep a 
 - **Hidden text in spreadsheets:** White text on a dark cell is no longer treated as hidden; text in the colour of its own cell is.
 - **Personal data that was not masked:** Identity card numbers without dashes (`880101145521`), with spaces, slashes or long dashes, and phone numbers such as `+60 12-345 6789`, `(03) 1234 5678` or `082-123 456` went to the model, the logs and the reports unmasked. They are now masked, as are labelled old, police and army numbers, foreign passports and payment cards. Names and postal addresses are still not masked.
 - **Slow input:** A text such as `a.a.a.a…` kept the PII scrubber busy for a time that grew with the square of its length (2 s for 40,000 characters). It now takes milliseconds, and ordinary texts take about half as long as before.
+- **More slow input:** A long run of spaces, dots or digits kept the contract check, the editor and the privacy notice check busy for minutes. They now take about a second for 20,000 characters.
 - **Downloads:** File names with quotes or in other scripts no longer cause an error, and an invalid date or amount in an upload is answered with `422` instead of `500`.
 - **Mutation gate:** Stops when a test already fails without any mutation. Every mutant used to count as caught in that case.
 - **Keyword checks:** Match whole words. "On becoming aware of a delay" is no longer read as an insolvency clause (`COMI`), nor "permitted" as BNM RMiT.

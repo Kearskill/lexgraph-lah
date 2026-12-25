@@ -484,7 +484,7 @@ SAYS_NOT_RE = _rx(
 )
 # "The Vendor shall encrypt ...", "kami mengambil langkah praktikal untuk melindungi ..."
 COMMITS_TO_SECURITY_RE = _rx(
-    r"""(?=.*\b(?:shall|must|will|undertakes?|agrees?|ensures?|takes?|are|is|hendaklah|mesti|akan|wajib|bersetuju|memastikan|mengambil)\b)
+    r"""(?m:^)(?=.*\b(?:shall|must|will|undertakes?|agrees?|ensures?|takes?|are|is|hendaklah|mesti|akan|wajib|bersetuju|memastikan|mengambil)\b)
     .*\b(?:encrypt(?:s|ed|ing|ion)?|protect(?:s|ed|ing)?|safeguards?
     |(?:security|technical|organi[sz]ational|practical|reasonable|appropriate)\s+(?:and\s+\w+\s+)?(?:measures|steps|controls|arrangements)
     |disulitkan|menyulitkan|penyulitan|dilindungi|melindungi|langkah(?:-langkah)?\s+(?:keselamatan|praktikal|munasabah))\b"""

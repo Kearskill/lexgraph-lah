@@ -35,10 +35,10 @@ _HEADER_RE = re.compile(
 )
 _WORD_RE = re.compile(r"\w+")
 _BREAK_RE = re.compile(r"(?<=[.;!?])\s+|\s*\n\s*")
-_ITEM_END_RE = re.compile(r"[\s.;,]*(?:\b(?:and|or|dan|atau)\b\s*)?$", re.IGNORECASE)
+_LAST_WORD_JOINS_RE = re.compile(r"\b(?:and|or|dan|atau)$", re.IGNORECASE)
 # The end of a paragraph that is one item of a list.
 _MORE_ITEMS_RE = re.compile(r"[;,:](?:\s*(?:and|or|dan|atau))?$", re.IGNORECASE)
-_JOINING_WORD_RE = re.compile(r"\s*(?:and|or|dan|atau)?\s*$", re.IGNORECASE)
+_JOINING_WORD_RE = re.compile(r"\s*(?:(?:and|or|dan|atau)\s*)?$", re.IGNORECASE)
 _GIVEN_IN_HOURS_UP_TO = 72.0
 # How many sentences together may cause a finding.
 _MOST_SENTENCES = 3
@@ -156,8 +156,12 @@ def _item_of(clause: str, start: int, end: int) -> tuple[int, int] | None:
         first = intro.end()  # the words before it introduce the other items too
     else:
         return None
-    tail = _ITEM_END_RE.search(clause, first, end)
-    return first, tail.start() if tail else end
+    item = clause[first:end].rstrip()
+    if joins := _LAST_WORD_JOINS_RE.search(item, max(0, len(item) - 5)):
+        item = item[: joins.start()]
+    while item and (item[-1].isspace() or item[-1] in ".;,"):
+        item = item.rstrip().rstrip(".;,")
+    return first, first + len(item)
 
 
 def take_out(clause: str, start: int, end: int) -> ClauseEdit:
